@@ -6,6 +6,13 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-11-29 — Release 0.9.29 - Claude (Opus 5.5)
+
+- Owner: "please publish the corrected ampsurd version. thanks" - 0.9.29 published. Windows files to be
+  signed by the owner.
+
+---
+
 ## 2026-11-29 — Session 5z3: video takes: saved when stopped with the player closed, quitting waits, blinking REC + tracks in the camera window, TWO PLAYERS off at start - Claude (Opus 5.5)
 
 - Owner: "I have recorder a 25 minute long video. I could switch of that recording screen and the video did not
