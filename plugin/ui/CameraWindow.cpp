@@ -759,7 +759,8 @@ void CameraView::refresh()
         if (want && !boxView->isMouseButtonDown()) placeBox();
        #endif
     }
-    if (recordingShown) repaint(); // the running time
+    // (the running time and the blinking sign repaint above, twice a second - not the whole window every tick: a
+    // maximised camera window repainted 30 times a second kept the window thread busy during long takes)
 }
 
 void CameraView::startPlayback()

@@ -6,6 +6,26 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-11-29 — Session 5z4: STOP during long video takes, video saving visible in the log - Claude (Opus 5.5)
+
+- Owner (0.9.29): "after a longer recording the stop button does not react at all ... now I could close but the
+  recording doesnt seem to have been saved". His log + folders: take 20:49:51 - 21:18:45 (28:54, 52045 camera
+  pictures, 25050 screen pictures, 88 box states, window maximised: preview shape 2.45); no MP4 by 21:24, nothing in
+  the log after 21:18:46 (saves never wrote anything to the log). The 29-minute take at 14:12 (0.9.28) has no MP4
+  either. Shorter takes the same evening were saved. The camera window could only be closed when no take was
+  running, so the take had ended at 21:18:45 - why STOP did not act earlier is NOT known (no log of the presses).
+- Changes: a running video take is stopped at once by REC / STOP in the camera window, REC / STOP in the player,
+  the player's STOP and Space (before every other check - before, a busy player refused REC / STOP); closing the
+  camera window during a take stops + saves it (camera closed 3 s later); the camera window is refreshed also with
+  the player panel closed (REC / STOP text, blink, title); no full-window repaint every tick while recording.
+- Log: every REC / STOP press with the state, "the player stopped recording", each save (size of the camera file,
+  sound mixed in N s, every 10 %, saved in m:ss / FAILED and why), and "AMPSURD's window did not respond for N s"
+  (editor timer gap > 2 s). Save progress shown as SAVING THE VIDEO... N %.
+- Files: plugin/ui/Components.h/.cpp, plugin/ui/CameraWindow.cpp, plugin/PluginEditor.h/.cpp.
+  Tested: Linux build, ui_snapshot (only the 4 known capture-dependent failures). Not run with a camera.
+
+---
+
 ## 2026-11-29 — Release 0.9.29 - Claude (Opus 5.5)
 
 - Owner: "please publish the corrected ampsurd version. thanks" - 0.9.29 published. Windows files to be

@@ -66,6 +66,8 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.29 released 2026-11-29:** a video take stopped with the player panel closed is finished and saved at once; quitting waits for a video that is still recording / being saved (QUIT NOW to force); camera window: blinking RECORDING sign, ARM / INPUT 2 LISTEN buttons; TWO PLAYERS always starts off. Not tested with a camera yet.
 
+**In main, not released yet:** STOP ends a video take at once (camera window, player, Space; closing the camera window stops and saves it); video save progress shown; the log records REC / STOP presses, every video save and window stalls. Not tested with a camera yet.
+
 **Public beta v0.9.28 released 2026-11-28:** AMPSURD IRs map - white frame on a held row, the chosen point moves with its slid row, other rows jump when one is moved; the pedal file dialog opens the last pedal folder (or Documents). Windows files to be signed by the owner.
 
 **Public beta v0.9.27 released 2026-11-26:** Windows camera via Media Foundation (automatic format choice, DirectShow fallback, logged error codes) - untested with real cameras; pedal menu button with a drop-down arrow, the amp GATE on its own row in EDIT. Windows files to be signed by the owner.

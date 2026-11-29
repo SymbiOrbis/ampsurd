@@ -2887,7 +2887,7 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
         player.play();
     };
     pauseButton.onClick = [this] { player.pause(); };
-    stopButton.onClick = [this] { player.stop(); };
+    stopButton.onClick = [this] { if (videoRecording) recordPressed(); else player.stop(); }; // a video take: stopped and saved at once
     recButton.onClick = [this] { recordPressed(); };
     addAndMakeVisible(videoButton);
     videoButton.setClickingTogglesState(true);
@@ -3282,6 +3282,7 @@ void PlayerPanel::refresh()
     pauseButton.setToggleState(st == S::pausedPlay || st == S::pausedRec, juce::dontSendNotification);
     pauseButton.setButtonText(st == S::pausedPlay || st == S::pausedRec ? "CONTINUE" : "PAUSE");
     checkVideoTake(); // STOP ended the video take
+    showSaveProgress();
     if (cameraWindow != nullptr)
     {
         cameraWindow->view().setSoundChoice(contentBox.getSelectedId());
@@ -3347,7 +3348,15 @@ void PlayerPanel::setVideo(bool on)
         if (cameraWindow == nullptr)
             cameraWindow = std::make_unique<CameraWindow>(camera, screenCap, player, [this] {
                 juce::MessageManager::callAsync([sp = juce::Component::SafePointer<PlayerPanel>(this)] {
-                    if (sp != nullptr && !sp->videoRecording) sp->setVideo(false);
+                    if (sp == nullptr) return;
+                    if (!sp->videoRecording) { sp->setVideo(false); return; }
+                    // closing the window during a take (owner 2026-11-29): the take is stopped and saved; the camera
+                    // stays on a moment longer so it finishes its file, then the window closes
+                    sp->proc.getEventLog().add("Video", "Camera window closed during a video take: the take is stopped and saved");
+                    sp->recordPressed(true);
+                    juce::Timer::callAfterDelay(3000, [sp] {
+                        if (sp != nullptr && !sp->videoRecording && sp->videoButton.getToggleState()) sp->setVideo(false);
+                    });
                 });
             });
         auto& v = cameraWindow->view();
@@ -3424,13 +3433,31 @@ void PlayerPanel::startVideoTake()
 
 void PlayerPanel::recordPressed(bool fromCameraWindow)
 {
-    juce::ignoreUnused(fromCameraWindow); // REC in the camera window and in the player do the same since 2026-11-12
+    // REC in the camera window and in the player do the same since 2026-11-12
+    using S = PlayerRecorder::State;
+    if (videoButton.getToggleState() || videoRecording)
+    {
+        const auto st0 = player.getState();
+        proc.getEventLog().add("Video", juce::String(fromCameraWindow ? "REC / STOP pressed in the camera window" : "REC / STOP pressed in the player")
+                                            + " - " + (videoRecording ? "a video take is recording (" + juce::String((int) player.getPositionSeconds() / 60) + ":"
+                                                                            + juce::String((int) player.getPositionSeconds() % 60).paddedLeft('0', 2) + ")"
+                                                                      : juce::String("no video take running"))
+                                            + (st0 == S::recording || st0 == S::pausedRec ? "" : ", the player is not recording"));
+        // a running video take always stops at once - nothing (saving, bouncing...) may hold that up (owner
+        // 2026-11-29: after a long take STOP did not react)
+        if (videoRecording)
+        {
+            if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
+            if (st0 == S::recording || st0 == S::pausedRec || st0 == S::playing || st0 == S::pausedPlay) player.stop();
+            finishVideoTake();
+            return;
+        }
+    }
     if (player.isBusy())
     {
         setStatus("Still saving / bouncing (" + juce::String(juce::roundToInt(player.getProgress() * 100.0f)) + " %) - REC works again when it is done.");
         return;
     }
-    using S = PlayerRecorder::State;
     const auto st = player.getState();
     if (!player.anyArmed() && st != S::recording && st != S::pausedRec)
     {
@@ -3451,8 +3478,7 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
     if (videoButton.getToggleState())
     {
         if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
-        if (st == S::recording || st == S::pausedRec) { player.stop(); return; } // a video take ends with REC or STOP
-        if (videoRecording) { finishVideoTake(); return; } // already stopped, the camera still records: STOP ends it now
+        if (st == S::recording || st == S::pausedRec) { player.stop(); return; } // (an audio pass while VIDEO is on)
         if (!camera.isOpen()) { setStatus("VIDEO: no camera is open - see the camera window."); return; }
         if (videoMixing)
         {
@@ -3655,7 +3681,32 @@ void PlayerPanel::checkVideoTake()
 {
     using S = PlayerRecorder::State;
     const auto st = player.getState();
-    if (videoRecording && st != S::recording && st != S::pausedRec) finishVideoTake();
+    if (videoRecording && st != S::recording && st != S::pausedRec)
+    {
+        proc.getEventLog().add("Video", "The player stopped recording - the video take is finished and saved");
+        finishVideoTake();
+    }
+}
+
+void PlayerPanel::showSaveProgress()
+{
+    const float p = videoSaveProgress();
+    const int pct = p < -1.5f ? -2 : p < 0.0f ? -1 : juce::jlimit(0, 99, (int) (p * 100.0f));
+    if (pct == shownSaveProgress) return;
+    shownSaveProgress = pct;
+    if (pct < -1 || videoRecording) return; // nothing being saved, or a new take is shown
+    const juce::String t = pct < 0 ? juce::String("SAVING THE VIDEO... preparing the sound")
+                                   : "SAVING THE VIDEO... " + juce::String(pct) + " %";
+    if (cameraWindow != nullptr) cameraWindow->view().showNotice(t, 600.0);
+    setStatus(t.substring(0, 1) + t.substring(1).toLowerCase() + " - keep AMPSURD open until it says saved.");
+}
+
+void PlayerPanel::backgroundTick()
+{
+    player.poll();
+    checkVideoTake();
+    showSaveProgress();
+    if (cameraWindow != nullptr) cameraWindow->view().refresh(); // REC / STOP text, blinking sign, title also with the panel closed
 }
 
 void PlayerPanel::endVideoTakeForQuit()
@@ -3745,23 +3796,48 @@ void PlayerPanel::saveVideo()
     videoMixing = true;
     ++videoSavesRunning;
     videosBeingSaved.add(video);
+    auto prog = std::make_shared<std::atomic<float>>(-1.0f);
+    saveProgress = prog;
+    shownSaveProgress = -2;
+    auto* log = &proc.getEventLog();
+    const double takeSeconds = player.getTakeLengthSeconds(0) > 0.0 ? player.getTakeLengthSeconds(0) : player.getTakeLengthSeconds(1);
+    log->add("Video", "Saving " + f.getFileName() + " (a take of " + juce::String((int) takeSeconds / 60) + ":"
+                          + juce::String((int) takeSeconds % 60).paddedLeft('0', 2) + "; camera file " + video.getFileName() + ", "
+                          + juce::String(video.getSize() / (1024 * 1024)) + " MB)");
     setStatus("Saving the video " + f.getFileName() + "... (about as long as the video itself; REC starts a new take in a few seconds)");
     if (cameraWindow != nullptr) cameraWindow->view().showNotice("SAVING THE VIDEO...", 600.0);
     // the sound is rendered here too, in the background: a long song must not freeze the window. Once the sound
     // is mixed (seconds), REC may start a new take; the MP4 is made from the copy, at low priority so a new take
     // keeps the CPU it needs
-    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, sr, f] {
+    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, sr, f, prog, log] {
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
         juce::AudioBuffer<float> mix;
         int start = 0;
         auto e = pl->renderMix(withBacking, mix, start);
         const double lead = pl->videoAudioLeadSeconds(start);
+        log->add("Video", e.isEmpty() ? "Saving " + f.getFileName() + ": sound mixed in " + juce::String((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1)
+                                            + " s, making the MP4"
+                                      : "Saving " + f.getFileName() + ": the sound could not be mixed: " + e);
         juce::MessageManager::callAsync([sp] {
             if (sp != nullptr) sp->videoMixing = false;
         });
-        if (e.isEmpty()) e = muxVideoToMp4(video, mix, sr, lead, f, {}, &screen);
+        prog->store(0.0f);
+        int lastLogged = 0;
+        if (e.isEmpty())
+            e = muxVideoToMp4(video, mix, sr, lead, f, [prog, log, &lastLogged, f](float p) {
+                prog->store(p);
+                const int tenth = (int) (p * 10.0f);
+                if (tenth > lastLogged && tenth < 10) { lastLogged = tenth; log->add("Video", "Saving " + f.getFileName() + ": " + juce::String(tenth * 10) + " %"); }
+            }, &screen);
+        const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+        log->add("Video", e.isEmpty() && f.existsAsFile()
+                              ? "Saved " + f.getFileName() + " (" + juce::String(f.getSize() / (1024 * 1024)) + " MB) in " + juce::String((int) took / 60) + ":"
+                                    + juce::String((int) took % 60).paddedLeft('0', 2)
+                              : "Saving " + f.getFileName() + " FAILED after " + juce::String((int) took) + " s: " + (e.isNotEmpty() ? e : juce::String("no file was written")));
         juce::MessageManager::callAsync([sp, e, f, video] {
             if (sp == nullptr) return;
             sp->videoSavesRunning = std::max(0, sp->videoSavesRunning - 1);
+            sp->shownSaveProgress = -2;
             sp->videosBeingSaved.removeFirstMatchingValue(video);
             if (sp->videoRecording)
             {

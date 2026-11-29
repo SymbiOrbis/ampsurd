@@ -741,7 +741,10 @@ public:
     // is closed (owner 2026-11-29: a 25-minute take stopped with the panel closed kept the camera / screen
     // recording, and closing the app then lost it). The editor calls this every tick.
     void checkVideoTake();
+    bool isVideoTakeRunning() const { return videoRecording; }
+    void backgroundTick(); // the player panel is closed: keeps the video take and the camera window up to date
     // a video take is recording, or its video is still being made: the app must not quit yet
+    float videoSaveProgress() const { return saveProgress != nullptr && videoSavesRunning > 0 ? saveProgress->load() : -2.0f; }
     bool videoWorkPending() const { return videoRecording || videoSavePending || videoMixing || videoSavesRunning > 0; }
     void endVideoTakeForQuit(); // quitting: a running video take ends (and is saved)
 
@@ -797,6 +800,9 @@ private:
     bool videoMixing = false;
     bool videoSavePending = false; // the take ended, its save starts once the camera file is complete
     int videoSavesRunning = 0;
+    std::shared_ptr<std::atomic<float>> saveProgress; // the newest save's MP4 progress (0..1, -1 = mixing the sound)
+    int shownSaveProgress = -2;
+    void showSaveProgress();
     juce::Array<juce::File> videosBeingSaved; // camera files of takes whose MP4 is being made
     int videoActivity = -1; // the log's "at the same time" for dropouts during a video take (camera / screen use the CPU)
     double replaceArmedAt = -1.0;

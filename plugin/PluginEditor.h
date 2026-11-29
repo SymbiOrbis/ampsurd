@@ -55,6 +55,8 @@ public:
     void refreshAll() { timerCallback(); }
 
 private:
+    double lastTickMs = 0.0; // window-thread stall check (timerCallback)
+
     void timerCallback() override;
 
     struct Content final : public juce::Component

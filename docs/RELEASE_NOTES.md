@@ -21,7 +21,13 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- Video takes: STOP (the camera window's button, the player's STOP / REC, Space) ends a running video take at once,
+  whatever else is going on; closing the camera window during a take stops and saves it.
+- Saving a video shows its progress (SAVING THE VIDEO... 42 %) in the camera window and the player.
+- The camera window's REC / STOP button, blinking sign and title stay up to date with the player closed; the window
+  is repainted less often while recording (lighter for a maximised window).
+- The log notes REC / STOP presses, each video save (start, progress, saved / failed and why) and moments when
+  AMPSURD's window did not respond for more than 2 seconds.
 
 ## AMPSURD 0.9.29 (beta)
 

@@ -248,7 +248,8 @@ bool AmpsurdEditor::keyPressed(const juce::KeyPress& key)
     if (key == juce::KeyPress::spaceKey)
     {
         // Space: STOP while playing or recording (also a VIDEO take: the panel finishes it), otherwise PLAY
-        if (st == S::playing || st == S::recording) pl->stop();
+        if (content.playerPanel != nullptr && content.playerPanel->isVideoTakeRunning()) content.playerPanel->recordPressed(); // stopped + saved at once
+        else if (st == S::playing || st == S::recording || st == S::pausedRec) pl->stop();
         else pl->play(); // also CONTINUE after a pause
         return true;
     }
@@ -477,6 +478,20 @@ void AmpsurdEditor::showIr(int slot)
 
 void AmpsurdEditor::timerCallback()
 {
+    {
+        // the window thread got stuck (owner 2026-11-29: STOP did not react during a long video take): say so in
+        // the log, with what was going on, so the next report shows it
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (lastTickMs > 0.0 && now - lastTickMs > 2000.0)
+        {
+            juce::String what;
+            if (content.playerPanel != nullptr && content.playerPanel->isVideoTakeRunning()) what = " - during a video take";
+            else if (content.playerPanel != nullptr && content.playerPanel->videoWorkPending()) what = " - while a video was being saved";
+            proc.getEventLog().add("Window", "AMPSURD's window did not respond for " + juce::String((now - lastTickMs) / 1000.0, 1)
+                                                 + " s (clicks and keys waited)" + what);
+        }
+        lastTickMs = now;
+    }
     proc.expireEqClipboard(); // an unused EQ copy ends after 20 s
     if (content.cabIrs.isVisible() && proc.getSlotStatus(content.cabIrs.getSlot()).state == AmpsurdProcessor::SlotState::empty)
         content.cabIrs.close(); // its amp was removed
@@ -509,8 +524,7 @@ void AmpsurdEditor::timerCallback()
         if (playerView) content.playerPanel->refresh();
         else
         {
-            if (auto* pl = proc.getPlayer()) pl->poll();
-            content.playerPanel->checkVideoTake(); // a video take stopped with the panel closed is saved too
+            content.playerPanel->backgroundTick(); // a video take stopped with the panel closed is saved too
         }
         // the button shows a recording even while the panel is closed (blinks)
         auto* pl = proc.getPlayer();
