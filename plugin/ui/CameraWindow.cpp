@@ -201,10 +201,13 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
         auto& b = armButtons[t];
         b.getProperties().set("redWhenOn", true);
         b.setTooltip("ARM: this track is recorded by REC. While recording: switches this track's recording on / off from here on (the other track goes on)");
+        b.setButtonText(juce::String(player.isArmed(t) ? "ARMED: " : "ARM ") + PlayerRecorder::trackName(t, player.isTwoPlayers()));
+        b.setToggleState(player.isArmed(t), juce::dontSendNotification);
         b.onClick = [this, t] { if (onArm) onArm(t); };
         addAndMakeVisible(b);
     }
     listenButton.setTooltip("INPUT 2 on the speakers (LISTEN) or not (MUTED - a microphone would feed back). It is recorded either way when armed");
+    listenButton.setButtonText(player.isInput2Listen() ? "INPUT 2: LISTEN" : "INPUT 2: MUTED");
     listenButton.onClick = [this] { if (onListen) onListen(); };
     addAndMakeVisible(listenButton);
     addAndMakeVisible(playButton);
