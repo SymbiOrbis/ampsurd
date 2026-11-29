@@ -3281,7 +3281,7 @@ void PlayerPanel::refresh()
     recButton.setButtonText(st == S::recording && punching ? "PUNCH OUT" : "REC");
     pauseButton.setToggleState(st == S::pausedPlay || st == S::pausedRec, juce::dontSendNotification);
     pauseButton.setButtonText(st == S::pausedPlay || st == S::pausedRec ? "CONTINUE" : "PAUSE");
-    if (videoRecording && st != S::recording && st != S::pausedRec) finishVideoTake(); // STOP ended the video take
+    checkVideoTake(); // STOP ended the video take
     if (cameraWindow != nullptr)
     {
         cameraWindow->view().setSoundChoice(contentBox.getSelectedId());
@@ -3352,6 +3352,8 @@ void PlayerPanel::setVideo(bool on)
             });
         auto& v = cameraWindow->view();
         v.onRec = [this] { recordPressed(true); };
+        v.onArm = [this](int t) { armPressed(t); };
+        v.onListen = [this] { setInput2Listen(!player.isInput2Listen()); };
         v.onKey = [this](const juce::KeyPress& k) { return onKey && onKey(k); };
         v.onBoxMovedAfterTake = [this](juce::Rectangle<float> r) {
             // the box moved after the take: the take's box is there for its whole length (shown / hidden times stay)
@@ -3450,6 +3452,7 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
     {
         if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
         if (st == S::recording || st == S::pausedRec) { player.stop(); return; } // a video take ends with REC or STOP
+        if (videoRecording) { finishVideoTake(); return; } // already stopped, the camera still records: STOP ends it now
         if (!camera.isOpen()) { setStatus("VIDEO: no camera is open - see the camera window."); return; }
         if (videoMixing)
         {
@@ -3648,6 +3651,20 @@ void PlayerPanel::chooseInput2(bool armAfter)
     });
 }
 
+void PlayerPanel::checkVideoTake()
+{
+    using S = PlayerRecorder::State;
+    const auto st = player.getState();
+    if (videoRecording && st != S::recording && st != S::pausedRec) finishVideoTake();
+}
+
+void PlayerPanel::endVideoTakeForQuit()
+{
+    if (!videoRecording) return;
+    player.stop();
+    finishVideoTake();
+}
+
 void PlayerPanel::finishVideoTake()
 {
     videoRecording = false;
@@ -3694,8 +3711,10 @@ void PlayerPanel::finishVideoTake()
     else
         setStatus("Video take recorded - the video with its sound is being made...");
     // the camera finishes its file a moment after STOP: check that it really exists
+    videoSavePending = true;
     juce::Timer::callAfterDelay(2500, [sp = juce::Component::SafePointer<PlayerPanel>(this), f] {
         if (sp == nullptr) return;
+        sp->videoSavePending = false;
         if (!f.existsAsFile() || f.getSize() < 1024)
             sp->setStatus("VIDEO: the camera did not write a video file (" + f.getFileName()
                           + "). Is the camera used by another app? Please report it with your camera's name.");

@@ -196,6 +196,17 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
     recButton.setTooltip("Starts a video take at the playhead - where the vertical line is in the player's timeline (with count-in if it is on), recording the armed tracks. Press again to stop. "
                          "Keys: R or Ctrl+R start, Space stops");
     recButton.onClick = [this] { if (onRec) onRec(); };
+    for (int t = 0; t < 2; ++t)
+    {
+        auto& b = armButtons[t];
+        b.getProperties().set("redWhenOn", true);
+        b.setTooltip("ARM: this track is recorded by REC. While recording: switches this track's recording on / off from here on (the other track goes on)");
+        b.onClick = [this, t] { if (onArm) onArm(t); };
+        addAndMakeVisible(b);
+    }
+    listenButton.setTooltip("INPUT 2 on the speakers (LISTEN) or not (MUTED - a microphone would feed back). It is recorded either way when armed");
+    listenButton.onClick = [this] { if (onListen) onListen(); };
+    addAndMakeVisible(listenButton);
     addAndMakeVisible(playButton);
     playButton.setTooltip("Plays the video take with AMPSURD's sound (the same as the saved video will have). Again: stop");
     playButton.onClick = [this] { if (playingBack) stopPlayback(); else startPlayback(); };
@@ -503,6 +514,7 @@ void CameraView::resized()
     offsetSlider.setBounds(bottom.removeFromLeft(juce::jmin(300, bottom.getWidth())));
     r.removeFromBottom(24); // the note above the offset
     auto controls = r.removeFromBottom(34);
+    auto tracks = r.removeFromBottom(32);
     auto watch = r.removeFromBottom(32);
     auto seek = r.removeFromBottom(24);
     seekTimeArea = seek.removeFromRight(92);
@@ -510,6 +522,17 @@ void CameraView::resized()
     watch.removeFromLeft(70);
     const int ww = juce::jmin(420, watch.getWidth());
     watchBox.setBounds(watch.removeFromLeft(ww).withSizeKeepingCentre(ww, 26));
+    tracks.removeFromLeft(70);
+    for (auto& b : armButtons)
+    {
+        const int w = juce::jmin(150, tracks.getWidth());
+        b.setBounds(tracks.removeFromLeft(w).withSizeKeepingCentre(w, 26));
+        tracks.removeFromLeft(8);
+    }
+    {
+        const int w = juce::jmin(150, tracks.getWidth());
+        listenButton.setBounds(tracks.removeFromLeft(w).withSizeKeepingCentre(w, 26));
+    }
     recButton.setBounds(controls.removeFromLeft(96).withSizeKeepingCentre(96, 30));
     controls.removeFromLeft(8);
     playButton.setBounds(controls.removeFromLeft(86).withSizeKeepingCentre(86, 30));
@@ -558,6 +581,7 @@ void CameraView::paint(juce::Graphics& g)
     r.removeFromBottom(34); // REC / SAVE row
     g.setFont(Fonts::get().label(11.0f));
     g.setColour(textDim);
+    g.drawText("TRACKS", r.removeFromBottom(32).removeFromLeft(66), juce::Justification::centredLeft, false);
     g.drawText("WATCH", r.removeFromBottom(32).removeFromLeft(66), juce::Justification::centredLeft, false);
     r.removeFromBottom(24); // the bar under the video
     {
@@ -580,14 +604,18 @@ void CameraView::paint(juce::Graphics& g)
     }
     if (camera.isRecording())
     {
-        // shown as text, not only by colour
-        const auto tag = juce::Rectangle<int>(r.getRight() - 150, r.getY() + 8, 140, 22);
-        g.setColour(accent);
-        g.fillRoundedRectangle(tag.toFloat(), 3.0f);
+        // shown as text, not only by colour; blinks like the PLAYER / REC button in the main window (owner 2026-11-29:
+        // a clear sign that a take is being recorded)
+        const bool on = (juce::Time::getMillisecondCounter() / 500) % 2 == 0;
+        g.setColour(accent.withAlpha(on ? 1.0f : 0.45f));
+        g.drawRect(r, 3);
+        const auto tag = juce::Rectangle<int>(r.getRight() - 196, r.getY() + 8, 186, 30);
+        g.setColour(accent.withAlpha(on ? 1.0f : 0.35f));
+        g.fillRoundedRectangle(tag.toFloat(), 4.0f);
         g.setColour(juce::Colours::white);
-        g.setFont(Fonts::get().semibold(12.0f));
+        g.setFont(Fonts::get().semibold(15.0f));
         const int secs = (int) player.getPositionSeconds();
-        g.drawText(juce::String::charToString((juce::juce_wchar) 0x25CF) + " REC VIDEO " + juce::String(secs / 60) + ":"
+        g.drawText(juce::String::charToString((juce::juce_wchar) 0x25CF) + " RECORDING " + juce::String(secs / 60) + ":"
                        + juce::String(secs % 60).paddedLeft('0', 2),
                    tag, juce::Justification::centred, false);
     }
@@ -624,6 +652,36 @@ void CameraView::refresh()
     if (recButton.getButtonText() != recShown) recButton.setButtonText(recShown);
     recButton.setToggleState(recording, juce::dontSendNotification);
     recButton.setEnabled(camera.isOpen() || recording);
+    for (int t = 0; t < 2; ++t)
+    {
+        const bool armed = player.isArmed(t);
+        const auto txt = juce::String(armed ? "ARMED: " : "ARM ") + PlayerRecorder::trackName(t, player.isTwoPlayers());
+        if (armButtons[t].getButtonText() != txt) armButtons[t].setButtonText(txt);
+        armButtons[t].setToggleState(armed, juce::dontSendNotification);
+    }
+    {
+        const bool listen = player.isInput2Listen();
+        const juce::String txt = listen ? "INPUT 2: LISTEN" : "INPUT 2: MUTED";
+        if (listenButton.getButtonText() != txt) listenButton.setButtonText(txt);
+        listenButton.setToggleState(listen, juce::dontSendNotification);
+        listenButton.setEnabled(!player.isTwoPlayers()); // TWO PLAYERS: player 2 is always heard
+    }
+    {
+        // the blinking REC sign and the time, also in the window's title (seen in the taskbar)
+        const bool rec = camera.isRecording();
+        const bool blink = rec && (juce::Time::getMillisecondCounter() / 500) % 2 == 0;
+        const int sec = rec ? (int) player.getPositionSeconds() : -1;
+        if (blink != lastBlink || sec != lastRecSecond)
+        {
+            lastBlink = blink;
+            lastRecSecond = sec;
+            repaint();
+            if (auto* w = dynamic_cast<juce::DocumentWindow*>(getTopLevelComponent()))
+                w->setName(rec ? juce::String(blink ? juce::String::charToString((juce::juce_wchar) 0x25CF) : juce::String("  ")) + " RECORDING "
+                                     + juce::String(sec / 60) + ":" + juce::String(sec % 60).paddedLeft('0', 2) + " - AMPSURD - Camera"
+                               : juce::String("AMPSURD - Camera"));
+        }
+    }
     // playback ends with the video, or when the player was stopped elsewhere
    #if JUCE_WINDOWS || JUCE_MAC
     // (the video's own isPlaying() can lag behind on Windows: it ends at its last frame or when the player stops)
@@ -875,11 +933,11 @@ CameraWindow::CameraWindow(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p
     setLookAndFeel(&lnf);
     auto v = std::make_unique<CameraView>(c, sc, p);
     contentView = v.get();
-    v->setSize(600, 646);
+    v->setSize(600, 678);
     setContentOwned(v.release(), true);
     setUsingNativeTitleBar(true);
     setResizable(true, false);
-    setResizeLimits(480, 506, 16384, 16384); // maximised: the whole screen
+    setResizeLimits(480, 538, 16384, 16384); // maximised: the whole screen
     centreWithSize(getWidth(), getHeight());
     setAlwaysOnTop(true); // stays in front of AMPSURD's window while you play / save (owner, 2026-10-22)
     setVisible(true);

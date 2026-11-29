@@ -21,7 +21,14 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- A video take stopped while the player panel is closed (Space, or STOP in the camera window) is now finished and
+  saved right away - before, the camera and the screen kept recording and the video was only saved after opening
+  the player again.
+- Closing AMPSURD while a video is recording or still being saved no longer loses it: AMPSURD says it is saving
+  and closes by itself when the video is saved (QUIT NOW closes anyway).
+- Camera window: a big blinking RECORDING sign (and a blinking red frame and the window title) while a take is
+  recorded; a TRACKS row with ARM for each track (also while recording) and INPUT 2 LISTEN / MUTED.
+- TWO PLAYERS always starts switched off; loading a preset no longer switches it on or off.
 
 ## AMPSURD 0.9.28 (beta)
 

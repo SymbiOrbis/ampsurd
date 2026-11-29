@@ -196,6 +196,55 @@ struct AmpsurdWindow final : public juce::StandaloneFilterWindow
             if (auto* e = findEditor(*ch)) return e;
         return nullptr;
     }
+
+    // X / Alt+F4: the same as quitting (waits for a video that is still being saved)
+    void closeButtonPressed() override
+    {
+        if (auto* app = juce::JUCEApplicationBase::getInstance()) app->systemRequestedQuit();
+    }
+};
+
+// Quitting while a video take records or its video is being made would lose the video (owner 2026-11-29: a
+// 25-minute take). The take is ended, AMPSURD says it is saving and quits by itself once the video is saved;
+// QUIT NOW quits anyway.
+struct QuitWhenVideoSaved final : private juce::Timer
+{
+    std::function<bool()> pending;
+    std::function<void()> quitNow;
+    juce::Component::SafePointer<juce::AlertWindow> box;
+    bool done = false;
+
+    void begin()
+    {
+        auto* w = new juce::AlertWindow("AMPSURD",
+                                        "The video is being saved - this takes about as long as the video itself.\n\n"
+                                        "AMPSURD closes by itself as soon as it is saved.",
+                                        juce::MessageBoxIconType::InfoIcon);
+        w->addButton("QUIT NOW (the video is lost)", 1);
+        w->addButton("DON'T QUIT", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        box = w;
+        w->enterModalState(true, juce::ModalCallbackFunction::create([this](int r) {
+            box = nullptr;
+            if (done) return;
+            if (r == 1) finish(true);
+            else { done = true; stopTimer(); }
+        }), true);
+        startTimer(500);
+    }
+    bool isWaiting() const { return !done; }
+
+private:
+    void timerCallback() override
+    {
+        if (!done && pending && !pending()) finish(true);
+    }
+    void finish(bool quit)
+    {
+        done = true;
+        stopTimer();
+        if (box != nullptr) box->exitModalState(0);
+        if (quit && quitNow) juce::MessageManager::callAsync(quitNow);
+    }
 };
 
 // covers JUCE's Options button and takes its clicks (follows the button's size)
@@ -337,6 +386,19 @@ public:
 
     void systemRequestedQuit() override
     {
+        if (quitWaiter != nullptr && quitWaiter->isWaiting()) return; // already waiting for the video
+        if (auto* ed = mainWindow != nullptr ? AmpsurdWindow::findEditor(*mainWindow) : nullptr; ed != nullptr && !forceQuit && ed->isVideoWorkPending())
+        {
+            ed->endVideoTakeForQuit();
+            quitWaiter = std::make_unique<QuitWhenVideoSaved>();
+            quitWaiter->pending = [this] {
+                auto* e = mainWindow != nullptr ? AmpsurdWindow::findEditor(*mainWindow) : nullptr;
+                return e != nullptr && e->isVideoWorkPending();
+            };
+            quitWaiter->quitNow = [this] { forceQuit = true; systemRequestedQuit(); };
+            quitWaiter->begin();
+            return;
+        }
         if (headless != nullptr) headless->savePluginState();
         if (mainWindow != nullptr) mainWindow->pluginHolder->savePluginState();
         if (juce::ModalComponentManager::getInstance()->cancelAllModalComponents())
@@ -352,6 +414,8 @@ private:
     std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
     std::unique_ptr<ClickCatcher> optionsCatcher;
     std::unique_ptr<juce::StandalonePluginHolder> headless;
+    std::unique_ptr<QuitWhenVideoSaved> quitWaiter;
+    bool forceQuit = false;
 };
 } // namespace ampsurd
 

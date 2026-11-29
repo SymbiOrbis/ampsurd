@@ -737,6 +737,13 @@ public:
     void recordPressed(bool fromCameraWindow = false); // REC (player, camera window) and the R key: audio take / punch, or a VIDEO take (VIDEO on)
     std::function<void()> onClose;
     std::function<bool(const juce::KeyPress&)> onKey; // the main window's keys, also from the camera window
+    // a video take that STOP (Space, the camera window) ended is finished and saved also while the player panel
+    // is closed (owner 2026-11-29: a 25-minute take stopped with the panel closed kept the camera / screen
+    // recording, and closing the app then lost it). The editor calls this every tick.
+    void checkVideoTake();
+    // a video take is recording, or its video is still being made: the app must not quit yet
+    bool videoWorkPending() const { return videoRecording || videoSavePending || videoMixing || videoSavesRunning > 0; }
+    void endVideoTakeForQuit(); // quitting: a running video take ends (and is saved)
 
 private:
     void loadBacking();
@@ -788,6 +795,7 @@ private:
     // in the background - a new video take may start meanwhile (owner 2026-11-14: after a 24-minute take REC did
     // nothing for 4 minutes)
     bool videoMixing = false;
+    bool videoSavePending = false; // the take ended, its save starts once the camera file is complete
     int videoSavesRunning = 0;
     juce::Array<juce::File> videosBeingSaved; // camera files of takes whose MP4 is being made
     int videoActivity = -1; // the log's "at the same time" for dropouts during a video take (camera / screen use the CPU)

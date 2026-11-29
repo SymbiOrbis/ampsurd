@@ -79,7 +79,10 @@ public:
     juce::String openCamera(int index);
     void setStatus(const juce::String& s);      // the player's status line, shown here too
     void setSoundChoice(int id);                // 1 = GUITAR + BACKING, 2 = GUITAR ONLY (as in the player)
-    std::function<void()> onRec, onShowFile;    // REC / STOP, SHOW FILE (the player panel does the work)
+    std::function<void()> onRec, onShowFile;
+    // the tracks from here too (owner 2026-11-29): ARM per track (also while recording = punch in / out), INPUT 2 heard or not
+    std::function<void(int)> onArm;
+    std::function<void()> onListen;    // REC / STOP, SHOW FILE (the player panel does the work)
     std::function<bool(const juce::KeyPress&)> onKey; // R / Ctrl+R / Space here too: the main window's keys
     bool keyPressed(const juce::KeyPress& k) override { return onKey && onKey(k); }
     std::function<void(int)> onSoundChoice;
@@ -126,6 +129,9 @@ private:
     int listCheck = 0;
     bool playingFile = false;                     // playing a saved video (its own sound), not the take
     juce::TextButton recButton { "REC" }, playButton { "PLAY" }, showButton { "SHOW FILE" };
+    juce::TextButton armButtons[2], listenButton;
+    bool lastBlink = false;
+    int lastRecSecond = -1;
     juce::String notice;
     double noticeUntil = 0.0;
     bool noticeOk = true;

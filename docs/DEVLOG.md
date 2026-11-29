@@ -6,6 +6,35 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-11-29 — Session 5z3: video takes: saved when stopped with the player closed, quitting waits, blinking REC + tracks in the camera window, TWO PLAYERS off at start - Claude (Opus 5.5)
+
+- Owner: "I have recorder a 25 minute long video. I could switch of that recording screen and the video did not
+  get stored." His log + Takes folder: take 15:29:57, the sound stopped 15:53:21 (STOP / Space with the player panel
+  closed), but the camera kept recording until the camera was switched off at 15:54:29 (44180 pictures) and the
+  screen until 16:02:02, when the app was closed - "Screen box attached" is the last log line (the player's
+  destructor), the save never started. The raw files are intact (Video / Screen / Take / Track / Input 2 track
+  2026-11-29 15-29-57 / 15-53-2x).
+- Cause: the "STOP ended the video take" check ran only in PlayerPanel::refresh(), which the editor calls only while
+  the player panel is shown. New PlayerPanel::checkVideoTake(), called every tick also while the panel is closed.
+- Quitting (X, Alt+F4, system quit) while a video take records, waits for its camera file or its MP4 is being made:
+  the take is ended, a box says the video is being saved and AMPSURD quits by itself when it is saved; QUIT NOW (the
+  video is lost) / DON'T QUIT. (AmpsurdWindow::closeButtonPressed -> systemRequestedQuit, QuitWhenVideoSaved.)
+- Owner (same afternoon): "the stop button did not react" (same cause - the take was never finished; a REC / STOP
+  press on a stopped take that still records now finishes it), "clear indication on the pop up window that
+  recording is in progress, it could blink" - the camera window's RECORDING m:ss tag is bigger and blinks (500 ms,
+  like the main window's REC button), a red frame around the picture blinks with it, the window title says
+  "RECORDING m:ss"; "the option to mute inputs / arm and unarm recording from there" - a TRACKS row: ARM GUITAR /
+  INPUT 2 (PLAYER 1 / 2; while recording = that track punches in / out) and INPUT 2: LISTEN / MUTED (window 678 px
+  high); "2 player mode should NOT be default" - the twoPlayers parameter is no longer taken from presets or the last
+  session (restoreState keeps the current value; it starts off).
+- Rescue of the lost take for the owner: ffmpeg command from the raw files (camera WMV + screen MP4 at +0.30 s in a
+  fixed box + Take / Input 2 take, the latter delayed 94.525 s from the file lengths; no backing).
+- Files: plugin/ui/Components.h/.cpp, plugin/ui/CameraWindow.h/.cpp, plugin/PluginEditor.h/.cpp,
+  plugin/PluginProcessor.cpp, plugin/standalone/StandaloneApp.cpp.
+  Tested: builds (Linux); not run with a camera (Windows / Mac CI builds it).
+
+---
+
 ## 2026-11-28 — Release 0.9.28 - Claude (Opus 5.5)
 
 - Owner: "release pleas ethe latest version" - 0.9.28 published. Windows files to be

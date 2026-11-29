@@ -439,6 +439,16 @@ void AmpsurdEditor::selectSlot(int slot)
     timerCallback();
 }
 
+bool AmpsurdEditor::isVideoWorkPending() const
+{
+    return content.playerPanel != nullptr && content.playerPanel->videoWorkPending();
+}
+
+void AmpsurdEditor::endVideoTakeForQuit()
+{
+    if (content.playerPanel != nullptr) content.playerPanel->endVideoTakeForQuit();
+}
+
 void AmpsurdEditor::showPlayer(bool show)
 {
     if (!content.playerPanel) return;
@@ -497,7 +507,11 @@ void AmpsurdEditor::timerCallback()
     {
         content.playerPanel->setVisible(playerView);
         if (playerView) content.playerPanel->refresh();
-        else if (auto* pl = proc.getPlayer()) pl->poll();
+        else
+        {
+            if (auto* pl = proc.getPlayer()) pl->poll();
+            content.playerPanel->checkVideoTake(); // a video take stopped with the panel closed is saved too
+        }
         // the button shows a recording even while the panel is closed (blinks)
         auto* pl = proc.getPlayer();
         const bool rec = pl->getState() == PlayerRecorder::State::recording;

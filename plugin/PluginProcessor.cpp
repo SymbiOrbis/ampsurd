@@ -2557,6 +2557,10 @@ void AmpsurdProcessor::restoreState(const juce::ValueTree& tree, const juce::Fil
                 child.setProperty("value", rp->convertFrom0to1(rp->getDefaultValue()), nullptr);
                 paramsOnly.appendChild(child, nullptr);
             }
+    // TWO PLAYERS is never taken from a preset or the last session (owner 2026-11-29: "2 player mode should NOT be
+    // default"): it starts off and stays as it is until switched in the settings menu
+    if (auto tp = paramsOnly.getChildWithProperty("id", "twoPlayers"); tp.isValid())
+        tp.setProperty("value", twoPlayersParam != nullptr && twoPlayersParam->load() > 0.5f ? 1.0f : 0.0f, nullptr);
     params.replaceState(paramsOnly);
     resyncMute.store(true); // the loaded MUTE states are taken as they are (no fader moves)
 

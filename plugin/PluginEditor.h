@@ -46,6 +46,9 @@ public:
     // TWO PLAYERS (owner 2026-11-12): on = player 2 on the other input through the amps marked P2 (none yet: amps 4 + 5)
     void setTwoPlayers(bool on);
     bool isFullScreen() const { return fullScreen; }
+    // quitting the app: a video take still recording / being saved (the app waits for it)
+    bool isVideoWorkPending() const;
+    void endVideoTakeForQuit();
     void showRoot(bool show); // ROOT panel (experimental module; does nothing without it)
     void showDoubler(bool show); // DOUBLER panel (experimental module; does nothing without it)
     void showFxPage(int which) { content.globalEq.selectFx(which); } // tests / screenshots
