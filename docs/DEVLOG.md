@@ -6,6 +6,19 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-11-30 — Session 5z5: Diezel Herbert recording projects; builder accepts CH2plus_ / CH2minus_ - Claude (Opus 5.5)
+
+- Owner: recording projects for the Diezel Herbert (Mk I) like the earlier ones (the source from the beginning, every
+  track the same 0..end). Made from the 5 Nov AMPSURD_NAM_captures.RPP / tone sweeps kits: "Diezel Herbert NAM
+  captures.RPP" (11 GAIN positions 7:30-17:00) and "Diezel Herbert tone sweeps.RPP" (T00-T13), folders CH1, CH2minus,
+  CH2plus (channel 2's +/- voicing switch), CH3; Mid Cut off, V2 (Master Volume 2) off. Saved to the owner's
+  NAMs\Diezel Herbert folder. CH1 has no gain knob (Volume only): owner asked whether one NAM is enough - answered
+  yes, asked whether to change the project.
+- Builder (AmpProfileFile): a sweep name's channel prefix is any "ch..." token before "Tnn" (was "ch" + digits only),
+  so CH2plus_T00_ref_all_noon is read. Tested: ui_snapshot AMP BUILDER CAPTURE CHECK PASS (4 known failures as before).
+
+---
+
 ## 2026-11-30 — Release 0.9.30 - Claude (Opus 5.5)
 
 - Owner: "please publish latest version" - 0.9.30 published. Windows files to be

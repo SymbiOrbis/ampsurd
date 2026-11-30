@@ -21,7 +21,7 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- Amp builder: tone sweeps may start with any channel name, e.g. CH2plus_T00_ref_all_noon.
 
 ## AMPSURD 0.9.30 (beta)
 
