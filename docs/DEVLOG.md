@@ -6,6 +6,13 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-11-30 — Release 0.9.30 - Claude (Opus 5.5)
+
+- Owner: "please publish latest version" - 0.9.30 published. Windows files to be
+  signed by the owner.
+
+---
+
 ## 2026-11-29 — Session 5z4: STOP during long video takes, video saving visible in the log - Claude (Opus 5.5)
 
 - Owner (0.9.29): "after a longer recording the stop button does not react at all ... now I could close but the
