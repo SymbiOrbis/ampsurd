@@ -21,6 +21,15 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+(nothing yet)
+
+## AMPSURD 0.9.31 (beta)
+
+**Windows 10 / 11 (64-bit):** AMPSURD-Windows-Setup.exe installs the VST3 plugin and the standalone app.
+**macOS 10.15 or newer:** AMPSURD-macOS.pkg installs the app, the VST3 plugin and the Audio Unit. Installing over an
+older version is fine: presets and recordings (Documents/AMPSURD) stay untouched.
+
+New in 0.9.31:
 - AMPSURD IRs: mic positions 0 - 20 mm (the dust cap) added - every row now runs 0 .. 100 mm (21 boxes), brighter
   towards the centre. Calculated with the same position formula as the rest; 25 - 100 mm sound exactly as before.
   Presets and tones with an AMPSURD IR keep their sound and point. EXPORT ALL writes 189 IRs.

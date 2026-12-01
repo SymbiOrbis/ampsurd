@@ -6,6 +6,13 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-01 — Release 0.9.31 - Claude (Opus 5.5)
+
+- Owner: "yes, please implement and publish" - 0.9.31 published. Windows files to be
+  signed by the owner.
+
+---
+
 ## 2026-12-01 — Session 5z6: AMPSURD IRs 0 - 20 mm; Diezel Herbert amps (HG5) - Claude (Opus 5.5)
 
 - Owner: "Can we add the missing IRs from 0 to 20 mm?" -> answered (the position formula of make_irs.py works below

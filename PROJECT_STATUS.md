@@ -66,7 +66,7 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.29 released 2026-11-29:** a video take stopped with the player panel closed is finished and saved at once; quitting waits for a video that is still recording / being saved (QUIT NOW to force); camera window: blinking RECORDING sign, ARM / INPUT 2 LISTEN buttons; TWO PLAYERS always starts off. Not tested with a camera yet.
 
-**In main, not released yet:** AMPSURD IRs from 0 mm (21 boxes per row, 0 - 100 mm; old presets keep their sound).
+**Public beta v0.9.31 released 2026-12-01:** AMPSURD IRs from 0 mm (21 boxes per row, 0 - 100 mm; old presets keep their sound). Windows files to be signed by the owner.
 
 **Public beta v0.9.30 released 2026-11-30:** STOP ends a video take at once (camera window, player, Space; closing the camera window stops and saves it); video save progress shown; the log records REC / STOP presses, every video save and window stalls. Not tested with a camera yet.
 
