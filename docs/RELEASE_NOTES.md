@@ -21,6 +21,9 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- AMPSURD IRs: mic positions 0 - 20 mm (the dust cap) added - every row now runs 0 .. 100 mm (21 boxes), brighter
+  towards the centre. Calculated with the same position formula as the rest; 25 - 100 mm sound exactly as before.
+  Presets and tones with an AMPSURD IR keep their sound and point. EXPORT ALL writes 189 IRs.
 - Amp builder: tone sweeps may start with any channel name, e.g. CH2plus_T00_ref_all_noon.
 
 ## AMPSURD 0.9.30 (beta)

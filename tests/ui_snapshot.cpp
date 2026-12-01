@@ -303,7 +303,7 @@ static int webShots(const juce::File& out, int argc, char** argv)
         auto& mx = e->getCabIrMatrix();
         mx.resetRows();
         mx.slideRow(1, 3);
-        mx.choose(ampsurd::CabIrModel::atMap(mx.getOrder(), mx.getOffsets(), 6.0, 0.4));
+        mx.choose(ampsurd::CabIrModel::atMap(mx.getOrder(), mx.getOffsets(), 11.0, 0.4));
         mx.flush();
         settle(0.8);
         shot("18_ampsurd_irs.png", &mx, 2);
@@ -807,10 +807,10 @@ int main(int argc, char** argv)
         mx.setHoverToListen(true);
         mx.setSnap(false);
         // the map's corners are the set's corners
-        const auto tl = mx.pointAt(mx.positionOf({ 0, 25 }).toInt()), br = mx.pointAt(mx.positionOf({ 8, 100 }).toInt());
+        const auto tl = mx.pointAt(mx.positionOf({ 0, 0 }).toInt()), br = mx.pointAt(mx.positionOf({ 8, 100 }).toInt());
         // (0.9.8: a point is the pair form on the map - check its place and what is heard there)
-        const bool mapOk = std::abs(tl.y) < 0.05 && std::abs(tl.x) < 0.05 && tl.row == 0.0 && std::abs(tl.mm - 25) < 0.3 && tl.t < 0.05
-                           && std::abs(br.y - 8) < 0.05 && std::abs(br.x - 15) < 0.05 && br.rowB == 8 && br.t > 0.95 && std::abs(br.mmB - 100) < 0.3;
+        const bool mapOk = std::abs(tl.y) < 0.05 && std::abs(tl.x) < 0.05 && tl.row == 0.0 && std::abs(tl.mm) < 0.3 && tl.t < 0.05
+                           && std::abs(br.y - 8) < 0.05 && std::abs(br.x - 20) < 0.05 && br.rowB == 8 && br.t > 0.95 && std::abs(br.mmB - 100) < 0.3;
         if (!mapOk) std::cout << "  map corners: " << ampsurd::CabIrModel::toRef(tl) << " / " << ampsurd::CabIrModel::toRef(br) << "\n";
         mx.choose({ 3.0, 45.0 }); // HEAVY 77 + DYN, 45 mm
         mx.flush();
@@ -892,25 +892,25 @@ int main(int argc, char** argv)
         // point in it along, at its exact place (owner 2026-11-28), so it keeps its sound
         bool rowsOk = false;
         {
-            mx.choose({ 3.0, 45.0 }); // display row 3 = HEAVY 77 + DYN, box 4 = 45 mm
+            mx.choose({ 3.0, 45.0 }); // display row 3 = HEAVY 77 + DYN, box 9 = 45 mm
             mx.flush();
             settleIr(600);
-            mx.slideRow(3, 2); // HEAVY 77 DYN two boxes right: the point goes along to box 6, still 45 mm
+            mx.slideRow(3, 2); // HEAVY 77 DYN two boxes right: the point goes along to box 11, still 45 mm
             mx.flush();
             settleIr(900);
             ampsurd::CabPoint a, b;
             bool slid = proc->getCabIrPoint(0, a) && a.row == 3.0 && a.mm == 45.0 && a.hasLayout && a.offset[3] == 2
-                              && std::abs(a.x - 6.0) < 1e-9;
+                              && std::abs(a.x - 11.0) < 1e-9;
             // slid left by 3: the point goes 3 boxes left with it, same sound
-            mx.choose(ampsurd::CabIrModel::atMap(mx.getOrder(), mx.getOffsets(), 14.3, 2.0)); // row 2, near the right end
+            mx.choose(ampsurd::CabIrModel::atMap(mx.getOrder(), mx.getOffsets(), 19.3, 2.0)); // row 2, near the right end
             const double mmBefore = mx.getChosen().mm;
             mx.slideRow(2, -3);
-            const bool along = std::abs(mx.getChosen().x - 11.3) < 1e-9 && std::abs(mx.getChosen().mm - mmBefore) < 1e-9;
+            const bool along = std::abs(mx.getChosen().x - 16.3) < 1e-9 && std::abs(mx.getChosen().mm - mmBefore) < 1e-9;
             mx.slideRow(2, 3);
             std::cout << "  a slid row takes its point along " << slid << along << "\n";
             slid = slid && along;
             mx.moveRow(5, 4); // HEAVY 77 DYN WIDE (display row 5) up above HEAVY 77 RIBBON
-            mx.choose(ampsurd::CabIrModel::atMap(mx.getOrder(), mx.getOffsets(), 4.0, 3.5)); // between HEAVY 77 DYN and HEAVY 77 DYN WIDE
+            mx.choose(ampsurd::CabIrModel::atMap(mx.getOrder(), mx.getOffsets(), 9.0, 3.5)); // between HEAVY 77 DYN and HEAVY 77 DYN WIDE
             mx.flush();
             settleIr(900);
             const bool moved = proc->getCabIrPoint(0, b) && mx.getOrder()[4] == ampsurd::CabIrModel::rowOf(1, 1) && b.row == 3.0
@@ -936,7 +936,7 @@ int main(int argc, char** argv)
                                         juce::Time::getCurrentTime(), 1, dragged);
             };
             const auto area = mx.getMapArea();
-            const int cw = area.getWidth() / 16, rh = area.getHeight() / 9;
+            const int cw = area.getWidth() / ampsurd::CabIrModel::kColumns, rh = area.getHeight() / 9;
             const juce::Point<int> start { area.getX() + cw * 3 + cw / 2, area.getY() + rh / 2 }; // display row 0, box 3
             const auto before = mx.getChosen();
             mx.mouseDown(mev(start, start, false));

@@ -6,6 +6,26 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-01 — Session 5z6: AMPSURD IRs 0 - 20 mm; Diezel Herbert amps (HG5) - Claude (Opus 5.5)
+
+- Owner: "Can we add the missing IRs from 0 to 20 mm?" -> answered (the position formula of make_irs.py works below
+  25 mm: brighter towards the cap, ~+4 dB at 5 kHz at 0 mm vs 25 mm), owner: "yes, please implement and publish".
+- core CabIrModel: kMinMm 0 (kSetMinMm 25 = the original 144-file set), kColumns 21, kPeriod 40 (a row runs
+  0 .. 100 .. 0); new ref prefix "ampsurd-ir4:"; "ampsurd-ir3:" (16-box map) still read: same sound, the layout
+  moved onto the new map (point x + 5; each row's offset = x - q, q = its old place along the row -> same mm at the
+  point in every row). Old "ampsurd-ir2:" points land on box (mm / 5). CabIrMatrix: period 40 when sliding;
+  exported WAV level from the original 144 (0 mm exports peak at -0.55 dBFS); EXPORT ALL 189.
+- Tests: cab_ir_test ALL PASS (new: old 16-box refs -> same sound and positions; 0 .. 20 mm finite, brighter, named
+  P000mm..P020mm); ui_snapshot IR map checks moved to the 21-box map (not run here - no X11 headers in this
+  container; CI runs it).
+- Diezel Herbert (Mk I): 31 captures trained on RunPod (ESR 0.002 - 0.040); tone sweeps checked (T00/T13 within
+  0.4 dB, CH2minus 1.3 dB). CH2plus 16:00 re-recording had inverted polarity (corr -0.78 with the first take; the
+  builder saw "2.1 ms late") -> flipped back and retrained. Release folder "AMPSURD HG5 Captures" (CH1, CH2 MINUS,
+  CH3; CH2 PLUS after the retraining): metadata (name, Diezel / Herbert, notice) in every NAM, maker / model / notice
+  in amp.xml, READ ME like HG4; CH2 MINUS fades from silence (silenceFrom 0).
+
+---
+
 ## 2026-11-30 — Session 5z5: Diezel Herbert recording projects; builder accepts CH2plus_ / CH2minus_ - Claude (Opus 5.5)
 
 - Owner: recording projects for the Diezel Herbert (Mk I) like the earlier ones (the source from the beginning, every

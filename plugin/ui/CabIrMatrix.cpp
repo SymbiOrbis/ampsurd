@@ -26,7 +26,8 @@ juce::File irFolder()
     return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("AMPSURD").getChildFile("IRs");
 }
 
-// The original set's level: each IR at unit energy, then one common gain so the loudest peak is -1 dBFS.
+// The original set's level: each IR at unit energy, then one common gain so the loudest peak of the original 144
+// (25 .. 100 mm) is -1 dBFS - the same gain also for 0 .. 20 mm (added 0.9.31), so the original files stay as they were.
 double setGain(double rate)
 {
     static std::mutex m;
@@ -37,7 +38,7 @@ double setGain(double rate)
     }
     double peak = 0.0;
     for (int row = 0; row < M::kRows; ++row)
-        for (double mm = M::kMinMm; mm <= M::kMaxMm + 1e-9; mm += M::kStepMm)
+        for (double mm = M::kSetMinMm; mm <= M::kMaxMm + 1e-9; mm += M::kStepMm)
         {
             const auto ir = M::make({ (double) row, mm }, rate);
             double e = 0.0, pk = 0.0;
@@ -165,7 +166,7 @@ CabPoint CabIrMatrix::onMap(CabPoint p) const
 
 juce::Point<float> CabIrMatrix::positionOf(CabPoint p) const
 {
-    // box centres: x = 0..15, y = 0..8 (box units); a simple point = where it sits on the default map
+    // box centres: x = 0..20, y = 0..8 (box units); a simple point = where it sits on the default map
     p = p.hasLayout ? M::clamp(p) : M::onDefaultMap(p);
     const float cw = (float) map.getWidth() / (float) M::kColumns, rh = (float) map.getHeight() / (float) M::kRows;
     return { (float) map.getX() + cw * (0.5f + (float) p.x), (float) map.getY() + rh * (0.5f + (float) p.y) };
@@ -207,20 +208,21 @@ void CabIrMatrix::slideRow(int d, int boxes)
 
 void CabIrMatrix::setOffset(int d, int want)
 {
-    want = ((want % 30) + 30) % 30;
+    const int period = M::kPeriod;
+    want = ((want % period) + period) % period;
     const int old = offsets[(size_t) d];
     if (want == old) return;
     // the chosen point in this row moves with the row, at its exact place in its box (owner 2026-11-28), so it
-    // keeps its sound. The row runs 25 .. 100 .. 25 (every 30 boxes): when its box leaves the map, the same
+    // keeps its sound. The row runs 0 .. 100 .. 0 (every kPeriod boxes): when its box leaves the map, the same
     // position may be on the map further along (or mirrored); if it is not on the map at all, the point stops at the edge
     if (chosenValid && chosen.hasLayout && (int) std::lround(chosen.y) == d)
     {
-        int shift = (((want - old) % 30) + 30) % 30;
-        if (shift > 15) shift -= 30;
+        int shift = (((want - old) % period) + period) % period;
+        if (shift > period / 2) shift -= period;
         const double target = chosen.x + shift, q = chosen.x - old, last = M::kColumns - 1;
         double best = -1.0, bestDist = 1e9;
         for (int k = -2; k <= 2; ++k)
-            for (const double c : { want + q + 30.0 * k, want - q + 30.0 * k })
+            for (const double c : { want + q + (double) period * k, want - q + (double) period * k })
                 if (c >= -1e-9 && c <= last + 1e-9 && std::abs(c - target) < bestDist) { best = c; bestDist = std::abs(c - target); }
         chosen.x = best >= 0.0 ? juce::jlimit(0.0, last, best) : juce::jlimit(0.0, last, target);
     }
@@ -480,7 +482,7 @@ void CabIrMatrix::exportAll()
     const double rate = proc.getSampleRateForUi() > 0.0 ? proc.getSampleRateForUi() : 48000.0;
     const auto rateTag = std::abs(rate - 44100.0) < 1.0 ? juce::String("44.1k") : juce::String(juce::roundToInt(rate / 1000.0)) + "k";
     const auto folder = irFolder().getChildFile("AMPSURD IRs").getChildFile(rateTag);
-    setStatus("Exporting 144 IRs...");
+    setStatus("Exporting " + juce::String(M::kRows * (M::kColumns)) + " IRs...");
     exportButton.setEnabled(false);
     juce::Thread::launch([sp = juce::Component::SafePointer<CabIrMatrix>(this), rate, folder] {
         int written = 0;

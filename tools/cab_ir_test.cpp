@@ -123,11 +123,12 @@ int main(int argc, char** argv)
     {
         using L = std::array<int, 9>;
         const L ident { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
-        // a row runs there and back: 25 .. 100 .. 25, linear between box centres
-        const bool tri = CabIrModel::mmOnMap(0, 0) == 25.0 && CabIrModel::mmOnMap(0, 15) == 100.0 && CabIrModel::mmOnMap(0, 16) == 95.0
-                         && CabIrModel::mmOnMap(3, 3) == 25.0 && CabIrModel::mmOnMap(3, 2) == 30.0 && CabIrModel::mmOnMap(-2, 0) == 35.0
-                         && CabIrModel::mmOnMap(0, 2.5) == 37.5 && CabIrModel::mmOnMap(30, 4) == CabIrModel::mmOnMap(0, 4);
-        check(tri, "MAP: a slid row runs there and back (25 .. 100 .. 25), positions in between are in between");
+        // a row runs there and back: 0 .. 100 .. 0 (21 boxes, every 40), linear between box centres
+        const bool tri = CabIrModel::mmOnMap(0, 0) == 0.0 && CabIrModel::mmOnMap(0, 5) == 25.0 && CabIrModel::mmOnMap(0, 20) == 100.0
+                         && CabIrModel::mmOnMap(0, 21) == 95.0 && CabIrModel::mmOnMap(3, 3) == 0.0 && CabIrModel::mmOnMap(3, 2) == 5.0
+                         && CabIrModel::mmOnMap(-2, 0) == 10.0 && CabIrModel::mmOnMap(0, 2.5) == 12.5
+                         && CabIrModel::mmOnMap(40, 4) == CabIrModel::mmOnMap(0, 4);
+        check(tri, "MAP: a slid row runs there and back (0 .. 100 .. 0), positions in between are in between");
         // on the default map every point sounds exactly like the old simple point
         double worst = 0.0;
         for (const CabPoint sp : { CabPoint { 0, 25 }, CabPoint { 3.0, 45.0 }, CabPoint { 4.3, 66.0 }, CabPoint { 7.5, 80 } })
@@ -140,12 +141,12 @@ int main(int argc, char** argv)
         // a box centre = that IR alone; rows reordered and slid
         L order { 0, 2, 1, 3, 4, 5, 6, 7, 8 }, off {};
         off[1] = 4; // V30 + MD421 slid 4 boxes right
-        const auto centre = CabIrModel::atMap(order, off, 6.0, 1.0); // display row 1 = V30 MD421, box 6 -> index 2 = 35 mm
+        const auto centre = CabIrModel::atMap(order, off, 11.0, 1.0); // display row 1 = V30 MD421, box 11 -> index 7 = 35 mm
         const auto pure = CabIrModel::make({ (double) CabIrModel::rowOf(0, 1), 35.0 }, 48000.0), got = CabIrModel::make(centre, 48000.0);
         double dc = 0.0;
         for (size_t i = 0; i < pure.size(); ++i) dc = std::max(dc, std::abs(pure[i] - got[i]));
-        // between rows: V30 SM57 at 55 mm (box 6, not slid) with V30 MD421 at 35 mm
-        const auto mid = CabIrModel::atMap(order, off, 6.0, 0.5);
+        // between rows: V30 SM57 at 55 mm (box 11, not slid) with V30 MD421 at 35 mm
+        const auto mid = CabIrModel::atMap(order, off, 11.0, 0.5);
         const bool midOk = mid.row == 0 && mid.mm == 55.0 && mid.rowB == 2 && mid.mmB == 35.0 && std::abs(mid.t - 0.5) < 1e-12;
         std::printf("  %s | %s\n", CabIrModel::describe(mid).c_str(), CabIrModel::fileName(mid).c_str());
         check(dc < 1e-9 && midOk && CabIrModel::describe(mid) == "50 % BRIT 30 + DYN 55 mm / 50 % BRIT 30 + DYN WIDE 35 mm",
@@ -158,6 +159,41 @@ int main(int argc, char** argv)
         L bad { 0, 0, 1, 2, 3, 4, 5, 6, 7 };
         const auto fixed = CabIrModel::atMap(bad, off, 0, 0);
         check(refOk && fixed.order == ident, "MAP: the preset reference keeps the point and the map; a broken row order is reset");
+        // a 0.9.8 .. 0.9.30 reference (16-box map, 25 .. 100 mm): same sound, and on the new map the point shows the
+        // same positions - its row slid 4, the other unslid; the point at old box 6.0 (and a fractional one)
+        bool v3Ok = true;
+        for (const double ox : { 6.0, 13.4, 0.0, 15.0 })
+            for (const double oy : { 1.0, 0.5, 0.25 })
+            {
+                // the old map's positions at that point (period 30, 25 + 5 x index)
+                auto oldMm = [](int o, double x) { double q = std::fmod(std::fmod(x - o, 30.0) + 30.0, 30.0); return 25.0 + 5.0 * (q <= 15.0 ? q : 30.0 - q); };
+                const int d0 = (int) std::floor(oy), d1 = std::min(d0 + 1, 8);
+                const double t = oy - d0;
+                char ref[400];
+                std::snprintf(ref, sizeof ref, "ampsurd-ir3:%d,%.3f,%d,%.3f,%.4f;%.4f,%.4f;0,2,1,3,4,5,6,7,8;0,4,0,0,0,0,0,0,7", order[(size_t) d0],
+                              oldMm(off[(size_t) d0], ox), order[(size_t) d1], oldMm(off[(size_t) d1], ox), t, ox, oy);
+                CabPoint q;
+                if (!CabIrModel::fromRef(ref, q)) { v3Ok = false; continue; }
+                const auto onNew = CabIrModel::atMap(q.order, q.offset, q.x, q.y);
+                v3Ok = v3Ok && q.sameSound(onNew) && std::abs(q.x - (ox + 5.0)) < 1e-9 && std::abs(q.mm - oldMm(off[(size_t) d0], ox)) < 1e-9
+                       && CabIrModel::toRef(q).rfind("ampsurd-ir4:", 0) == 0;
+                if (!v3Ok) { std::printf("  v3 %s -> %s / %s\n", ref, CabIrModel::toRef(q).c_str(), CabIrModel::toRef(onNew).c_str()); break; }
+            }
+        check(v3Ok, "MAP: an old 16-box map reference loads with the same sound and shows the same positions on the 21-box map");
+    }
+    // 0 .. 20 mm (owner 2026-12-01): the dust cap, from the same position formula - brighter towards the centre;
+    // 25 .. 100 mm unchanged (checked above against the owner's 144 files)
+    {
+        auto band = [](const std::vector<double>& ir, double f) { return magDb(ir, f, 48000.0); };
+        const auto a0 = CabIrModel::make({ 0, 0 }, 48000.0), a25 = CabIrModel::make({ 0, 25 }, 48000.0);
+        bool finite = true;
+        for (double mm = 0.0; mm <= 20.0; mm += 2.5)
+            for (double v : CabIrModel::make({ 4.0, mm }, 48000.0)) finite = finite && std::isfinite(v);
+        const double d5k = band(a0, 5000.0) - band(a25, 5000.0), d300 = band(a0, 300.0) - band(a25, 300.0);
+        std::printf("  0 mm vs 25 mm: 5 kHz %+.1f dB, 300 Hz %+.1f dB | %s\n", d5k, d300, CabIrModel::fileName({ 0, 0 }).c_str());
+        check(finite && d5k > 1.0 && std::abs(d300) < 1.5 && CabIrModel::describe({ 0, 0 }) == "BRIT 30 + DYN, 0 mm"
+                  && CabIrModel::fileName({ 0, 5 }) == "AMPSURD-412-BRIT30-DYN-P005mm",
+              "0 .. 20 mm: calculated, brighter than 25 mm, named like the set");
     }
     // speed (a new point while dragging must be quick)
     {

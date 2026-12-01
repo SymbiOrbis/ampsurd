@@ -164,7 +164,7 @@ CabPoint CabIrModel::clamp(CabPoint p)
     if (p.hasLayout)
     {
         if (!isValidOrder(p.order)) p.order = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
-        for (auto& o : p.offset) o = ((o % 30) + 30) % 30; // a row repeats every 30 boxes (there and back)
+        for (auto& o : p.offset) o = ((o % kPeriod) + kPeriod) % kPeriod; // a row repeats every kPeriod boxes (there and back)
         p.x = std::isfinite(p.x) ? std::clamp(p.x, 0.0, (double) (kColumns - 1)) : 0.0;
         p.y = std::isfinite(p.y) ? std::clamp(p.y, 0.0, (double) (kRows - 1)) : 0.0;
     }
@@ -184,10 +184,11 @@ bool CabIrModel::isValidOrder(const std::array<int, 9>& order)
 
 double CabIrModel::mmOnMap(int offset, double x)
 {
-    // position index along the row: 0..15..0.. (period 30), linear between box centres
-    double q = std::fmod(x - offset, 30.0);
-    if (q < 0.0) q += 30.0;
-    const double idx = q <= 15.0 ? q : 30.0 - q;
+    // position index along the row: 0..20..0.. (period 40), linear between box centres
+    const double period = kPeriod, half = kColumns - 1;
+    double q = std::fmod(x - offset, period);
+    if (q < 0.0) q += period;
+    const double idx = q <= half ? q : period - q;
     return kMinMm + kStepMm * idx;
 }
 
@@ -295,7 +296,7 @@ std::string CabIrModel::toRef(CabPoint p)
         p.rowB = r1;
         p.mmB = p.mm;
     }
-    std::string s = "ampsurd-ir3:" + num(p.row, 0) + "," + num(p.mm, 3) + "," + std::to_string(p.rowB) + "," + num(p.mmB, 3) + "," + num(p.t, 4);
+    std::string s = "ampsurd-ir4:" + num(p.row, 0) + "," + num(p.mm, 3) + "," + std::to_string(p.rowB) + "," + num(p.mmB, 3) + "," + num(p.t, 4);
     if (p.hasLayout)
     {
         s += ";" + num(p.x, 4) + "," + num(p.y, 4) + ";";
@@ -329,8 +330,9 @@ std::vector<double> numbers(const std::string& s)
 
 bool CabIrModel::fromRef(const std::string& ref, CabPoint& p)
 {
-    static const std::string prefix3 = "ampsurd-ir3:";
-    if (ref.compare(0, prefix3.size(), prefix3) == 0)
+    static const std::string prefix3 = "ampsurd-ir3:", prefix4 = "ampsurd-ir4:";
+    const bool v3 = ref.compare(0, prefix3.size(), prefix3) == 0;
+    if (v3 || ref.compare(0, prefix4.size(), prefix4) == 0)
     {
         std::vector<std::string> parts;
         auto rest = ref.substr(prefix3.size());
@@ -361,6 +363,18 @@ bool CabIrModel::fromRef(const std::string& ref, CabPoint& p)
                 {
                     q.order[(size_t) i] = (int) std::lround(ord[(size_t) i]);
                     q.offset[(size_t) i] = (int) std::lround(off[(size_t) i]);
+                }
+                if (v3) // the 16-box map (25 .. 100 mm, every 30 boxes) -> the 21-box map (0 .. 100, every 40)
+                {
+                    // the point moves 5 boxes right (25 mm is now the 6th box); each row keeps the position it
+                    // showed at the point: old place q along its row (0..29, position index q or 30 - q) -> q + 5
+                    // on the new row (index q + 5 or 35 - q, 5 more = the same mm); offset = x - q (whole boxes)
+                    for (int i = 0; i < kRows; ++i)
+                    {
+                        const double qOld = std::fmod(std::fmod(q.x - q.offset[(size_t) i], 30.0) + 30.0, 30.0);
+                        q.offset[(size_t) i] = (int) std::lround(q.x - qOld);
+                    }
+                    q.x += 5.0;
                 }
             }
         }

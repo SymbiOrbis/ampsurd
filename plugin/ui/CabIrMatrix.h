@@ -6,15 +6,15 @@
 //   boxes   = mic position, 25 mm (cap edge) .. 100 mm (on the cone), every 5 mm; the number is in the box
 //
 // Rows can be slid left / right by whole boxes (drag a row's name sideways, or its < > arrows) and moved up /
-// down (drag the name up / down), owner 2026-11-01. A row runs there and back (25 .. 100 .. 25 ..), so it can be
+// down (drag the name up / down), owner 2026-11-01. A row runs there and back (0 .. 100 .. 0 ..), so it can be
 // slid endlessly. A box's centre = that one IR; anywhere else = the boxes around it blended (left / right = the
 // positions in between, up / down = the two rows, each at its own position). RESET ROWS = the default map.
 //
 // Click or drag anywhere: the IR follows the mouse - between the dots AMPSURD calculates the in-between IR
 // (core/CabIrModel), so moving across the map is like moving the mic / swapping the mic or speaker. HOVER TO
 // LISTEN: just moving the mouse over the map lets you hear the points; leaving the map returns to the chosen
-// one (and hovering never becomes an undo step). SNAP TO GRID: only the 144 set points. SAVE IR writes the
-// chosen IR as a WAV (named like the set's files), EXPORT ALL 144 the whole set at the session's rate.
+// one (and hovering never becomes an undo step). SNAP TO GRID: only the 189 set points (every 5 mm, 0 .. 100). SAVE IR writes the
+// chosen IR as a WAV (named like the set's files), EXPORT ALL 189 the whole set at the session's rate.
 // Shown over the slots and the centre area (an overlay inside the plugin window, no extra OS window).
 
 #include <functional>
@@ -61,7 +61,7 @@ public:
     const std::array<int, 9>& getOrder() const { return order; }
     const std::array<int, 9>& getOffsets() const { return offsets; }
     void flush() { timerCallback(); } // tests: send the pending IR now
-    // the WAV of a point, levelled like the original set (all 144 equally loud, peak of the loudest -1 dBFS)
+    // the WAV of a point, levelled like the original set (all equally loud, peak of the original 144's loudest -1 dBFS)
     static bool writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error);
 
 private:
@@ -85,7 +85,7 @@ private:
     int slot = -1;
     juce::Rectangle<int> map, labels, axis, bottom;
     juce::TextButton closeButton { "CLOSE" }, hoverButton { "HOVER TO LISTEN" }, snapButton { "SNAP TO GRID" },
-                     saveButton { "SAVE IR" }, exportButton { "EXPORT ALL 144" }, resetButton { "RESET ROWS" };
+                     saveButton { "SAVE IR" }, exportButton { "EXPORT ALL 189" }, resetButton { "RESET ROWS" };
     std::array<int, 9> order { 0, 1, 2, 3, 4, 5, 6, 7, 8 }, offsets {};
     enum class RowDrag { none, undecided, slide, move } rowDrag = RowDrag::none, mapDrag = RowDrag::none;
     int dragRow = -1, dragStartOffset = 0;
