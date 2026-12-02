@@ -9,6 +9,7 @@ AmpsurdEditor::Content::Content(AmpsurdProcessor& p) : header(p), edit(p), ir(p)
 #if AMPSURD_DOUBLER
       doubler(p),
 #endif
+      enhance(p),
       master(p),
       cabIrs(p),
       log(p)
@@ -28,6 +29,7 @@ AmpsurdEditor::Content::Content(AmpsurdProcessor& p) : header(p), edit(p), ir(p)
    #if AMPSURD_DOUBLER
     addChildComponent(doubler);      // DOUBLER panel (experimental), opened from the master row
    #endif
+    addChildComponent(enhance);      // ENHANCE panel, opened from the master row
     addAndMakeVisible(globalEq);     // GLOBAL: tuner, Global EQ, effects - the default view
     addChildComponent(globalEqButton); // in the Frankenstein view: opens GLOBAL
     addAndMakeVisible(master);
@@ -133,6 +135,7 @@ void AmpsurdEditor::Content::resized()
    #if AMPSURD_DOUBLER
     doubler.setBounds(r);
    #endif
+    enhance.setBounds(r);
     // AMPSURD IRs map: over the slots and the centre area (between the header and the master row)
     cabIrs.setBounds(24, 56 + 8, getWidth() - 48, r.getBottom() - (56 + 8));
     log.setBounds(cabIrs.getBounds());
@@ -186,6 +189,8 @@ AmpsurdEditor::AmpsurdEditor(AmpsurdProcessor& p) : AudioProcessorEditor(&p), pr
     content.doubler.onClose = [this] { showDoubler(false); };
     content.master.onDoublerClick = [this] { showDoubler(!doublerOpen); };
    #endif
+    content.enhance.onClose = [this] { showEnhance(false); };
+    content.master.onEnhanceClick = [this] { showEnhance(!enhanceOpen); };
 
     setResizable(true, true);
     setResizeLimits(kWidth * 2 / 3, kHeight * 2 / 3, kWidth * 2, kHeight * 2);
@@ -349,6 +354,23 @@ void AmpsurdEditor::showDoubler(bool show)
     if (doublerOpen)
     {
         rootOpen = false;
+        enhanceOpen = false;
+        globalEqOpen = false;
+        playerOpen = false;
+        selected = -1;
+        content.edit.setSlot(-1);
+        content.ir.setSlot(-1);
+    }
+    timerCallback();
+}
+
+void AmpsurdEditor::showEnhance(bool show)
+{
+    enhanceOpen = show;
+    if (enhanceOpen)
+    {
+        rootOpen = false;
+        doublerOpen = false;
         globalEqOpen = false;
         playerOpen = false;
         selected = -1;
@@ -364,6 +386,7 @@ void AmpsurdEditor::showRoot(bool show)
     if (rootOpen)
     {
         doublerOpen = false;
+        enhanceOpen = false;
         globalEqOpen = false;
         playerOpen = false;
         selected = -1;
@@ -401,6 +424,7 @@ void AmpsurdEditor::frankensteinPressed()
     proc.setFrankenstein(true);
     rootOpen = false;
     doublerOpen = false;
+    enhanceOpen = false;
     globalEqOpen = false;
     playerOpen = false;
     selected = -1;
@@ -417,6 +441,7 @@ void AmpsurdEditor::showGlobalEq(bool show)
     {
         rootOpen = false;
         doublerOpen = false;
+        enhanceOpen = false;
         playerOpen = false;
         selected = -1;
         content.edit.setSlot(-1);
@@ -433,6 +458,7 @@ void AmpsurdEditor::selectSlot(int slot)
         globalEqOpen = false;
         rootOpen = false;
         doublerOpen = false;
+        enhanceOpen = false;
         playerOpen = false;
         content.ir.setSlot(-1);
     }
@@ -460,6 +486,7 @@ void AmpsurdEditor::showPlayer(bool show)
         globalEqOpen = false;
         rootOpen = false;
         doublerOpen = false;
+        enhanceOpen = false;
         content.edit.setSlot(-1);
         content.ir.setSlot(-1);
     }
@@ -510,14 +537,15 @@ void AmpsurdEditor::timerCallback()
     {
         // switching Frankenstein on shows it (closes ROOT and GLOBAL)
         const bool frankNow = proc.isFrankensteinOn();
-        if (frankNow && !lastFrankOn) { rootOpen = false; doublerOpen = false; globalEqOpen = false; }
+        if (frankNow && !lastFrankOn) { rootOpen = false; doublerOpen = false; enhanceOpen = false; globalEqOpen = false; }
         lastFrankOn = frankNow;
     }
     const bool frankOn = proc.isFrankensteinOn();
     const bool rootView = !editing && !playerView && rootOpen;
     const bool doublerView = !editing && !playerView && !rootView && doublerOpen;
-    const bool frank = !editing && !playerView && !rootView && !doublerView && frankOn && !globalEqOpen;
-    const bool global = !editing && !playerView && !rootView && !doublerView && !frank; // the default view
+    const bool enhanceView = !editing && !playerView && !rootView && !doublerView && enhanceOpen;
+    const bool frank = !editing && !playerView && !rootView && !doublerView && !enhanceView && frankOn && !globalEqOpen;
+    const bool global = !editing && !playerView && !rootView && !doublerView && !enhanceView && !frank; // the default view
     if (content.playerPanel)
     {
         content.playerPanel->setVisible(playerView);
@@ -556,6 +584,8 @@ void AmpsurdEditor::timerCallback()
    #else
     juce::ignoreUnused(doublerView);
    #endif
+    content.enhance.setVisible(enhanceView);
+    if (enhanceView) content.enhance.refresh();
     content.frankenstein.setVisible(frank);
     content.globalEqButton.setVisible(frank); // Frankenstein view: the way to GLOBAL
     content.globalEq.setCloseVisible(frankOn); // GLOBAL while Frankenstein is on: CLOSE returns to it

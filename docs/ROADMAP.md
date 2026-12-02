@@ -84,6 +84,10 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k5. ENHANCE (owner 2026-12-02) — IMPLEMENTED 2026-12-02, awaiting a listening test
+Quick help for a dull tone, a button next to DOUBLER: SPARKLE (exciter + air), PICK (attack), MUD (dynamic low-mid cut),
+all on with one button, each can be switched off; AMOUNT. docs/ENHANCE.md.
+
 ## 3k4. TWO PLAYERS (owner idea 2026-11-12) — IMPLEMENTED 2026-11-12 (P1 / P2 per amp, shared effects), awaiting a test with two guitars
 Two guitarists, two interface inputs, each with their own amps (each amp card: PLAYER 1 / PLAYER 2), each player's
 sound recorded on its own track (GUITAR / INPUT 2), one audio or video recording. Open questions: how amps are

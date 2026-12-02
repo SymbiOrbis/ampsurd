@@ -10,6 +10,7 @@
 #include "ui/LogPanel.h"
 #include "ui/Components.h"
 #include "ui/DoublerPanel.h"
+#include "ui/EnhancePanel.h"
 #include "ui/RootPanel.h"
 #include "ui/Theme.h"
 
@@ -51,6 +52,7 @@ public:
     void endVideoTakeForQuit();
     void showRoot(bool show); // ROOT panel (experimental module; does nothing without it)
     void showDoubler(bool show); // DOUBLER panel (experimental module; does nothing without it)
+    void showEnhance(bool show); // ENHANCE panel
     void showFxPage(int which) { content.globalEq.selectFx(which); } // tests / screenshots
     void refreshAll() { timerCallback(); }
 
@@ -79,6 +81,7 @@ private:
        #if AMPSURD_DOUBLER
         ampsurd::ui::DoublerPanel doubler;
        #endif
+        ampsurd::ui::EnhancePanel enhance;
         std::unique_ptr<ampsurd::ui::PlayerPanel> playerPanel; // standalone app only
         juce::TextButton playerButton { "PLAYER / REC" };
         ampsurd::ui::MasterPanel master;
@@ -94,7 +97,7 @@ private:
     Content content;
     juce::TooltipWindow tooltips { this, 600 };
     int selected = -1;
-    bool globalEqOpen = false, playerOpen = false, rootOpen = false, doublerOpen = false, lastFrankOn = false;
+    bool globalEqOpen = false, playerOpen = false, rootOpen = false, doublerOpen = false, enhanceOpen = false, lastFrankOn = false;
     bool fullScreen = false;
     juce::Rectangle<int> windowBoundsBeforeFullScreen;
     double cpuAverage = -1.0;     // CPU display: averaged, updated once per second (readable)

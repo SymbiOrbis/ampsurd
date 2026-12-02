@@ -430,6 +430,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmpsurdProcessor::createLayo
         layout.add(std::move(group));
     }
    #endif
+    // ENHANCE (owner 2026-12-02): quick help for a dull tone (docs/ENHANCE.md). ON switches all three parts on at once,
+    // each part can be switched off on its own
+    {
+        auto group = std::make_unique<AudioProcessorParameterGroup>("enhance", "Enhance", " | ");
+        auto pct = [](float v, int) { return juce::String(juce::roundToInt(v)) + " %"; };
+        auto pctAttr = AudioParameterFloatAttributes().withLabel("%").withStringFromValueFunction(pct);
+        group->addChild(std::make_unique<AudioParameterBool>(ParameterID { "enhOn", 1 }, "Enhance On", false));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "enhAmount", 1 }, "Enhance Amount",
+                                                              NormalisableRange<float>(0.0f, 100.0f, 0.1f), 70.0f, pctAttr));
+        for (auto [id, nm] : { std::pair<const char*, const char*> { "enhSparkle", "Enhance Sparkle" }, { "enhPick", "Enhance Pick" },
+                               { "enhMud", "Enhance Mud" } })
+        {
+            group->addChild(std::make_unique<AudioParameterBool>(ParameterID { juce::String(id) + "On", 1 }, juce::String(nm) + " On", true));
+            group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { id, 1 }, nm, NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+                                                                  70.0f, pctAttr));
+        }
+        layout.add(std::move(group));
+    }
    #if AMPSURD_DOUBLER
     // DOUBLER (experimental): 1-3 "second takes" of the guitar from one input (docs/DOUBLER.md)
     {
@@ -590,6 +608,14 @@ AmpsurdProcessor::AmpsurdProcessor()
     rootParams.lowMid = params.getRawParameterValue("rootLowMid");
     rootParams.invert = params.getRawParameterValue("rootInvert");
    #endif
+    enhParams.on = params.getRawParameterValue("enhOn");
+    enhParams.amount = params.getRawParameterValue("enhAmount");
+    enhParams.sparkleOn = params.getRawParameterValue("enhSparkleOn");
+    enhParams.sparkle = params.getRawParameterValue("enhSparkle");
+    enhParams.pickOn = params.getRawParameterValue("enhPickOn");
+    enhParams.pick = params.getRawParameterValue("enhPick");
+    enhParams.mudOn = params.getRawParameterValue("enhMudOn");
+    enhParams.mud = params.getRawParameterValue("enhMud");
    #if AMPSURD_DOUBLER
     dblParams.on = params.getRawParameterValue("dblOn");
     dblParams.voices = params.getRawParameterValue("dblVoices");
@@ -682,6 +708,8 @@ void AmpsurdProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
    #if AMPSURD_ROOT
     root.prepare(sampleRate, maxBlock);
    #endif
+    enhancer.prepare(sampleRate, maxBlock);
+    enhancer2.prepare(sampleRate, maxBlock);
    #if AMPSURD_DOUBLER
     doubler.prepare(sampleRate, maxBlock);
    #endif
@@ -855,6 +883,7 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
    #if AMPSURD_ROOT
     const auto rootSettings = readRoot();
    #endif
+    const auto enhSettings = readEnhance();
    #if AMPSURD_DOUBLER
     const auto dblSettings = readDoubler();
    #endif
@@ -965,14 +994,16 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         root.process(inBuffer.data(), L, R, n, rootSettings); // ROOT layer: under the amps, silenced by the gate
        #endif
         gate.process(inBuffer.data(), L, n, R); // NS-2 style: listen to the DI, silence after the amps
+        enhancer.process(L, R, n, enhSettings);  // ENHANCE: after the gate (silence stays silent), before DOUBLER / effects
        #if AMPSURD_DOUBLER
         doubler.process(L, R, n, dblSettings); // DOUBLER: after the gate (clean silences), before delays / reverb
        #endif
         fx.process(L, R, n, fxSettings);           // flanger, delays, reverb: after the gate, so tails ring out
         if (two)
         {
-            // player 2: the same gate and effects (ROOT / DOUBLER: player 1 only)
+            // player 2: the same gate, ENHANCE and effects (ROOT / DOUBLER: player 1 only)
             gate2.process(inBuffer2.data(), L2, n, R2);
+            enhancer2.process(L2, R2, n, enhSettings);
             fx2.process(L2, R2, n, fxSettings);
         }
         const double tOut = clockMs();
@@ -2204,6 +2235,20 @@ ampsurd::RootSettings AmpsurdProcessor::readRoot() const noexcept
     return r;
 }
 #endif
+
+ampsurd::EnhancerSettings AmpsurdProcessor::readEnhance() const noexcept
+{
+    ampsurd::EnhancerSettings e;
+    e.on = enhParams.on->load() > 0.5f;
+    e.amount = enhParams.amount->load() / 100.0;
+    e.sparkleOn = enhParams.sparkleOn->load() > 0.5f;
+    e.sparkle = enhParams.sparkle->load() / 100.0;
+    e.pickOn = enhParams.pickOn->load() > 0.5f;
+    e.pick = enhParams.pick->load() / 100.0;
+    e.mudOn = enhParams.mudOn->load() > 0.5f;
+    e.mud = enhParams.mud->load() / 100.0;
+    return e;
+}
 
 #if AMPSURD_DOUBLER
 ampsurd::DoublerSettings AmpsurdProcessor::readDoubler() const noexcept

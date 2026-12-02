@@ -4837,6 +4837,9 @@ MasterPanel::MasterPanel(AmpsurdProcessor& p) : proc(p), gate(p)
         doublerButton.onClick = [this] { if (onDoublerClick) onDoublerClick(); };
         doublerButton.setTooltip("DOUBLER (experimental): double tracking - second takes of your guitar left and right. Lit = on");
     }
+    addAndMakeVisible(enhanceButton);
+    enhanceButton.onClick = [this] { if (onEnhanceClick) onEnhanceClick(); };
+    enhanceButton.setTooltip("ENHANCE: quick help for a dull tone - clearer highs, a clearer pick attack, less boom. Lit = on");
     inputSlider.setTooltip("Input level into all five amps (how hard they are driven)");
     addChildComponent(inputHint);
     inputHint.setColour(juce::TextButton::textColourOffId, colours::accent);
@@ -4857,13 +4860,13 @@ void MasterPanel::resized()
     const int mid = row.getCentreY();
     auto r = row.reduced(16, 0);
     auto block = [&](juce::Slider& s, LevelMeter& m) {
-        auto b = r.removeFromLeft(240); // narrower since DOUBLER and MUTE joined the buttons on the right
-        b.removeFromLeft(64);
-        auto sl = b.removeFromLeft(104);
+        auto b = r.removeFromLeft(200); // narrower since DOUBLER, MUTE and ENHANCE joined the buttons on the right
+        b.removeFromLeft(56);
+        auto sl = b.removeFromLeft(84);
         s.setBounds(sl.withSizeKeepingCentre(sl.getWidth(), 24));
-        b.removeFromLeft(14);
+        b.removeFromLeft(12);
         m.setBounds(b.withSizeKeepingCentre(b.getWidth(), 6));
-        r.removeFromLeft(20);
+        r.removeFromLeft(14);
     };
     block(inputSlider, inMeter);
     inputHint.setBounds(inputSlider.getX(), mid - 14, inMeter.getRight() - inputSlider.getX(), 28);
@@ -4872,7 +4875,7 @@ void MasterPanel::resized()
     const auto ob = outMeterL.getBounds();
     outMeterL.setBounds(ob.getX() + 12, mid - 6, ob.getWidth() - 12, 5);
     outMeterR.setBounds(ob.getX() + 12, mid + 1, ob.getWidth() - 12, 5);
-    r.removeFromLeft(78); // room for the LIMIT indicator next to the output meter
+    r.removeFromLeft(66); // room for the LIMIT indicator next to the output meter (with the 14 px gap: 80 >= 8 + 66)
     frankButton.setBounds(r.removeFromLeft(128).withSizeKeepingCentre(128, 28));
     r.removeFromLeft(6);
     if (AmpsurdProcessor::hasRootModule())
@@ -4885,6 +4888,8 @@ void MasterPanel::resized()
         doublerButton.setBounds(r.removeFromLeft(88).withSizeKeepingCentre(88, 28));
         r.removeFromLeft(6);
     }
+    enhanceButton.setBounds(r.removeFromLeft(84).withSizeKeepingCentre(84, 28));
+    r.removeFromLeft(6);
     gateButton.setBounds(r.removeFromLeft(72).withSizeKeepingCentre(72, 28));
     r.removeFromLeft(6);
     bypassButton.setBounds(r.removeFromLeft(80).withSizeKeepingCentre(80, 28));
@@ -4900,7 +4905,7 @@ void MasterPanel::paint(juce::Graphics& g)
     g.fillRect(16.0f, (float) kGateRowH, (float) getWidth() - 32.0f, 1.0f); // gate strip | controls
     const auto row = controlsRow();
     drawLabel(g, "INPUT", { 16, row.getY(), 60, row.getHeight() }, textDim);
-    drawLabel(g, "OUTPUT", { outputSlider.getX() - 64, row.getY(), 60, row.getHeight() }, textDim);
+    drawLabel(g, "OUTPUT", { outputSlider.getX() - 56, row.getY(), 54, row.getHeight() }, textDim);
 
     // safety limiter: shown as text, never only by colour
     drawLabel(g, "L", { outMeterL.getX() - 11, outMeterL.getY() - 3, 9, 11 }, textDim, juce::Justification::centredLeft, 8.5f);
@@ -4961,6 +4966,7 @@ void MasterPanel::refresh()
     frankButton.setEnabled(!proc.isTwoPlayersOn()); // TWO PLAYERS: no Frankenstein (each player's amps are blended)
     rootButton.setToggleState(proc.isRootOn(), juce::dontSendNotification);
     doublerButton.setToggleState(proc.isDoublerOn(), juce::dontSendNotification);
+    enhanceButton.setToggleState(proc.isEnhanceOn(), juce::dontSendNotification);
     muteButton.setToggleState(proc.isOutputMuted(), juce::dontSendNotification);
     if (limitHold != oldHold || limitHold > 0) repaint();
 }

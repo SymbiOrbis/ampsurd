@@ -45,6 +45,7 @@ target_sources(Ampsurd PRIVATE
   ui/Components.cpp
   ui/RootPanel.cpp
   ui/DoublerPanel.cpp
+  ui/EnhancePanel.cpp
   ui/CameraWindow.cpp
   ui/CabIrMatrix.cpp
   ui/LogPanel.cpp

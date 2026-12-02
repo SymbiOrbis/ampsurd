@@ -546,7 +546,7 @@ private:
 };
 
 // Master section (bottom): NOISE GATE strip on top (always visible), then INPUT / OUTPUT / LIMIT and the
-// FRANKENSTEIN / ROOT / GATE / BYPASS buttons.
+// FRANKENSTEIN / ROOT / DOUBLER / ENHANCE / GATE / BYPASS / MUTE buttons.
 class MasterPanel final : public juce::Component
 {
 public:
@@ -563,10 +563,12 @@ private:
     juce::TextButton muteButton { "MUTE" }; // the whole output to silence; red when on
     juce::TextButton rootButton { "ROOT" }; // experimental module (only with AMPSURD_ROOT)
     juce::TextButton doublerButton { "DOUBLER" }; // experimental module (only with AMPSURD_DOUBLER)
+    juce::TextButton enhanceButton { "ENHANCE" }; // quick help for a dull tone (owner 2026-12-02)
 
 public:
     std::function<void()> onRootClick; // the editor opens / closes the ROOT panel
     std::function<void()> onDoublerClick; // ... the DOUBLER panel
+    std::function<void()> onEnhanceClick; // ... the ENHANCE panel
     std::function<void()> onFrankClick;   // the editor shows / switches FRANKENSTEIN (2026-10-28: a click while another view
                                           // was open only toggled it invisibly - a tester pressed it ~5x)
 

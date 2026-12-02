@@ -15,6 +15,7 @@
 #include "EventLog.h"
 #include "ampsurd/CaptureModel.h"
 #include "ampsurd/Effects.h"
+#include "ampsurd/Enhancer.h"
 #if AMPSURD_DOUBLER
   #include "ampsurd/Doubler.h"
 #endif
@@ -131,6 +132,12 @@ public:
    #else
     bool isDoublerOn() const { return false; }
    #endif
+    // --- ENHANCE (owner 2026-12-02): quick help for a dull tone - SPARKLE, PICK, MUD (docs/ENHANCE.md) ---
+    ampsurd::EnhancerSettings readEnhance() const noexcept;
+    bool isEnhanceOn() const { return enhParams.on->load() > 0.5f; }
+    float getAndResetEnhanceSparkleDb() { return enhancer.getAndResetSparkleDb(); }
+    float getAndResetEnhancePickDb() { return enhancer.getAndResetPickDb(); }
+    float getAndResetEnhanceMudDb() { return enhancer.getAndResetMudDb(); }
     bool isFxActive(int which) const;                   // 0 delay 1, 1 delay 2, 2 reverb, 3 flanger, 4 pitch (ON switch)
 
     // --- Global EQ ---
@@ -531,6 +538,10 @@ private:
     struct RootParams { std::atomic<float>* on = nullptr, *mode = nullptr, *level = nullptr, *freq = nullptr, *growl = nullptr,
                         *tight = nullptr, *comp = nullptr, *sub = nullptr, *low = nullptr, *lowMid = nullptr, *invert = nullptr; } rootParams;
    #endif
+    // ENHANCE: after the gate, before DOUBLER and the effects (player 2: its own, same settings)
+    ampsurd::Enhancer enhancer, enhancer2;
+    struct EnhParams { std::atomic<float>* on = nullptr, *amount = nullptr, *sparkleOn = nullptr, *sparkle = nullptr, *pickOn = nullptr,
+                       *pick = nullptr, *mudOn = nullptr, *mud = nullptr; } enhParams;
    #if AMPSURD_DOUBLER
     // DOUBLER (experimental, docs/DOUBLER.md): after the gate, before the effects
     ampsurd::Doubler doubler;

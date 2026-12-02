@@ -6,6 +6,28 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-02 — Session 5z8: ENHANCE (quick help for a dull tone) - Claude (Opus 5.5)
+
+- Owner asked whether an enhancer would make sense as a button next to ROOT / DOUBLER / FRANKENSTEIN; answered with
+  SPARKLE / PICK / MUD + AMOUNT; owner: "Please implement this" - for users who do not want to work with EQs and IRs,
+  everything on in one go, each part removable. Name: ENHANCE (owner; a generic word for this kind of effect).
+- core Enhancer (docs/ENHANCE.md): SPARKLE = exciter (2 kHz band normalised by its level, the curve's distortion only,
+  added above 3 kHz) + air shelf 4.5 kHz; PICK = transient shaper on the presence band (fast vs. slow power above
+  1 kHz); MUD = dynamic cut at 300 Hz (steady when the tone is muddy as a whole, more while it builds up above the
+  tone's 3 s usual share). Stereo-linked, no latency, off = bit-identical and idle, 20 ms fades.
+- Plugin: parameters enhOn / enhAmount / enhSparkleOn / enhSparkle / enhPickOn / enhPick / enhMudOn / enhMud; after the
+  gate, before DOUBLER and the effects; player 2 has its own. ENHANCE button in the master row (input / output blocks
+  200 px, LIMIT room 66 px, to make room); EnhancePanel: ON, AMOUNT, SPARKLE / PICK / MUD buttons + sliders, what each
+  part does now.
+- Tuning on the NAM Core example captures through a dark AMPSURD IR (synthetic chords / notes): the first MUD with a fixed
+  share limit cut nearly all the time on two of three captures - now relative to the tone's own usual share; PICK
+  listening to the whole sound missed the attacks of a compressed high-gain capture - now above 1 kHz.
+- Tests: tools/enhance_test (new, CI on both OSes) ALL PASS; ui_snapshot ENHANCE check written (opens from the master
+  row, brighter when on, SPARKLE off less bright, off again as before) - compiled here, not run (no X11 headers in
+  this container; CI builds it). Not listened to.
+
+---
+
 ## 2026-12-02 — Session 5z7: changing the camera during a video take - Claude (Opus 5.5)
 
 - Owner: "I was not able to switch to a different camera while recording video" - asked whether the picture must

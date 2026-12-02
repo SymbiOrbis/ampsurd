@@ -1819,6 +1819,76 @@ int main(int argc, char** argv)
     }
    #endif
 
+    // ENHANCE (owner 2026-12-02): opens from the master row; off = the sound as before, on = brighter (more of the
+    // sound's energy in its sample-to-sample changes), each part can be switched off; off again = as before
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed(proc->createEditor());
+        auto* e = dynamic_cast<AmpsurdEditor*>(ed.get());
+        auto play = [&](int blocks) {
+            double hf = 0.0, all = 0.0, last = 0.0;
+            bool finite = true;
+            juce::AudioBuffer<float> b3(2, 256);
+            for (int k = 0; k < blocks; ++k)
+            {
+                b3.clear();
+                for (int i = 0; i < 256; ++i)
+                {
+                    const double t = (k * 256 + i) / 48000.0, ph = std::fmod(t, 0.4);
+                    const double env = ph < 0.3 ? std::exp(-ph * 6.0) * std::min(1.0, ph / 0.003) : 0.0; // notes with gaps
+                    b3.setSample(0, i, (float) (0.3 * env * std::sin(2 * 3.14159265 * 110.0 * t)));
+                }
+                proc->processBlock(b3, midi);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const double l = b3.getSample(0, i);
+                    finite = finite && std::isfinite(l);
+                    if (k >= blocks / 2) { hf += (l - last) * (l - last); all += l * l; }
+                    last = l;
+                }
+                e->refreshAll();
+            }
+            return finite ? hf / std::max(1e-20, all) : -1.0;
+        };
+        const bool offByDefault = !proc->isEnhanceOn();
+        play(20);
+        const double off = play(80);
+        std::function<juce::TextButton*(juce::Component&, const juce::String&)> findText = [&](juce::Component& c, const juce::String& t) -> juce::TextButton* {
+            if (auto* tb = dynamic_cast<juce::TextButton*>(&c))
+                if (tb->getButtonText() == t && tb->isVisible()) return tb;
+            for (auto* ch : c.getChildren())
+                if (ch->isVisible())
+                    if (auto* r = findText(*ch, t)) return r;
+            return nullptr;
+        };
+        std::function<bool(juce::Component&)> panelShown = [&](juce::Component& c) -> bool {
+            if (dynamic_cast<ampsurd::ui::EnhancePanel*>(&c) != nullptr) return c.isVisible();
+            for (auto* ch : c.getChildren())
+                if (panelShown(*ch)) return true;
+            return false;
+        };
+        bool opened = false;
+        if (auto* b = findText(*ed, "ENHANCE")) { if (b->onClick) b->onClick(); e->refreshAll(); opened = panelShown(*ed); }
+        if (!opened) e->showEnhance(true);
+        setP(*proc, "enhOn", 1.0f);
+        const double on = play(160);
+        save(*ed, out.getChildFile("22_enhance.png"));
+        const bool partsShown = findText(*ed, "SPARKLE") != nullptr && findText(*ed, "PICK") != nullptr && findText(*ed, "MUD") != nullptr;
+        setP(*proc, "enhSparkleOn", 0.0f);
+        const double noSparkle = play(160);
+        setP(*proc, "enhSparkleOn", 1.0f);
+        e->showEnhance(false);
+        e->refreshAll();
+        const bool closed = !panelShown(*ed);
+        setP(*proc, "enhOn", 0.0f);
+        play(20);
+        const double offAgain = play(80);
+        const bool ok = offByDefault && off > 0.0 && on > off * 1.1 && noSparkle < on && std::abs(offAgain - off) < 0.01 * off && opened
+                        && partsShown && closed;
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " ENHANCE: off by default, on = brighter (" << off << " -> " << on << ", without SPARKLE "
+                  << noSparkle << "), off again as before (" << offAgain << "); opens from the master row (" << opened << "), parts "
+                  << partsShown << ", closes " << closed << "\n";
+    }
+
     // Global EQ
     {
         proc->setFrankenstein(false);

@@ -47,6 +47,7 @@ add_library(ampsurd_core STATIC
   src/RootEnhancer.cpp
   src/BlendToneEq.cpp
   src/Doubler.cpp
+  src/Enhancer.cpp
   src/CabIrModel.cpp
   src/AmpProfile.cpp)
 target_include_directories(ampsurd_core PUBLIC include)
