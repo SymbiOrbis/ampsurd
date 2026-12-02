@@ -68,7 +68,7 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.31 released 2026-12-01:** AMPSURD IRs from 0 mm (21 boxes per row, 0 - 100 mm; old presets keep their sound). Windows files to be signed by the owner.
 
-**In main, not released yet:** corrections (punch-in, also silence) on video takes; the video is saved again as a new MP4 after STOP. INPUT / OUTPUT sliders fixed. Not tested with a camera.
+**Public beta v0.9.33 released 2026-12-02:** corrections (punch-in, also silence) on video takes; the video is saved again as a new MP4 after STOP. INPUT / OUTPUT sliders fixed. Not tested with a camera. Windows files to be signed by the owner.
 
 **Public beta v0.9.32 released 2026-12-02:** the camera can be changed during a video take (the old camera records until the new one takes over; the saved video cuts at the new camera's first picture). Not tested with real cameras yet. ENHANCE (master row): quick help for a dull tone - SPARKLE, PICK, MUD, each can be switched off (docs/ENHANCE.md); objective tests pass, no listening test yet. Windows files to be signed by the owner.
 

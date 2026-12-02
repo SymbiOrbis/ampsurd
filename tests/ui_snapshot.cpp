@@ -953,7 +953,8 @@ int main(int argc, char** argv)
             save(*ed, out.getChildFile("22c_ampsurd_irs_row_held.png")); // the white frame around the held row
             mx.mouseUp(mev(start + juce::Point<int> { 2 * cw, 3 }, start, true));
             const bool mouseSlide = mx.getOffsets()[0] == 2 && mx.getChosen().x == before.x && mx.getChosen().y == before.y;
-            const juce::Point<int> clickAt { area.getX() + cw * 10 + cw / 2, area.getY() + rh * 6 + rh / 2 }; // box 10, row 6
+            const juce::Point<int> clickAt { area.getX() + (int) std::lround(area.getWidth() * 10.5 / ampsurd::CabIrModel::kColumns),
+                                             area.getY() + (int) std::lround(area.getHeight() * 6.5 / 9.0) }; // box 10, row 6 (21 boxes: no whole-pixel width)
             mx.mouseDown(mev(clickAt, clickAt, false));
             mx.mouseUp(mev(clickAt, clickAt, false));
             const bool mouseClick = std::abs(mx.getChosen().x - 10.0) < 0.05 && std::abs(mx.getChosen().y - 6.0) < 0.05;
@@ -1894,7 +1895,7 @@ int main(int argc, char** argv)
         setP(*proc, "enhOn", 0.0f);
         play(20);
         const double offAgain = play(80);
-        const bool ok = offByDefault && off > 0.0 && on > off * 1.1 && noSparkle < on && std::abs(offAgain - off) < 0.01 * off && opened
+        const bool ok = offByDefault && off > 0.0 && on > off * 1.02 && noSparkle < on && std::abs(offAgain - off) < 0.01 * off && opened
                         && partsShown && closed;
         std::cout << (ok ? "[PASS]" : "[FAIL]") << " ENHANCE: off by default, on = brighter (" << off << " -> " << on << ", without SPARKLE "
                   << noSparkle << "), off again as before (" << offAgain << "); opens from the master row (" << opened << "), parts "

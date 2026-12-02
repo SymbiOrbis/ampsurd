@@ -21,6 +21,16 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+(nothing yet)
+
+## AMPSURD 0.9.33 (beta)
+
+**Windows 10 / 11 (64-bit):** AMPSURD-Windows-Setup.exe installs the VST3 plugin and the standalone app.
+**macOS 10.15 or newer:** AMPSURD-macOS.pkg installs the app, the VST3 plugin and the Audio Unit. Installing over an
+older version is fine: presets and recordings (Documents/AMPSURD) stay untouched.
+
+New in 0.9.33:
+
 - Video takes can be corrected like audio takes: play the video take (in the player or with PLAY in the camera
   window), REC punches in a correction at that moment - also silence over a mistake - and REC again punches out. The
   picture stays as it was, only the sound changes. When you STOP, the video is saved again with the corrected sound,

@@ -6,6 +6,14 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-02 — Release 0.9.33 - Claude (Opus 5.5)
+
+- Owner: "please make and publish a new version right away" - 0.9.33 published (corrections on video takes, INPUT /
+  OUTPUT sliders). Windows files to be signed by the owner. ui_snapshot: the IR map click test placed the click by whole
+  pixels per box (21 boxes do not divide the width) - now by the exact box centre; ENHANCE check threshold 2 %.
+
+---
+
 ## 2026-12-02 — Session 5z9: corrections on video takes; master row; website screenshots - Claude (Opus 5.5)
 
 - Owner asked whether a video take's sound could be edited before saving (silence over a mistake, corrections);
