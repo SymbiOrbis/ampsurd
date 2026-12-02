@@ -968,6 +968,34 @@ int main()
                   + b.toString() + "), colours to NV12 (" + juce::String(Y) + "/" + juce::String(Y2) + "/" + juce::String(Y3) + "), area average "
                   + juce::String(half[0]) + ", box drawn (" + juce::String((int) drawn) + "), screen recorded at " + juce::String(rs.x) + " x " + juce::String(rs.y));
     }
+    // CAMERA SWITCH during a take (owner 2026-12-02): which camera file plays when, and a later camera of another shape
+    // fitted into the first camera's picture (NV12, as the Windows save does it: black around, centred)
+    {
+        namespace sc = ampsurd::screen;
+        const std::vector<sc::CameraPart> parts { { juce::File(), 12.5 }, { juce::File(), 40.0 } };
+        const bool which = sc::partAt(parts, 0.0) == 0 && sc::partAt(parts, 12.49) == 0 && sc::partAt(parts, 12.5) == 1 && sc::partAt(parts, 39.9) == 1
+                           && sc::partAt(parts, 41.0) == 2 && sc::partAt({}, 99.0) == 0;
+        sc::Overlay a, b;
+        b.cameraParts = parts;
+        const bool kept = !(a == b) && b.cameraParts.size() == 2; // part of the take's undo state
+        const int w = 320, h = 180, pw = 160, ph = 120; // the take 16:9, the later camera 4:3
+        std::vector<uint8_t> pic((size_t) pw * ph * 3 / 2), canvas;
+        std::fill(pic.begin(), pic.begin() + pw * ph, (uint8_t) 200);         // Y
+        std::fill(pic.begin() + pw * ph, pic.end(), (uint8_t) 90);            // UV
+        canvas.assign((size_t) w * h, 16);
+        canvas.resize((size_t) w * h * 3 / 2, 128);
+        const auto r = sc::fitInArea({ 0, 0, w, h }, pw, ph);
+        sc::scaleBilinear(pic.data(), pw, ph, pw, canvas.data() + (size_t) r.getY() * w + (size_t) r.getX(), r.getWidth(), r.getHeight(), w, 1);
+        sc::scaleBilinear(pic.data() + (size_t) pw * ph, pw / 2, ph / 2, pw, canvas.data() + (size_t) w * h + (size_t) (r.getY() / 2) * w + (size_t) r.getX(),
+                          r.getWidth() / 2, r.getHeight() / 2, w, 2);
+        const uint8_t* uv = canvas.data() + (size_t) w * h;
+        const bool fitted = r.getHeight() == h && std::abs(r.getWidth() - 240) <= 2 && r.getX() % 2 == 0
+                            && canvas[(size_t) (h / 2) * w + w / 2] == 200 && canvas[(size_t) (h / 2) * w + 5] == 16 && canvas[(size_t) (h / 2) * w + w - 5] == 16
+                            && uv[(size_t) (h / 4) * w + w / 2] == 90 && uv[(size_t) (h / 4) * w + 4] == 128 && uv[(size_t) (h / 4) * w + w - 4] == 128;
+        check(which && kept && fitted, "CAMERA SWITCH maths: camera file by time (" + juce::String((int) which) + "), kept with the take ("
+                                           + juce::String((int) kept) + "), a 4:3 camera fitted into a 16:9 take " + r.toString() + " ("
+                                           + juce::String((int) fitted) + ")");
+    }
     // the saved video's size (owner 2026-11-12: SWAP looked blown up) and smooth scaling
     {
         namespace sc = ampsurd::screen;

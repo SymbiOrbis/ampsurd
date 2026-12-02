@@ -66,6 +66,14 @@ void scaleBilinear(const uint8_t* src, int srcW, int srcH, int srcPitch, uint8_t
     }
 }
 
+size_t partAt(const std::vector<CameraPart>& parts, double t)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < parts.size(); ++i)
+        if (t >= parts[i].start) n = i + 1;
+    return n;
+}
+
 BoxKey boxAt(const std::vector<BoxKey>& keys, double t)
 {
     BoxKey b;

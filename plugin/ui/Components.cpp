@@ -3730,10 +3730,34 @@ void PlayerPanel::finishVideoTake()
         return;
     }
     player.attachVideo(f, firstFrame);
+    // the camera switched during the take (owner 2026-12-02): the later camera files and when each took over
+    std::vector<ampsurd::screen::CameraPart> cameraParts;
+    {
+        const auto& parts = camera.getRecordedParts();
+        for (size_t i = 1; i < parts.size(); ++i)
+        {
+            const double start = (double) (parts[i].firstFrameMs - firstFrame) / 1000.0;
+            if (parts[i].firstFrameMs > 0 && firstFrame > 0 && start > 0.0 && (cameraParts.empty() || start > cameraParts.back().start))
+                cameraParts.push_back({ parts[i].file, start });
+            else
+                proc.getEventLog().add("Video", "Camera file " + parts[i].file.getFileName() + " left out of the video (no start time)");
+        }
+        if (!cameraParts.empty())
+        {
+            juce::String list;
+            for (const auto& cp : cameraParts) list << ", " << cp.file.getFileName() << " from " << juce::String(cp.start, 2) << " s";
+            proc.getEventLog().add("Video", "The camera was switched during the take: " + juce::String((int) cameraParts.size() + 1) + " camera files ("
+                                                + f.getFileName() + " from 0 s" + list + ")");
+            ampsurd::screen::Overlay ov;
+            ov.cameraParts = cameraParts;
+            player.setTakeScreen(ov); // the screen box below replaces it, keeping the parts
+        }
+    }
     if (sf.existsAsFile() && screenFirst > 0 && firstFrame > 0 && cameraWindow != nullptr)
     {
         // SCREEN BOX: the screen file's place and the box's states, in camera video time
         ampsurd::screen::Overlay ov;
+        ov.cameraParts = cameraParts;
         ov.file = sf;
         ov.offsetSeconds = (double) (screenFirst - firstFrame) / 1000.0;
         ov.previewAspect = cameraWindow->view().previewAspect();

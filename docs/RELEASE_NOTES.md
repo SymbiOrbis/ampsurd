@@ -21,7 +21,10 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- Video takes: the camera can be changed during a take. The camera that is recording keeps going until the new one
+  records, then the video cuts over to it - no frozen picture, no gap. A camera of another shape is fitted into the
+  picture (black bars). If the new camera cannot be started, the take goes on with the old one. In the camera
+  window, PLAY of the last take shows the first camera only; the saved video has them all.
 
 ## AMPSURD 0.9.31 (beta)
 

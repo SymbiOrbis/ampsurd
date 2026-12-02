@@ -153,7 +153,6 @@ private:
     juce::Slider offsetSlider;
     std::unique_ptr<juce::Component> preview;
     juce::String message;
-    bool recordingShown = false;
 };
 
 class CameraWindow final : public juce::DocumentWindow

@@ -90,6 +90,7 @@ static bool copyNv12(IMFSample* sample, int w, int h, int planeH, std::vector<ui
 }
 
 // the screen recording, read along with the camera picture: the newest screen frame at a given camera time
+// (also used for the camera files that took over when the camera was switched during the take)
 namespace
 {
 struct ScreenReader
@@ -101,6 +102,8 @@ struct ScreenReader
     LONGLONG first = -1;
     ComPtr<IMFSample> next;       // read ahead
     LONGLONG nextTime = 0;
+    LONGLONG duration = 0;        // 100 ns (0 = not known)
+    double start = 0.0;           // a camera file that took over: camera time of its first picture
 
     bool open(const juce::File& f)
     {
@@ -131,6 +134,11 @@ struct ScreenReader
             MFGetAttributeSize(cur.Get(), MF_MT_FRAME_SIZE, &cw, &ch);
             if ((int) ch >= h) planeH = (int) ch;
         }
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        if (SUCCEEDED(reader->GetPresentationAttribute((DWORD) MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &v)))
+            duration = (LONGLONG) v.uhVal.QuadPart;
+        PropVariantClear(&v);
         readNext();
         return true;
     }
@@ -233,6 +241,19 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             duration = (LONGLONG) v.uhVal.QuadPart;
         PropVariantClear(&v);
     }
+    // the camera switched during the take: the later camera files, each from its own first picture on, fitted into
+    // the first camera's picture size (an unreadable one is left out: the previous camera goes on)
+    std::vector<std::unique_ptr<ScreenReader>> later;
+    if (overlay != nullptr)
+        for (const auto& cp : overlay->cameraParts)
+        {
+            auto pr = std::make_unique<ScreenReader>();
+            if (!cp.file.existsAsFile() || !pr->open(cp.file) || pr->next == nullptr) continue;
+            pr->start = cp.start;
+            if (pr->duration > 0) duration = std::max(duration, (LONGLONG) (cp.start * 1.0e7) + pr->duration);
+            later.push_back(std::move(pr));
+        }
+    std::vector<uint8_t> partPic, canvas;
 
     // 2. the MP4 writer: H.264 + AAC
     out.deleteFile();
@@ -335,18 +356,71 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
     };
 
     // 4. picture frames (re-timed from 0) with the sound written alongside
-    LONGLONG first = -1;
+    LONGLONG first = -1, lastT = -1;
+    size_t part = 0; // 0 = the first camera file, n = later[n - 1]
+    auto partStart = [&](size_t n) { return n == 0 ? (LONGLONG) 0 : (LONGLONG) (later[n - 1]->start * 1.0e7); };
     for (;;)
     {
-        DWORD flags = 0;
-        LONGLONG ts = 0;
         ComPtr<IMFSample> s;
-        hr = reader->ReadSample(kVideo, 0, nullptr, &flags, &ts, &s);
-        if (FAILED(hr)) return failed("Reading a picture frame", hr);
-        if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) break;
-        if (s == nullptr) continue;
-        if (first < 0) first = ts;
-        const LONGLONG t = ts - first;
+        LONGLONG t = 0;
+        if (part == 0)
+        {
+            DWORD flags = 0;
+            LONGLONG ts = 0;
+            hr = reader->ReadSample(kVideo, 0, nullptr, &flags, &ts, &s);
+            if (FAILED(hr)) return failed("Reading a picture frame", hr);
+            if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+            {
+                if (later.empty()) break;
+                part = 1;
+                continue;
+            }
+            if (s == nullptr) continue;
+            if (first < 0) first = ts;
+            t = ts - first;
+        }
+        else
+        {
+            auto& pr = *later[part - 1];
+            if (pr.ended || pr.next == nullptr)
+            {
+                if (part < later.size()) { ++part; continue; }
+                break;
+            }
+            ComPtr<IMFSample> src = pr.next;
+            t = partStart(part) + pr.nextTime;
+            pr.readNext();
+            if (part < later.size() && t >= partStart(part + 1)) { ++part; continue; }
+            if (t <= lastT) continue;
+            // this camera's picture, fitted (centred, black around) into the first camera's size
+            if (!copyNv12(src.Get(), pr.w, pr.h, pr.planeH, partPic)) continue;
+            canvas.assign((size_t) w * h, 16);
+            canvas.resize((size_t) w * h * 3 / 2, 128);
+            const auto r = ampsurd::screen::fitInArea({ 0, 0, (int) w, (int) h }, pr.w, pr.h);
+            if (r.getWidth() >= 2 && r.getHeight() >= 2)
+            {
+                ampsurd::screen::scaleBilinear(partPic.data(), pr.w, pr.h, pr.w, canvas.data() + (size_t) r.getY() * w + (size_t) r.getX(), r.getWidth(),
+                                               r.getHeight(), (int) w, 1);
+                ampsurd::screen::scaleBilinear(partPic.data() + (size_t) pr.w * pr.h, pr.w / 2, pr.h / 2, pr.w,
+                                               canvas.data() + (size_t) w * h + (size_t) (r.getY() / 2) * w + (size_t) r.getX(), r.getWidth() / 2,
+                                               r.getHeight() / 2, (int) w, 2);
+            }
+            ComPtr<IMFMediaBuffer> nb;
+            if (FAILED(MFCreateMemoryBuffer((DWORD) canvas.size(), &nb))) continue;
+            BYTE* d = nullptr;
+            nb->Lock(&d, nullptr, nullptr);
+            memcpy(d, canvas.data(), canvas.size());
+            nb->Unlock();
+            nb->SetCurrentLength((DWORD) canvas.size());
+            MFCreateSample(&s);
+            s->AddBuffer(nb.Get());
+            LONGLONG dur = 0;
+            if (SUCCEEDED(src->GetSampleDuration(&dur))) s->SetSampleDuration(dur);
+        }
+        // the next camera has taken over
+        if (part < later.size() && t >= partStart(part + 1)) { part = part + 1; continue; }
+        if (t <= lastT) continue;
+        lastT = t;
         if (screen != nullptr)
         {
             const double tc = (double) t / 1.0e7;

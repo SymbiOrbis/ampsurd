@@ -94,37 +94,59 @@ namespace
 {
 // SCREEN BOX: the camera picture with the screen recording drawn in as a box -> a video-only file (H.264). The camera
 // file is decoded to BGRA, the newest screen frame (at camera time - offset) is drawn where the box was, re-encoded.
+// The camera switched during the take (o.cameraParts): the later camera files follow, each from its first picture on,
+// fitted into the first camera's picture size. Without a screen box only that is done.
 juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Overlay& o, const juce::File& result,
                               const std::function<void(float)>& progress)
 {
     juce::String error;
     @autoreleasepool
     {
+        const bool withScreen = o.isUsed() && o.file.existsAsFile();
         AVURLAsset* cam = [AVURLAsset URLAssetWithURL: urlFor(video) options: nil];
-        AVURLAsset* scr = [AVURLAsset URLAssetWithURL: urlFor(o.file) options: nil];
+        AVURLAsset* scr = withScreen ? [AVURLAsset URLAssetWithURL: urlFor(o.file) options: nil] : nil;
         JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
         NSArray<AVAssetTrack*>* ct = [cam tracksWithMediaType: AVMediaTypeVideo];
-        NSArray<AVAssetTrack*>* st = [scr tracksWithMediaType: AVMediaTypeVideo];
+        NSArray<AVAssetTrack*>* st = withScreen ? [scr tracksWithMediaType: AVMediaTypeVideo] : nil;
         JUCE_END_IGNORE_DEPRECATION_WARNINGS
         if (ct.count == 0) return "The camera file has no picture.";
-        if (st.count == 0) return "The screen recording has no picture.";
+        if (withScreen && st.count == 0) return "The screen recording has no picture.";
         NSError* e = nil;
         NSDictionary* bgra = @{ (id) kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA) };
         AVAssetReader* cr = [AVAssetReader assetReaderWithAsset: cam error: &e];
-        AVAssetReader* sr = [AVAssetReader assetReaderWithAsset: scr error: &e];
-        if (cr == nil || sr == nil) return "The recordings cannot be read.";
+        AVAssetReader* sr = withScreen ? [AVAssetReader assetReaderWithAsset: scr error: &e] : nil;
+        if (cr == nil || (withScreen && sr == nil)) return "The recordings cannot be read.";
         AVAssetReaderTrackOutput* co = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: ct[0] outputSettings: bgra];
-        AVAssetReaderTrackOutput* so = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: st[0] outputSettings: bgra];
+        AVAssetReaderTrackOutput* so = withScreen ? [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: st[0] outputSettings: bgra] : nil;
         [cr addOutput: co];
-        [sr addOutput: so];
-        if (![cr startReading] || ![sr startReading]) return "The recordings cannot be read.";
+        if (withScreen) [sr addOutput: so];
+        if (![cr startReading] || (withScreen && ![sr startReading])) return "The recordings cannot be read.";
+        // the later camera files (an unreadable one is left out: the previous camera goes on)
+        struct Later { AVAssetReader* reader; AVAssetReaderTrackOutput* out; double start; double first; };
+        std::vector<Later> later;
+        double total = CMTimeGetSeconds(cam.duration);
+        for (const auto& cp : o.cameraParts)
+        {
+            if (!cp.file.existsAsFile()) continue;
+            AVURLAsset* pa = [AVURLAsset URLAssetWithURL: urlFor(cp.file) options: nil];
+            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+            NSArray<AVAssetTrack*>* pt = [pa tracksWithMediaType: AVMediaTypeVideo];
+            JUCE_END_IGNORE_DEPRECATION_WARNINGS
+            if (pt.count == 0) continue;
+            AVAssetReader* pr = [AVAssetReader assetReaderWithAsset: pa error: &e];
+            if (pr == nil) continue;
+            AVAssetReaderTrackOutput* po = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: pt[0] outputSettings: bgra];
+            [pr addOutput: po];
+            if (![pr startReading]) continue;
+            later.push_back({ pr, po, cp.start, -1.0 });
+            total = std::max(total, cp.start + CMTimeGetSeconds(pa.duration));
+        }
         const CGSize size = ct[0].naturalSize;
         const int cw0 = ((int) size.width) & ~1, ch0 = ((int) size.height) & ~1;
         if (cw0 < 16 || ch0 < 16) return "The camera file has no picture.";
         // SWAP somewhere: the saved picture bigger than the camera's (the screen keeps its detail), the camera scaled up
-        const auto os = ampsurd::screen::outputSize(cw0, ch0, &o, (int) st[0].naturalSize.height);
+        const auto os = ampsurd::screen::outputSize(cw0, ch0, withScreen ? &o : nullptr, withScreen ? (int) st[0].naturalSize.height : 0);
         const int w = os.x, h = os.y;
-        const bool upscale = w != cw0 || h != ch0;
         result.deleteFile();
         AVAssetWriter* writer = [AVAssetWriter assetWriterWithURL: urlFor(result) fileType: AVFileTypeMPEG4 error: &e];
         if (writer == nil) return "Cannot write a temporary file.";
@@ -141,19 +163,38 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
         if (![writer startWriting]) return "Cannot write a temporary file.";
         [writer startSessionAtSourceTime: kCMTimeZero];
 
-        const double dur = std::max(0.1, CMTimeGetSeconds(cam.duration));
-        CMSampleBufferRef scrNext = [so copyNextSampleBuffer], scrCur = nullptr;
+        const double dur = std::max(0.1, total);
+        CMSampleBufferRef scrNext = withScreen ? [so copyNextSampleBuffer] : nullptr, scrCur = nullptr;
         double scrFirst = scrNext != nullptr ? CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(scrNext)) : 0.0;
-        double camFirst = -1.0;
+        double camFirst = -1.0, lastTc = -1.0;
+        size_t part = 0; // 0 = the first camera file, n = later[n - 1]
         std::vector<uint8_t> scratch;
         for (;;)
         {
-            CMSampleBufferRef cs = [co copyNextSampleBuffer];
-            if (cs == nullptr) break;
+            CMSampleBufferRef cs = part == 0 ? [co copyNextSampleBuffer] : [later[part - 1].out copyNextSampleBuffer];
+            if (cs == nullptr)
+            {
+                if (part < later.size()) { ++part; continue; }
+                break;
+            }
             CVImageBufferRef cpb = CMSampleBufferGetImageBuffer(cs);
             const double pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(cs));
-            if (camFirst < 0.0) camFirst = pts;
-            const double tc = pts - camFirst;
+            double tc = 0.0;
+            if (part == 0)
+            {
+                if (camFirst < 0.0) camFirst = pts;
+                tc = pts - camFirst;
+            }
+            else
+            {
+                auto& lp = later[part - 1];
+                if (lp.first < 0.0) lp.first = pts;
+                tc = lp.start + pts - lp.first;
+            }
+            // the next camera has taken over
+            if (part < later.size() && tc >= later[part].start) { CFRelease(cs); ++part; continue; }
+            if (tc <= lastTc) { CFRelease(cs); continue; }
+            lastTc = tc;
             // the newest screen frame at this moment
             const double ts = tc - o.offsetSeconds;
             while (scrNext != nullptr && CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(scrNext)) - scrFirst <= ts)
@@ -170,17 +211,31 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                 auto* dst = (uint8_t*) CVPixelBufferGetBaseAddress(outPb);
                 const size_t dp = CVPixelBufferGetBytesPerRow(outPb), sp = CVPixelBufferGetBytesPerRow(cpb);
                 const auto* src = (const uint8_t*) CVPixelBufferGetBaseAddress(cpb);
-                if (upscale)
-                    ampsurd::screen::scaleBilinear(src, (int) CVPixelBufferGetWidth(cpb), (int) CVPixelBufferGetHeight(cpb), (int) sp, dst, w, h, (int) dp, 4);
+                const int sw = (int) CVPixelBufferGetWidth(cpb), sh = (int) CVPixelBufferGetHeight(cpb);
+                if (part > 0)
+                {
+                    // a later camera: fitted into the picture (centred, black around)
+                    for (int y = 0; y < h; ++y)
+                    {
+                        auto* row = dst + (size_t) y * dp;
+                        for (int x = 0; x < w; ++x) { row[x * 4] = 0; row[x * 4 + 1] = 0; row[x * 4 + 2] = 0; row[x * 4 + 3] = 255; }
+                    }
+                    const auto r = ampsurd::screen::fitInArea({ 0, 0, w, h }, sw, sh);
+                    if (r.getWidth() >= 2 && r.getHeight() >= 2)
+                        ampsurd::screen::scaleBilinear(src, sw, sh, (int) sp, dst + (size_t) r.getY() * dp + (size_t) r.getX() * 4, r.getWidth(), r.getHeight(),
+                                                       (int) dp, 4);
+                }
+                else if (w != cw0 || h != ch0)
+                    ampsurd::screen::scaleBilinear(src, sw, sh, (int) sp, dst, w, h, (int) dp, 4);
                 else
                 {
-                    const int ch = std::min(h, (int) CVPixelBufferGetHeight(cpb)), cw = std::min(w, (int) CVPixelBufferGetWidth(cpb));
+                    const int ch = std::min(h, sh), cw = std::min(w, sw);
                     for (int y = 0; y < ch; ++y) memcpy(dst + (size_t) y * dp, src + (size_t) y * sp, (size_t) cw * 4);
                 }
                 CVPixelBufferUnlockBaseAddress(cpb, kCVPixelBufferLock_ReadOnly);
                 const auto key = ampsurd::screen::boxAt(o.keys, tc);
                 CVImageBufferRef spb = scrCur != nullptr ? CMSampleBufferGetImageBuffer(scrCur) : nullptr;
-                if ((key.visible || key.swapped) && spb != nullptr && ts >= 0.0)
+                if (withScreen && (key.visible || key.swapped) && spb != nullptr && ts >= 0.0)
                 {
                     // the screen box, or SWAP: the screen large and the camera in the box
                     CVPixelBufferLockBaseAddress(spb, kCVPixelBufferLock_ReadOnly);
@@ -197,6 +252,7 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
             CFRelease(cs);
             if (progress) progress((float) juce::jlimit(0.0, 1.0, tc / dur));
         }
+        for (auto& lp : later) [lp.reader cancelReading];
         if (scrCur != nullptr) CFRelease(scrCur);
         if (scrNext != nullptr) CFRelease(scrNext);
         [in markAsFinished];
@@ -205,7 +261,7 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
         dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
         dispatch_release(done);
         if (writer.status != AVAssetWriterStatusCompleted)
-            error = "Combining the camera and the screen failed" + (writer.error != nil ? ": " + juce::String([[writer.error localizedDescription] UTF8String]) : juce::String("."));
+            error = "Combining the camera(s) and the screen failed" + (writer.error != nil ? ": " + juce::String([[writer.error localizedDescription] UTF8String]) : juce::String("."));
     }
     return error;
 }
@@ -214,9 +270,11 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
                            const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay)
 {
-    if (overlay == nullptr || !overlay->isUsed() || !overlay->file.existsAsFile())
+    const bool withScreen = overlay != nullptr && overlay->isUsed() && overlay->file.existsAsFile();
+    const bool withCameras = overlay != nullptr && !overlay->cameraParts.empty();
+    if (!withScreen && !withCameras)
         return muxPlain(video, audio, sampleRate, audioLeadSeconds, out, progress);
-    // 1. camera + screen box -> a temporary picture file, 2. that picture + AMPSURD's sound -> the MP4
+    // 1. camera(s) + screen box -> a temporary picture file, 2. that picture + AMPSURD's sound -> the MP4
     const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AMPSURD video picture", ".mp4");
     auto err = composeScreenBox(video, *overlay, tmp, [&](float p) { if (progress) progress(p * 0.6f); });
     if (err.isEmpty())

@@ -15,9 +15,6 @@ struct VideoCapture::Impl
    #endif
 };
 
-VideoCapture::VideoCapture() : impl(std::make_unique<Impl>()) {}
-VideoCapture::~VideoCapture() { close(); }
-
 bool VideoCapture::isSupported()
 {
    #if JUCE_USE_CAMERA
@@ -36,9 +33,8 @@ juce::StringArray VideoCapture::cameras()
    #endif
 }
 
-juce::String VideoCapture::open(int index)
+juce::String VideoCapture::openInto(Impl& im, int index)
 {
-    close();
    #if JUCE_USE_CAMERA
     const auto names = juce::CameraDevice::getAvailableDevices();
     const auto name = juce::isPositiveAndBelow(index, names.size()) ? names[index] : juce::String("camera " + juce::String(index + 1));
@@ -47,40 +43,39 @@ juce::String VideoCapture::open(int index)
     const int maxSizes[][2] = { { 1280, 720 }, { 1920, 1080 }, { 4096, 4096 } };
     for (const auto& m : maxSizes)
     {
-        impl->device.reset(juce::CameraDevice::openDevice(index, 1, 1, m[0], m[1], true));
-        if (impl->device != nullptr) break;
+        im.device.reset(juce::CameraDevice::openDevice(index, 1, 1, m[0], m[1], true));
+        if (im.device != nullptr) break;
         if (onInfo) onInfo("Camera: JUCE could not open it with sizes up to " + juce::String(m[0]) + " x " + juce::String(m[1]));
     }
     // JUCE does not say why a camera could not be opened, so no cause is guessed here
-    if (impl->device == nullptr) return "The camera could not be started.";
-    impl->device->onErrorOccurred = [this](const juce::String& e) {
+    if (im.device == nullptr) return "The camera could not be started.";
+    im.device->onErrorOccurred = [this](const juce::String& e) {
         if (onInfo) onInfo("Camera error: " + e);
         if (onError) onError(e);
     };
-    openIndex = index;
     if (onInfo) onInfo("Camera: \"" + name + "\" open");
     return {};
    #else
-    juce::ignoreUnused(index);
+    juce::ignoreUnused(im, index);
     return "Video recording is not available on this system.";
    #endif
 }
 
-void VideoCapture::close()
+void VideoCapture::closeImpl(Impl& im)
 {
-    juce::File f;
-    if (recording) stopRecording(f);
    #if JUCE_USE_CAMERA
-    impl->device.reset();
+    im.device.reset();
+   #else
+    juce::ignoreUnused(im);
    #endif
-    openIndex = -1;
 }
 
-bool VideoCapture::isOpen() const
+bool VideoCapture::implOpen(const Impl& im)
 {
    #if JUCE_USE_CAMERA
-    return impl->device != nullptr;
+    return im.device != nullptr;
    #else
+    juce::ignoreUnused(im);
     return false;
    #endif
 }
@@ -93,35 +88,34 @@ std::unique_ptr<juce::Component> VideoCapture::createPreview()
     return {};
 }
 
-juce::String VideoCapture::startRecording(const juce::File& folder)
+juce::String VideoCapture::startInto(Impl& im, const juce::File& folder)
 {
    #if JUCE_USE_CAMERA
-    if (impl->device == nullptr) return "No camera is open.";
-    folder.createDirectory();
-    impl->file = folder.getNonexistentChildFile("Video " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S"),
-                                                juce::CameraDevice::getFileExtension());
-    impl->device->startRecordingToFile(impl->file, 2); // 2 = high quality
-    recording = true;
+    if (im.device == nullptr) return "No camera is open.";
+    im.file = folder.getNonexistentChildFile("Video " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S"),
+                                             juce::CameraDevice::getFileExtension());
+    im.device->startRecordingToFile(im.file, 2); // 2 = high quality
     return {};
    #else
-    juce::ignoreUnused(folder);
+    juce::ignoreUnused(im, folder);
     return "Video recording is not available on this system.";
    #endif
 }
 
-juce::int64 VideoCapture::stopRecording(juce::File& recordedFile)
+juce::int64 VideoCapture::stopImpl(Impl& im, juce::File& recordedFile)
 {
     recordedFile = juce::File();
-    if (!recording) return 0;
-    recording = false;
    #if JUCE_USE_CAMERA
-    if (impl->device == nullptr) return 0;
-    impl->device->stopRecording();
-    recordedFile = impl->file;
-    return impl->device->getTimeOfFirstRecordedFrame().toMilliseconds();
+    if (im.device == nullptr) return 0;
+    im.device->stopRecording();
+    recordedFile = im.file;
+    return im.device->getTimeOfFirstRecordedFrame().toMilliseconds();
    #else
+    juce::ignoreUnused(im);
     return 0;
    #endif
 }
+
+#include "VideoCapture_common.inl"
 
 #endif // ! JUCE_WINDOWS

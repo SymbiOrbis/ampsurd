@@ -9,17 +9,21 @@
 //     JUCE's DirectShow camera instead, with the size range widened until one of the camera's sizes fits.
 //   macOS (VideoCapture.cpp): AVFoundation via JUCE.
 // The public calls are message-thread only. onError / onInfo may be called from any thread.
+// Switching the camera during a take (owner 2026-12-02): the new camera is opened and starts recording while the old
+// one goes on; once the new one records, the old one stops (a second later). A take is then several camera files
+// (getRecordedParts); the saved video cuts from one to the next at the new camera's first picture.
 // On other platforms (Linux test builds) isSupported() is false.
 
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #if JUCE_WINDOWS || JUCE_MAC
   #include <juce_video/juce_video.h> // (the camera window's video playback uses it too)
 #endif
 
-class VideoCapture
+class VideoCapture : private juce::Timer
 {
 public:
     VideoCapture();
@@ -42,13 +46,30 @@ public:
     juce::int64 stopRecording(juce::File& recordedFile);
     bool isRecording() const { return recording; }
 
+    // while recording: camera `index` takes over (the old one records until the new one does). Empty = ok; on a
+    // failure the take goes on with the old camera.
+    juce::String switchWhileRecording(int index, const juce::File& folder);
+    // after stopRecording: every camera file of the take in order (the first = the file stopRecording returned)
+    struct Part { juce::File file; juce::int64 firstFrameMs = 0; };
+    const std::vector<Part>& getRecordedParts() const { return parts; }
+
     std::function<void(const juce::String&)> onError; // shown to the user (any thread)
     std::function<void(const juce::String&)> onInfo;  // for the log: devices, formats, what was chosen, codes (any thread)
 
     struct Impl;
 
 private:
-    std::unique_ptr<Impl> impl;
+    // per platform (VideoCapture.cpp / VideoCapture_win.cpp); the shared part is VideoCapture_common.inl
+    juce::String openInto(Impl&, int index); // a failure leaves `Impl` closed
+    void closeImpl(Impl&);
+    static bool implOpen(const Impl&);
+    juce::String startInto(Impl&, const juce::File& folder);
+    juce::int64 stopImpl(Impl&, juce::File& recordedFile);
+    void retireNow(); // the camera that was switched away from: stopped, its file kept as a part
+    void timerCallback() override { retireNow(); }
+
+    std::unique_ptr<Impl> impl, retiring;
+    std::vector<Part> parts;
     int openIndex = -1;
     bool recording = false;
 };

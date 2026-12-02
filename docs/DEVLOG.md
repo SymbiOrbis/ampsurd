@@ -6,6 +6,30 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-02 — Session 5z7: changing the camera during a video take - Claude (Opus 5.5)
+
+- Owner: "I was not able to switch to a different camera while recording video" - asked whether the picture must
+  freeze or the first camera can run until the second is ready; approved the second ("Yes, let's try that").
+- VideoCapture (both platforms): open / record / stop split into per-camera helpers (openInto, startInto, stopImpl,
+  closeImpl, implOpen) and a shared part (player/VideoCapture_common.inl). switchWhileRecording(index): the new camera
+  is opened and starts its own file while the old one keeps recording (blocking like a normal open: the window waits,
+  the old camera's own threads keep writing); then it becomes the camera, the old one is stopped 1 s later (or at the
+  next switch / STOP). getRecordedParts(): every camera file of the take with its first picture's wall clock. A failed
+  switch closes the new camera and leaves the take alone (notice + status + log).
+- Camera window: the camera picker stays enabled during a take; a switch replaces the preview at once (before the old
+  camera is released), notice "CAMERA: <name>". Takes: the later files go into the take's Overlay.cameraParts (start =
+  camera time of their first picture), with the screen box or alone; kept with the take's undo state; log line.
+- Saving: Windows (VideoMux_win) reads the files one after another and cuts to the next at its first picture (the
+  overlap is dropped); a later camera is decoded to NV12 and fitted into the first camera's size (bilinear, black
+  bars). macOS (VideoMux_mac composeScreenBox) the same in BGRA; with camera parts the compose pass runs also
+  without a screen box. Screen box / SWAP work as before on top.
+- Not done: PLAY of the last take in the camera window still plays the first camera file only (the saved MP4 has all).
+- Tested: Linux - VideoCapture.cpp compiles with and without the camera path; new recorder_test CAMERA SWITCH maths
+  (which file plays when, kept in the take's state, a 4:3 camera fitted into a 16:9 take) run on its own: PASS.
+  Windows / macOS code: CI builds only. NOT tested with real cameras (none here).
+
+---
+
 ## 2026-12-01 — Release 0.9.31 - Claude (Opus 5.5)
 
 - Owner: "yes, please implement and publish" - 0.9.31 published. Windows files to be

@@ -68,6 +68,8 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.31 released 2026-12-01:** AMPSURD IRs from 0 mm (21 boxes per row, 0 - 100 mm; old presets keep their sound). Windows files to be signed by the owner.
 
+**In main, not released yet:** the camera can be changed during a video take (the old camera records until the new one takes over; the saved video cuts at the new camera's first picture). Not tested with real cameras yet.
+
 **Public beta v0.9.30 released 2026-11-30:** STOP ends a video take at once (camera window, player, Space; closing the camera window stops and saves it); video save progress shown; the log records REC / STOP presses, every video save and window stalls. Not tested with a camera yet.
 
 **Public beta v0.9.28 released 2026-11-28:** AMPSURD IRs map - white frame on a held row, the chosen point moves with its slid row, other rows jump when one is moved; the pedal file dialog opens the last pedal folder (or Documents). Windows files to be signed by the owner.

@@ -926,9 +926,6 @@ struct VideoCapture::Impl
     juce::File dsFile;
 };
 
-VideoCapture::VideoCapture() : impl(std::make_unique<Impl>()) {}
-VideoCapture::~VideoCapture() { close(); }
-
 bool VideoCapture::isSupported() { return true; }
 
 juce::StringArray VideoCapture::cameras()
@@ -941,9 +938,8 @@ juce::StringArray VideoCapture::cameras()
     return names;
 }
 
-juce::String VideoCapture::open(int index)
+juce::String VideoCapture::openInto(Impl& im, int index)
 {
-    close();
     auto info = [this](const juce::String& s) { if (onInfo) onInfo(s); };
     if (deviceList().empty()) cameras();
     if (!juce::isPositiveAndBelow(index, (int) deviceList().size()))
@@ -956,10 +952,10 @@ juce::String VideoCapture::open(int index)
     if (d.link.isNotEmpty())
     {
         info("Camera \"" + d.shown + "\": opening with Media Foundation, device path " + d.link);
-        impl->mf = std::make_unique<MfCamera>(*this, d.link, d.shown);
-        const auto r = impl->mf->start(8000);
-        if (r.ok) { openIndex = index; return {}; }
-        impl->mf.reset(); // releases the camera: it can be chosen again
+        im.mf = std::make_unique<MfCamera>(*this, d.link, d.shown);
+        const auto r = im.mf->start(8000);
+        if (r.ok) return {};
+        im.mf.reset(); // releases the camera: it can be chosen again
         mfCause = r.cause;
         mfMessage = r.message;
         // permission / in use / unplugged: DirectShow would meet the same
@@ -979,48 +975,44 @@ juce::String VideoCapture::open(int index)
     const int maxSizes[][2] = { { 1280, 720 }, { 1920, 1080 }, { 8192, 8192 } };
     for (const auto& m : maxSizes)
     {
-        impl->ds.reset(juce::CameraDevice::openDevice(dsIndex, 1, 1, m[0], m[1], true));
-        if (impl->ds != nullptr)
+        im.ds.reset(juce::CameraDevice::openDevice(dsIndex, 1, 1, m[0], m[1], true));
+        if (im.ds != nullptr)
         {
             info("Camera \"" + d.shown + "\": DirectShow graph built with sizes up to " + juce::String(m[0]) + "x" + juce::String(m[1]));
             break;
         }
         info("Camera \"" + d.shown + "\": DirectShow could not build its graph with sizes up to " + juce::String(m[0]) + "x" + juce::String(m[1]));
     }
-    if (impl->ds == nullptr) return mfMessage.isNotEmpty() ? mfMessage : messageFor(Cause::other);
-    impl->dsWatch = std::make_unique<FrameWatch>();
-    impl->ds->addListener(impl->dsWatch.get()); // also starts the graph
-    if (!impl->dsWatch->first.wait(6000))
+    if (im.ds == nullptr) return mfMessage.isNotEmpty() ? mfMessage : messageFor(Cause::other);
+    im.dsWatch = std::make_unique<FrameWatch>();
+    im.ds->addListener(im.dsWatch.get()); // also starts the graph
+    if (!im.dsWatch->first.wait(6000))
     {
         info("Camera \"" + d.shown + "\": DirectShow sent no picture within 6 s");
-        impl->ds->removeListener(impl->dsWatch.get());
-        impl->ds.reset();
-        impl->dsWatch.reset();
+        im.ds->removeListener(im.dsWatch.get());
+        im.ds.reset();
+        im.dsWatch.reset();
         return "The camera could not be started: it sent no picture.";
     }
-    impl->ds->onErrorOccurred = [this](const juce::String& e) {
+    im.ds->onErrorOccurred = [this](const juce::String& e) {
         if (onInfo) onInfo("Camera error: " + e);
         if (onError) onError(e);
     };
     info("Camera \"" + d.shown + "\": live through DirectShow");
     juce::ignoreUnused(mfCause);
-    openIndex = index;
     return {};
 }
 
-void VideoCapture::close()
+void VideoCapture::closeImpl(Impl& im)
 {
-    juce::File f;
-    if (recording) stopRecording(f);
-    impl->mf.reset();
-    if (impl->ds != nullptr && impl->dsWatch != nullptr) impl->ds->removeListener(impl->dsWatch.get());
-    impl->ds.reset();
-    impl->dsWatch.reset();
-    openIndex = -1;
+    im.mf.reset();
+    if (im.ds != nullptr && im.dsWatch != nullptr) im.ds->removeListener(im.dsWatch.get());
+    im.ds.reset();
+    im.dsWatch.reset();
 }
 
 // (a Media Foundation camera that stopped sending pictures is not open any more)
-bool VideoCapture::isOpen() const { return (impl->mf != nullptr && impl->mf->isThreadRunning()) || impl->ds != nullptr; }
+bool VideoCapture::implOpen(const Impl& im) { return (im.mf != nullptr && im.mf->isThreadRunning()) || im.ds != nullptr; }
 
 std::unique_ptr<juce::Component> VideoCapture::createPreview()
 {
@@ -1029,32 +1021,24 @@ std::unique_ptr<juce::Component> VideoCapture::createPreview()
     return {};
 }
 
-juce::String VideoCapture::startRecording(const juce::File& folder)
+juce::String VideoCapture::startInto(Impl& im, const juce::File& folder)
 {
-    if (!isOpen()) return "No camera is open.";
-    folder.createDirectory();
+    if (!implOpen(im)) return "No camera is open.";
     const auto base = "Video " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S");
-    if (impl->mf != nullptr)
-    {
-        const auto err = impl->mf->beginRecording(folder, base);
-        if (err.isNotEmpty()) return err;
-        recording = true;
-        return {};
-    }
-    impl->dsFile = folder.getNonexistentChildFile(base, juce::CameraDevice::getFileExtension());
-    impl->ds->startRecordingToFile(impl->dsFile, 2); // 2 = high quality (30 frames per second)
-    recording = true;
+    if (im.mf != nullptr) return im.mf->beginRecording(folder, base);
+    im.dsFile = folder.getNonexistentChildFile(base, juce::CameraDevice::getFileExtension());
+    im.ds->startRecordingToFile(im.dsFile, 2); // 2 = high quality (30 frames per second)
     return {};
 }
 
-juce::int64 VideoCapture::stopRecording(juce::File& recordedFile)
+juce::int64 VideoCapture::stopImpl(Impl& im, juce::File& recordedFile)
 {
     recordedFile = juce::File();
-    if (!recording) return 0;
-    recording = false;
-    if (impl->mf != nullptr) return impl->mf->endRecording(recordedFile);
-    if (impl->ds == nullptr) return 0;
-    impl->ds->stopRecording();
-    recordedFile = impl->dsFile;
-    return impl->ds->getTimeOfFirstRecordedFrame().toMilliseconds();
+    if (im.mf != nullptr) return im.mf->endRecording(recordedFile);
+    if (im.ds == nullptr) return 0;
+    im.ds->stopRecording();
+    recordedFile = im.dsFile;
+    return im.ds->getTimeOfFirstRecordedFrame().toMilliseconds();
 }
+
+#include "VideoCapture_common.inl"

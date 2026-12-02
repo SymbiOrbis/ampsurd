@@ -28,20 +28,32 @@ struct BoxKey
     bool operator==(const BoxKey& o) const { return juce::exactlyEqual(t, o.t) && visible == o.visible && swapped == o.swapped && rect == o.rect && juce::exactlyEqual(aspect, o.aspect); }
 };
 
-// A take's screen recording and its box over time.
+// A camera file that takes over during the take (the camera switched while recording, owner 2026-12-02)
+struct CameraPart
+{
+    juce::File file;
+    double start = 0.0; // camera video time (of the take's first camera file) of this file's first picture
+    bool operator==(const CameraPart& o) const { return file == o.file && juce::exactlyEqual(start, o.start); }
+};
+
+// A take's screen recording and its box over time (and the cameras that took over during the take).
 struct Overlay
 {
     juce::File file;                 // the screen recording (H.264, video only)
     double offsetSeconds = 0.0;      // camera time of the screen file's first frame
     double previewAspect = 16.0 / 9.0; // width / height of the preview area the box rectangles refer to
     std::vector<BoxKey> keys;        // sorted by time
+    std::vector<CameraPart> cameraParts; // the cameras after the first one, in order (empty = one camera)
     bool isUsed() const;             // a file, and the box shown or SWAP on at some moment
     bool anySwapped() const;         // SWAP on at some moment (the saved video is then made bigger)
     bool operator==(const Overlay& o) const
     {
-        return file == o.file && juce::exactlyEqual(offsetSeconds, o.offsetSeconds) && juce::exactlyEqual(previewAspect, o.previewAspect) && keys == o.keys;
+        return file == o.file && juce::exactlyEqual(offsetSeconds, o.offsetSeconds) && juce::exactlyEqual(previewAspect, o.previewAspect) && keys == o.keys && cameraParts == o.cameraParts;
     }
 };
+
+// which camera file plays at camera time t: 0 = the take's first file, n = cameraParts[n - 1]
+size_t partAt(const std::vector<CameraPart>& parts, double t);
 
 // the box at camera time t: the last key at or before t (before the first key: hidden)
 BoxKey boxAt(const std::vector<BoxKey>& keys, double t);
