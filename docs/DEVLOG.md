@@ -6,6 +6,13 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-02 — Release 0.9.32 - Claude (Opus 5.5)
+
+- Owner: "yes please, thank you" (camera change during a video take + ENHANCE) - 0.9.32 published. Windows files to be
+  signed by the owner.
+
+---
+
 ## 2026-12-02 — Session 5z8: ENHANCE (quick help for a dull tone) - Claude (Opus 5.5)
 
 - Owner asked whether an enhancer would make sense as a button next to ROOT / DOUBLER / FRANKENSTEIN; answered with
