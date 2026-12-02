@@ -295,6 +295,14 @@ static int webShots(const juce::File& out, int argc, char** argv)
     e->showDoubler(false);
     setP(*proc, "dblOn", 0.0f);
    #endif
+    // 8a. ENHANCE: playing, so its meters move
+    setP(*proc, "enhOn", 1.0f);
+    e->showEnhance(true);
+    settle(1.0, [&](size_t i) { const double t = (double) i / sr, ph = std::fmod(t, 0.5);
+        return (float) (0.3 * (ph < 0.4 ? std::exp(-ph * 5.0) * std::min(1.0, ph / 0.003) : 0.0) * std::sin(2 * juce::MathConstants<double>::pi * 110.0 * t)); });
+    shot("15b_enhance.png", findVisible<ampsurd::ui::EnhancePanel>(*ed), 2);
+    e->showEnhance(false);
+    setP(*proc, "enhOn", 0.0f);
 
     // 8b. AMPSURD IRs: the map of the synthetic 4x12 IRs, amp 3 between BRIT 30 + DYN and BRIT 30 + RIBBON, the RIBBON row
     // slid three boxes (0.9.8 / 0.9.9: rows slide and move, greyscale boxes with the mm in each)
@@ -1835,7 +1843,9 @@ int main(int argc, char** argv)
                 {
                     const double t = (k * 256 + i) / 48000.0, ph = std::fmod(t, 0.4);
                     const double env = ph < 0.3 ? std::exp(-ph * 6.0) * std::min(1.0, ph / 0.003) : 0.0; // notes with gaps
-                    b3.setSample(0, i, (float) (0.3 * env * std::sin(2 * 3.14159265 * 110.0 * t)));
+                    double x = 0.0; // a dull guitar-like tone: harmonics of 110 Hz falling off fast
+                    for (int h = 1; h <= 12; ++h) x += std::sin(2 * 3.14159265 * 110.0 * h * t) / (h * h);
+                    b3.setSample(0, i, (float) (0.25 * env * x));
                 }
                 proc->processBlock(b3, midi);
                 for (int i = 0; i < 256; ++i)
@@ -1870,11 +1880,13 @@ int main(int argc, char** argv)
         if (auto* b = findText(*ed, "ENHANCE")) { if (b->onClick) b->onClick(); e->refreshAll(); opened = panelShown(*ed); }
         if (!opened) e->showEnhance(true);
         setP(*proc, "enhOn", 1.0f);
-        const double on = play(160);
+        play(40); // the same length and note positions as the OFF runs (each run starts the notes at 0)
+        const double on = play(80);
         save(*ed, out.getChildFile("22_enhance.png"));
         const bool partsShown = findText(*ed, "SPARKLE") != nullptr && findText(*ed, "PICK") != nullptr && findText(*ed, "MUD") != nullptr;
         setP(*proc, "enhSparkleOn", 0.0f);
-        const double noSparkle = play(160);
+        play(40);
+        const double noSparkle = play(80);
         setP(*proc, "enhSparkleOn", 1.0f);
         e->showEnhance(false);
         e->refreshAll();

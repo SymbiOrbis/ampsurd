@@ -690,6 +690,32 @@ int main()
         pl->attachVideo(fakeVideo, juce::Time::currentTimeMillis());
         const bool attached = pl->takeHasVideo() && pl->getTakeVideo() == fakeVideo;
         const double lead = pl->videoAudioLeadSeconds(0); // a camera whose first frame is "now", after the take began
+        // a correction on the video take (owner 2026-12-02): play it, punch in silence over 0.35 - 0.65 s, punch out -
+        // the take keeps its camera file (the picture) and only the sound changes
+        {
+            pl->toStart();
+            pl->play();
+            run(0.35, nullptr);
+            pl->record(); // punch in: nothing played = silence over the mistake
+            run(0.3, nullptr);
+            pl->record(); // punch out
+            run(0.2, nullptr);
+            pl->stop();
+            pl->renderNow();
+            waitIdle();
+            juce::AudioBuffer<float> fixedMix;
+            int fixedOff = 0;
+            pl->renderMix(false, fixedMix, fixedOff);
+            const auto at = [&](double from, double to) {
+                const int f = (int) (from * sr) - fixedOff, n = (int) ((to - from) * sr);
+                return f >= 0 && f + n <= fixedMix.getNumSamples() ? fixedMix.getMagnitude(0, f, n) : -1.0f;
+            };
+            const float before = at(0.1, 0.3), hole = at(0.42, 0.58), after = at(0.75, 0.95);
+            check(pl->takeHasVideo() && pl->getTakeVideo() == fakeVideo && before > 0.1f && hole >= 0.0f && hole < 1e-3f && after > 0.1f,
+                  "VIDEO CORRECTION: silence punched into a video take - before " + juce::String(before, 3) + ", in the correction "
+                      + juce::String(hole, 5) + ", after " + juce::String(after, 3) + "; the take keeps its camera file: "
+                      + juce::String((int) (pl->getTakeVideo() == fakeVideo)));
+        }
         pl->clearTake();
         const bool cleared = !pl->takeHasVideo();
         check(std::abs(a + 1.0) < 1e-9 && std::abs(b - 0.5) < 1e-9 && std::abs(c - 0.6) < 1e-9 && attached && cleared

@@ -747,7 +747,7 @@ public:
     void backgroundTick(); // the player panel is closed: keeps the video take and the camera window up to date
     // a video take is recording, or its video is still being made: the app must not quit yet
     float videoSaveProgress() const { return saveProgress != nullptr && videoSavesRunning > 0 ? saveProgress->load() : -2.0f; }
-    bool videoWorkPending() const { return videoRecording || videoSavePending || videoMixing || videoSavesRunning > 0; }
+    bool videoWorkPending() const { return videoRecording || videoSavePending || videoCorrectionPending || videoMixing || videoSavesRunning > 0; }
     void endVideoTakeForQuit(); // quitting: a running video take ends (and is saved)
 
 private:
@@ -801,6 +801,7 @@ private:
     // nothing for 4 minutes)
     bool videoMixing = false;
     bool videoSavePending = false; // the take ended, its save starts once the camera file is complete
+    bool videoCorrectionPending = false; // a correction was punched into the video take: save the video again after STOP
     int videoSavesRunning = 0;
     std::shared_ptr<std::atomic<float>> saveProgress; // the newest save's MP4 progress (0..1, -1 = mixing the sound)
     int shownSaveProgress = -2;

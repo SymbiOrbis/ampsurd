@@ -3475,7 +3475,10 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
     for (int t = 0; t < PlayerRecorder::kTracks; ++t)
         if (player.isArmed(t)) { ++armedCount; lastArmed = t; armedMaterial = armedMaterial || player.hasMaterial(t); }
     auto clearArmed = [&] { player.clearTake(armedCount > 1 ? -1 : lastArmed); };
-    if (videoButton.getToggleState())
+    // a correction on a video take (owner 2026-12-02): playing it (or VIDEO off), REC punches in like on an audio take -
+    // the picture stays as it was, only the sound changes; the video is saved again once the player stops
+    const bool correctingVideo = player.takeHasVideo() && !videoRecording && (st != S::stopped || !videoButton.getToggleState());
+    if (videoButton.getToggleState() && !correctingVideo)
     {
         if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
         if (st == S::recording || st == S::pausedRec) { player.stop(); return; } // (an audio pass while VIDEO is on)
@@ -3517,12 +3520,17 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
         startVideoTake();
         return;
     }
-    if (player.takeHasVideo() && st != S::stopped && st != S::recording && st != S::pausedRec)
-    {
-        setStatus("This is a video take: a correction would not match the picture. Switch VIDEO on and record a new take.");
-        return;
-    }
+    const bool punchIn = correctingVideo && st != S::recording && st != S::pausedRec;
     player.record();
+    if (punchIn && (player.getState() == S::recording || player.getState() == S::pausedRec))
+    {
+        videoCorrectionPending = true;
+        savedTakeVideo = juce::File(); // the corrected sound is not in any MP4 yet: a new take must not throw it away unasked
+        proc.getEventLog().add("Video", "Correction punched in on the video take at " + juce::String((int) player.getPositionSeconds() / 60) + ":"
+                                            + juce::String((int) player.getPositionSeconds() % 60).paddedLeft('0', 2));
+        setStatus("Recording a correction on the video take - REC again = punch out. When you STOP, the video is saved again "
+                  "with the corrected sound (as a new file; the earlier video stays).");
+    }
 }
 
 void PlayerPanel::twoPlayersChanged(bool on)
@@ -3681,6 +3689,20 @@ void PlayerPanel::checkVideoTake()
 {
     using S = PlayerRecorder::State;
     const auto st = player.getState();
+    // a correction was recorded on a video take: once the player is stopped and the corrected sound is ready, the video
+    // is saved again as a new MP4 (the earlier one stays) - owner 2026-12-02
+    if (videoCorrectionPending)
+    {
+        if (!player.takeHasVideo() || videoRecording)
+            videoCorrectionPending = false; // the take was deleted / replaced
+        else if (st == S::stopped && !player.isRendering() && !player.isBusy() && !videoMixing
+                 && !videosBeingSaved.contains(player.getTakeVideo()))
+        {
+            videoCorrectionPending = false;
+            proc.getEventLog().add("Video", "The video take was corrected - saving it again with the corrected sound");
+            saveVideo();
+        }
+    }
     if (videoRecording && st != S::recording && st != S::pausedRec)
     {
         proc.getEventLog().add("Video", "The player stopped recording - the video take is finished and saved");
@@ -3711,6 +3733,7 @@ void PlayerPanel::backgroundTick()
 
 void PlayerPanel::endVideoTakeForQuit()
 {
+    if (videoCorrectionPending && !videoRecording) { player.stop(); return; } // a corrected video take: stop, it is saved, then AMPSURD quits
     if (!videoRecording) return;
     player.stop();
     finishVideoTake();
@@ -4860,9 +4883,9 @@ void MasterPanel::resized()
     const int mid = row.getCentreY();
     auto r = row.reduced(16, 0);
     auto block = [&](juce::Slider& s, LevelMeter& m) {
-        auto b = r.removeFromLeft(200); // narrower since DOUBLER, MUTE and ENHANCE joined the buttons on the right
+        auto b = r.removeFromLeft(224); // narrower since DOUBLER, MUTE and ENHANCE joined the buttons on the right
         b.removeFromLeft(56);
-        auto sl = b.removeFromLeft(84);
+        auto sl = b.removeFromLeft(108); // the value is shown inside the slider: it needs this much to keep a usable track
         s.setBounds(sl.withSizeKeepingCentre(sl.getWidth(), 24));
         b.removeFromLeft(12);
         m.setBounds(b.withSizeKeepingCentre(b.getWidth(), 6));
@@ -4876,25 +4899,25 @@ void MasterPanel::resized()
     outMeterL.setBounds(ob.getX() + 12, mid - 6, ob.getWidth() - 12, 5);
     outMeterR.setBounds(ob.getX() + 12, mid + 1, ob.getWidth() - 12, 5);
     r.removeFromLeft(66); // room for the LIMIT indicator next to the output meter (with the 14 px gap: 80 >= 8 + 66)
-    frankButton.setBounds(r.removeFromLeft(128).withSizeKeepingCentre(128, 28));
+    frankButton.setBounds(r.removeFromLeft(116).withSizeKeepingCentre(116, 28));
     r.removeFromLeft(6);
     if (AmpsurdProcessor::hasRootModule())
     {
-        rootButton.setBounds(r.removeFromLeft(64).withSizeKeepingCentre(64, 28));
+        rootButton.setBounds(r.removeFromLeft(60).withSizeKeepingCentre(60, 28));
         r.removeFromLeft(6);
     }
     if (AmpsurdProcessor::hasDoublerModule())
     {
-        doublerButton.setBounds(r.removeFromLeft(88).withSizeKeepingCentre(88, 28));
+        doublerButton.setBounds(r.removeFromLeft(82).withSizeKeepingCentre(82, 28));
         r.removeFromLeft(6);
     }
-    enhanceButton.setBounds(r.removeFromLeft(84).withSizeKeepingCentre(84, 28));
+    enhanceButton.setBounds(r.removeFromLeft(82).withSizeKeepingCentre(82, 28));
     r.removeFromLeft(6);
-    gateButton.setBounds(r.removeFromLeft(72).withSizeKeepingCentre(72, 28));
+    gateButton.setBounds(r.removeFromLeft(64).withSizeKeepingCentre(64, 28));
     r.removeFromLeft(6);
-    bypassButton.setBounds(r.removeFromLeft(80).withSizeKeepingCentre(80, 28));
+    bypassButton.setBounds(r.removeFromLeft(76).withSizeKeepingCentre(76, 28));
     r.removeFromLeft(6);
-    muteButton.setBounds(r.removeFromLeft(64).withSizeKeepingCentre(64, 28));
+    muteButton.setBounds(r.removeFromLeft(62).withSizeKeepingCentre(62, 28));
 }
 
 void MasterPanel::paint(juce::Graphics& g)

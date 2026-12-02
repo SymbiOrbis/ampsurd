@@ -6,6 +6,32 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-02 — Session 5z9: corrections on video takes; master row; website screenshots - Claude (Opus 5.5)
+
+- Owner asked whether a video take's sound could be edited before saving (silence over a mistake, corrections);
+  proposed punch-in like on audio takes with the video saved again as a new MP4 after each correction; owner: "yes,
+  that is exactly the idea, please make and publish a new version right away".
+- PlayerPanel::recordPressed: on a video take that is playing / paused (or with VIDEO off) REC is a normal punch-in
+  (the old refusal "a correction would not match the picture" is gone); VIDEO on + stopped still starts a new video
+  take. A punch-in clears savedTakeVideo (a new take asks before throwing the corrected sound away) and sets
+  videoCorrectionPending; checkVideoTake() saves the video again (saveVideo(): a new timestamped MP4, the earlier
+  one stays) once the player is stopped, the composite is rendered and nothing else is saving. Quitting waits for it
+  (videoWorkPending; endVideoTakeForQuit stops the player). Corrections can also be made while the camera window's
+  PLAY shows the take.
+- Found while making website screenshots (first local GUI build in this container: minimal stand-in headers for
+  Xrandr / Xinerama / Xcursor / XInput2 in ~/xh, JUCE loads the libraries at run time): since ENHANCE the INPUT /
+  OUTPUT sliders were only 84 px (the value box inside left almost no track) - back to 108 px, buttons 2-8 px
+  narrower; the IR map heading still said "25 = CAP EDGE" -> "0 = CAP CENTRE".
+- Tests: recorder_test ALL PASS (new VIDEO CORRECTION: silence punched into a take with a camera file - before 0.200,
+  in the correction 0.00000, after 0.200, the camera file kept). ui_snapshot ENHANCE check fixed (it compared runs of
+  different lengths = different note positions). Not tested with a camera.
+- Website: Metal Pack section (HG1-HG6 + OD1-OD8, 22 amps / 236 NAMs, EUR 39.95, coming soon), ENHANCE, video takes,
+  189 IRs, new screenshots without brand names (an HG1 amp in the slot), effects screenshots removed; new
+  partners.html (artists' signature tones with half of the net proceeds via affiliate links, sponsored offers for
+  shops / brands, sales).
+
+---
+
 ## 2026-12-02 — Release 0.9.32 - Claude (Opus 5.5)
 
 - Owner: "yes please, thank you" (camera change during a video take + ENHANCE) - 0.9.32 published. Windows files to be

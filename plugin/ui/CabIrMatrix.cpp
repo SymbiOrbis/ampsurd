@@ -517,7 +517,7 @@ void CabIrMatrix::paint(juce::Graphics& g)
                header.withTrimmedRight(90), juce::Justification::centredLeft, true);
 
     const float cw = (float) map.getWidth() / (float) M::kColumns, rh = (float) map.getHeight() / (float) M::kRows;
-    label(g, "MM FROM THE CENTRE (25 = CAP EDGE, 100 = CONE).   CLICK = CHOOSE.   DRAG A ROW SIDEWAYS = SLIDE IT.   DRAG A NAME UP / DOWN = MOVE THE ROW.",
+    label(g, "MM FROM THE CENTRE (0 = CAP CENTRE, 100 = CONE).   CLICK = CHOOSE.   DRAG A ROW SIDEWAYS = SLIDE IT.   DRAG A NAME UP / DOWN = MOVE THE ROW.",
           axis.withTrimmedTop(16), textDim, juce::Justification::centredLeft, 10.5f);
     label(g, "SPEAKER / MIC", labels.withY(axis.getY()).withHeight(30), textDim, juce::Justification::bottomLeft, 10.5f);
 

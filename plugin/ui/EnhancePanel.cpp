@@ -135,8 +135,8 @@ void EnhancePanel::paint(juce::Graphics& g)
     const Meter meters[3] = {
         { "SPARKLE", shownSparkle <= -60.0f ? 0.0f : (shownSparkle + 60.0f), 50.0f,
           shownSparkle <= -60.0f ? juce::String("new highs: -") : "new highs " + juce::String(juce::roundToInt(shownSparkle)) + " dB", shownParts[0] },
-        { "PICK", shownPick, 9.0f, "attack +" + juce::String(shownPick, 1) + " dB", shownParts[1] },
-        { "MUD", shownMud, 10.0f, "low-mids -" + juce::String(shownMud, 1) + " dB", shownParts[2] },
+        { "PICK", shownPick, 9.0f, "attack +" + juce::String(juce::jmax(0.0f, shownPick), 1) + " dB", shownParts[1] },
+        { "MUD", shownMud, 10.0f, "low-mids -" + juce::String(juce::jmax(0.0f, shownMud), 1) + " dB", shownParts[2] },
     };
     for (const auto& mt : meters)
     {

@@ -21,7 +21,12 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- Video takes can be corrected like audio takes: play the video take (in the player or with PLAY in the camera
+  window), REC punches in a correction at that moment - also silence over a mistake - and REC again punches out. The
+  picture stays as it was, only the sound changes. When you STOP, the video is saved again with the corrected sound,
+  as a new MP4; the earlier video stays.
+- Fixed: the INPUT and OUTPUT sliders at the bottom were too short since the ENHANCE button (0.9.32).
+- The AMPSURD IRs map's heading says 0 = the cap's centre (it still said 25 = cap edge).
 
 ## AMPSURD 0.9.32 (beta)
 
