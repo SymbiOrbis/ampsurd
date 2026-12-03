@@ -21,6 +21,16 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+(nothing yet)
+
+## AMPSURD 0.9.34 (beta)
+
+**Windows 10 / 11 (64-bit):** AMPSURD-Windows-Setup.exe installs the VST3 plugin and the standalone app.
+**macOS 10.15 or newer:** AMPSURD-macOS.pkg installs the app, the VST3 plugin and the Audio Unit. Installing over an
+older version is fine: presets and recordings (Documents/AMPSURD) stay untouched.
+
+New in 0.9.34:
+
 - Seven factory EQ presets in the EQ PRESETS menu of every EQ (amp, IR and Global EQ): In Your Face, Metal Rhythm -
   Tight, Tighten Lows, Less Fizz, Lead - Mid Push, Classic Scoop (solo, not mix-ready), Mix-Ready Clean-Up.
 

@@ -6,6 +6,13 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-03 — Release 0.9.34 - Claude (Opus 5.5)
+
+- Owner: "please publish the version with the EQ presets" - 0.9.34 published (seven factory EQ presets). Windows files to be
+  signed by the owner.
+
+---
+
 ## 2026-12-03 — Session 6c: Marshall JCM800 amp (AMPSURD HG6) - Claude (Opus 5.5)
 
 - Owner collected the 11 JCM800 NAMs (RunPod, 400 epochs, ESR 0.0014-0.0074; 14:00 = the repaired recording 0.0046).
