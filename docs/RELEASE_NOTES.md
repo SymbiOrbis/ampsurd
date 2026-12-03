@@ -21,7 +21,8 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- Seven factory EQ presets in the EQ PRESETS menu of every EQ (amp, IR and Global EQ): In Your Face, Metal Rhythm -
+  Tight, Tighten Lows, Less Fizz, Lead - Mid Push, Classic Scoop (solo, not mix-ready), Mix-Ready Clean-Up.
 
 ## AMPSURD 0.9.33 (beta)
 

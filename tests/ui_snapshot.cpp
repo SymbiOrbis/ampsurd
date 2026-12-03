@@ -2542,6 +2542,37 @@ int main(int argc, char** argv)
                       << factoryOk << ")\n";
             settle();
         }
+        {
+            // the seven factory EQ presets (owner 2026-12-03): all listed, each loads into an amp EQ, an IR EQ and the Global EQ
+            using AP = AmpsurdProcessor;
+            struct Want { const char* name; int bands; float lc, bell1Gain, hc; };
+            const Want want[] = { { "In Your Face", 7, 65.1f, -6.67f, 12293.2f },
+                                  { "Metal Rhythm - Tight", 6, 90.0f, -2.5f, 9000.0f },
+                                  { "Tighten Lows", 3, 100.0f, -2.0f, 20000.0f },
+                                  { "Less Fizz", 4, 20.0f, -3.0f, 9000.0f },
+                                  { "Lead - Mid Push", 4, 100.0f, 2.5f, 9000.0f },
+                                  { "Classic Scoop (solo, not mix-ready)", 5, 20.0f, 1.5f, 20000.0f },
+                                  { "Mix-Ready Clean-Up", 2, 90.0f, 0.0f, 10000.0f } };
+            const auto factory = AP::listFactoryEqPresets();
+            int listed = 0, loaded = 0;
+            juce::String bad;
+            for (const auto& w : want)
+            {
+                listed += factory.contains(w.name) ? 1 : 0;
+                for (const int t : { 1, AP::irEqTarget(1), (int) AP::kGlobalEq })
+                {
+                    const bool ok = p2.loadFactoryEqPreset(t, w.name) && p2.getEqBandCount(t) == w.bands
+                                    && std::abs(val(AP::bandParamId(t, 0, "freq").toRawUTF8()) - w.lc) < 0.2f
+                                    && std::abs(val(AP::bandParamId(t, 9, "freq").toRawUTF8()) - w.hc) < 1.0f
+                                    && (w.bands < 3 || std::abs(val(AP::bandParamId(t, 1, "gain").toRawUTF8()) - w.bell1Gain) < 0.02f)
+                                    && val(AP::slotParamId(t, "eqOn").toRawUTF8()) > 0.5f;
+                    if (ok) ++loaded; else bad << " " << w.name << "@" << t;
+                }
+            }
+            std::cout << (listed == 7 && loaded == 21 ? "[PASS]" : "[FAIL]") << " FACTORY EQ PRESETS: " << listed << " of 7 listed in EQ PRESETS, "
+                      << loaded << " of 21 loads right (amp EQ, IR EQ, Global EQ)" << bad << "\n";
+            settle();
+        }
         p2.selectAb(1);                // B = copy of A
         setP(p2, "output", 3.0f);      // change B
         p2.selectAb(0);

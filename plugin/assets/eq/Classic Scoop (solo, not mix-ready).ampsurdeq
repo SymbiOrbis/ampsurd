@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<AMPSURD_EQ version="1" eqOn="1" bands="5">
+  <BAND freq="20.0" gain="0.0" q="0.707"/>
+  <BAND freq="100.0" gain="1.5" q="0.8"/>
+  <BAND freq="650.0" gain="-4.0" q="0.7"/>
+  <BAND freq="3000.0" gain="2.0" q="1.0"/>
+  <BAND freq="500.0" gain="0.0" q="1.0"/>
+  <BAND freq="1000.0" gain="0.0" q="1.0"/>
+  <BAND freq="2000.0" gain="0.0" q="1.0"/>
+  <BAND freq="4000.0" gain="0.0" q="1.0"/>
+  <BAND freq="8000.0" gain="0.0" q="1.0"/>
+  <BAND freq="20000.0" gain="0.0" q="0.707"/>
+</AMPSURD_EQ>

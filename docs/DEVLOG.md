@@ -6,6 +6,17 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-03 — Session 6b: seven factory EQ presets - Claude (Opus 5.5)
+
+- Owner: add "In Your Face" (his file, unchanged) and six curves from his list to plugin/assets/eq. Written as
+  .ampsurdeq: band 1 = low cut (off = 20 Hz), band 10 = high cut (off = 20 kHz), Q 0.707 for both (12 dB/oct, the slope
+  is fixed), the listed bells in bands 2.., bands = bells + 2 (hidden bells flat at their default frequencies).
+  Embedded by the existing CMake glob (BinaryData), listed by name in every EQ's EQ PRESETS menu.
+- ui_snapshot FACTORY EQ PRESETS: 7 of 7 listed, 21 of 21 loads right (amp EQ 2, IR EQ 2, Global EQ: band count, cut
+  frequencies, first bell's gain, EQ on). The other ui_snapshot failures are the known capture-dependent ones.
+
+---
+
 ## 2026-12-03 — Session 6a: several corrections in one recording session (test) - Claude (Opus 5.5)
 
 - Owner: "please test if repeated audio punch ins and outs / corrections are possible in one recording session".
