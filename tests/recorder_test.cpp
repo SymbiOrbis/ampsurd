@@ -463,6 +463,95 @@ int main()
               "PLAY without REC: nothing is added (the pass recording is discarded)");
     }
 
+    // 9b. several corrections in one session (owner 2026-12-03): three punch-ins / outs in ONE playback pass, then a
+    // second pass that corrects inside an earlier correction - with the player's R key (the same path as REC)
+    {
+        pl->stop();
+        pl->clearTake();
+        pl->renderNow();
+        auto sine = [&](double f) { return [f, sr](juce::int64 t) { return 0.2f * (float) std::sin(2 * juce::MathConstants<double>::pi * f * (double) t / sr); }; };
+        auto freqAt = [&](double seconds) {
+            juce::AudioBuffer<float> g;
+            int off = 0;
+            pl->renderMix(false, g, off);
+            const int a = (int) (seconds * sr) - off, len = (int) (0.1 * sr);
+            int zc = 0;
+            for (int i = a + 1; i < a + len && i < g.getNumSamples(); ++i)
+                if ((g.getSample(0, i - 1) < 0.0f) != (g.getSample(0, i) < 0.0f)) ++zc;
+            return zc * 5.0;
+        };
+        auto worstStep = [&] {
+            juce::AudioBuffer<float> g;
+            int off = 0;
+            pl->renderMix(false, g, off);
+            float w = 0.0f;
+            for (int i = 1; i < g.getNumSamples(); ++i) w = std::max(w, std::abs(g.getSample(0, i) - g.getSample(0, i - 1)));
+            return w;
+        };
+        pl->toStart();
+        pl->record(); // the take: 220 Hz for 6 s
+        run(6.0, sine(220.0));
+        pl->stop();
+        pl->renderNow();
+        // pass 1: 330 Hz 1.0-1.6 s, 440 Hz 2.5-3.1 s, 550 Hz 4.0-4.6 s - punch in / out three times without stopping
+        pl->toStart();
+        pl->play();
+        run(1.0, sine(220.0));
+        pl->record(); run(0.6, sine(330.0)); pl->record();
+        run(0.9, sine(220.0));
+        pl->record(); run(0.6, sine(440.0)); pl->record();
+        run(0.9, sine(220.0));
+        pl->record(); run(0.6, sine(550.0)); pl->record();
+        run(0.6, sine(220.0));
+        pl->stop();
+        pl->renderNow();
+        const auto clips1 = pl->getClips().size();
+        const double a1 = freqAt(0.5), a2 = freqAt(1.25), a3 = freqAt(2.0), a4 = freqAt(2.75), a5 = freqAt(3.5), a6 = freqAt(4.25), a7 = freqAt(5.3);
+        const bool pass1 = clips1 == 4 && std::abs(a1 - 220) < 15 && std::abs(a2 - 330) < 15 && std::abs(a3 - 220) < 15 && std::abs(a4 - 440) < 15
+                           && std::abs(a5 - 220) < 15 && std::abs(a6 - 550) < 15 && std::abs(a7 - 220) < 15;
+        check(pass1, "SEVERAL PUNCHES in one pass: " + juce::String((int) clips1 - 1) + " corrections; heard " + juce::String(a1, 0) + " / "
+                         + juce::String(a2, 0) + " / " + juce::String(a3, 0) + " / " + juce::String(a4, 0) + " / " + juce::String(a5, 0) + " / "
+                         + juce::String(a6, 0) + " / " + juce::String(a7, 0) + " Hz (220 / 330 / 220 / 440 / 220 / 550 / 220)");
+        // pass 2 with the R key: from 2.0 s, punch 660 Hz over 2.6-2.9 s (inside the 440 Hz correction) and 0.0 over 5.0-5.4 s
+        std::unique_ptr<juce::AudioProcessorEditor> ed(proc->createEditor());
+        auto* e = dynamic_cast<AmpsurdEditor*>(ed.get());
+        e->showPlayer(true);
+        e->refreshAll();
+        const auto key = [&] { ed->keyPressed(juce::KeyPress('r', {}, 'r')); e->refreshAll(); };
+        pl->setPositionSeconds(2.0);
+        pl->play();
+        run(0.6, sine(220.0));
+        key(); run(0.3, sine(660.0)); key();
+        run(2.1, sine(220.0));
+        key(); run(0.4, nullptr); key(); // silence over a "mistake"
+        run(0.3, sine(220.0));
+        pl->stop();
+        e->refreshAll();
+        pl->renderNow();
+        const double b1 = freqAt(2.65), b2 = freqAt(2.93), b3 = freqAt(4.25), b4 = freqAt(1.25);
+        juce::AudioBuffer<float> g;
+        int off = 0;
+        pl->renderMix(false, g, off);
+        const float hole = g.getMagnitude(0, (int) (5.1 * sr) - off, (int) (0.2 * sr));
+        const float step = worstStep(), maxStep = 1.15f * (float) (2 * juce::MathConstants<double>::pi * 660.0 / sr * 0.2 * std::sqrt(2.0));
+        check(std::abs(b1 - 660) < 15 && std::abs(b2 - 440) < 15 && std::abs(b3 - 550) < 15 && std::abs(b4 - 330) < 15 && hole < 1e-3f
+                  && pl->getClips().size() == 6,
+              "SECOND PASS with R: a correction inside a correction (" + juce::String(b1, 0) + " Hz, then " + juce::String(b2, 0)
+                  + " Hz again), the earlier corrections kept (" + juce::String(b4, 0) + " / " + juce::String(b3, 0) + " Hz), silence over 5.0-5.4 s ("
+                  + juce::String(hole, 5) + "); " + juce::String((int) pl->getClips().size() - 1) + " corrections in all");
+        check(step <= maxStep, "SEVERAL PUNCHES: every join crossfaded, no click (largest step " + juce::String(step, 4) + " <= " + juce::String(maxStep, 4) + ")");
+        // undo takes the corrections back one by one, newest first
+        pl->undo(); pl->renderNow();
+        const double u1a = freqAt(5.15), u1b = freqAt(2.65);
+        pl->undo(); pl->renderNow();
+        const double u2a = freqAt(5.15), u2b = freqAt(2.65), u2c = freqAt(4.25);
+        std::printf("  undo 1: 5.15 s %.0f Hz, 2.65 s %.0f Hz; undo 2: %.0f / %.0f / 4.25 s %.0f Hz\n", u1a, u1b, u2a, u2b, u2c);
+        // one UNDO step = one playback pass with all its punches (today's design): the 2nd pass goes as a whole, then the 1st
+        check(std::abs(u1a - 220) < 15 && std::abs(u1b - 440) < 15 && std::abs(u2a - 220) < 15 && std::abs(u2b - 220) < 15 && std::abs(u2c - 220) < 15,
+              "UNDO after several punches: one step per playback pass - the 2nd pass (silence + 660 Hz) goes first, then the 1st (330 / 440 / 550 Hz)");
+        ed.reset();
+    }
+
     // 10. keyboard shortcuts (standalone): Space play / stop, R record / punch, W / Home to the start
     {
         pl->stop();

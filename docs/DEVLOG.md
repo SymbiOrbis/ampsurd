@@ -6,6 +6,17 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-03 — Session 6a: several corrections in one recording session (test) - Claude (Opus 5.5)
+
+- Owner: "please test if repeated audio punch ins and outs / corrections are possible in one recording session".
+  recorder_test 9b: a 6 s take; ONE playback pass with three punch-ins / outs (330 / 440 / 550 Hz) - all three heard
+  where recorded; a second pass with the R key (the editor's REC path) punching 660 Hz inside the 440 Hz correction and
+  silence over 5.0-5.4 s - both heard, the earlier corrections kept, 5 corrections in all; every join crossfaded (largest
+  step 0.0205 <= 0.0281). Finding: one UNDO step = one playback pass with all its punches (the 2nd pass goes as a whole,
+  then the 1st), not one punch. ALL PASS.
+
+---
+
 ## 2026-12-02 — Release 0.9.33 - Claude (Opus 5.5)
 
 - Owner: "please make and publish a new version right away" - 0.9.33 published (corrections on video takes, INPUT /
