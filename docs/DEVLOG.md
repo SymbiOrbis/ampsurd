@@ -6,6 +6,18 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-03 — Session 6c: Marshall JCM800 amp (AMPSURD HG6) - Claude (Opus 5.5)
+
+- Owner collected the 11 JCM800 NAMs (RunPod, 400 epochs, ESR 0.0014-0.0074; 14:00 = the repaired recording 0.0046).
+  Built "AMPSURD HG6 Capture.ampsurdamp" like HG5 (one-off script, not in the repo): all 11 captures pass the check,
+  every EQ sweep's loud part distorted -> the quiet part used, references 0.62 dB apart, GAIN 7:30-17:00 from silence
+  at 7:00, loudness -5.9 dB from GAIN 2 to 8, tone filters fine. Neighbour similarity is lowest 13:00-15:00 (0.93 /
+  0.89) - the raw recordings show the same, so it is the amp. Metadata Marshall / JCM800 + notice in every NAM and in
+  amp.xml; READ ME like HG5 (189 IRs). Written to the owner's Marshall JCM800 folder and the Metal Pack folder.
+  Not heard by ear.
+
+---
+
 ## 2026-12-03 — Session 6b: seven factory EQ presets - Claude (Opus 5.5)
 
 - Owner: add "In Your Face" (his file, unchanged) and six curves from his list to plugin/assets/eq. Written as
