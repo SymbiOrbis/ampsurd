@@ -68,7 +68,7 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.31 released 2026-12-01:** AMPSURD IRs from 0 mm (21 boxes per row, 0 - 100 mm; old presets keep their sound). Windows files to be signed by the owner.
 
-**Video editing phase 1 (2026-12-04, not released yet):** VIDEO lane in the player with cuts (picture + sound or picture only), export with the cuts; IN SCREEN REC switch in the camera window (off by default). Needs a test with a real camera on Windows and Mac.
+**Public beta v0.9.35 released 2026-12-04:** video editing in the player - VIDEO lane with pictures, cuts (picture + sound or picture only), RE-FILM (video punch-in), CAMERA 2, a phone video lined up by its sound; IN SCREEN REC switch in the camera window (off by default). Not tested with real cameras / phone videos yet. Earlier versions: GitHub Releases; the code before the video work: branch keep/before-video-editing. Windows files to be signed by the owner.
 **Public beta v0.9.34 released 2026-12-03:** seven factory EQ presets in every EQ's EQ PRESETS menu. Windows files to be signed by the owner.
 **Public beta v0.9.33 released 2026-12-02:** corrections (punch-in, also silence) on video takes; the video is saved again as a new MP4 after STOP. INPUT / OUTPUT sliders fixed. Not tested with a camera. Windows files to be signed by the owner.
 

@@ -21,12 +21,32 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-- Player: a VIDEO lane under the tracks when the take has a video. Drag across it to cut a part out - picture and
-  sound (the video gets shorter) or the picture only (black, the sound goes on). Drag a cut's edges to move them,
-  right-click a cut to remove or change it, Ctrl+Z undoes. PLAY skips the cuts; SAVE AS... with MP4 VIDEO saves the
-  video with them.
+## AMPSURD 0.9.35 (beta)
+
+**Windows 10 / 11 (64-bit):** AMPSURD-Windows-Setup.exe installs the VST3 plugin and the standalone app.
+**macOS 10.15 or newer:** AMPSURD-macOS.pkg installs the app, the VST3 plugin and the Audio Unit. Installing over an
+older version is fine: presets and recordings (Documents/AMPSURD) stay untouched.
+Every earlier version stays downloadable on the Releases page: to go back, install the older version over this one.
+
+New in 0.9.35 - basic video editing in the player (please test - not tried with real cameras yet):
+
+- A VIDEO lane under the tracks when the take has a video, with small pictures of the video. Drag across it to
+  choose a part, then:
+  - cut it out - picture and sound (the video gets shorter) or the picture only (black, the sound goes on);
+  - RE-FILM it (video punch-in): the take plays from 3 s before the part and the camera films it again - picture
+    only, or picture + sound (the armed tracks are punched in there too);
+  - show another picture there: CAMERA 2, a RE-FILM, or a video from a phone.
+- CAMERA 2 in the camera window: a second camera that films with the first one during a video take. Afterwards
+  choose on the VIDEO lane where its picture is shown.
+- Add a video (phone, another camera): right-click the VIDEO lane. It is lined up with the take by its sound.
+  If it is a little off, right-click it on the lane to move it by 1/30 s.
+- Right-click a cut or another picture on the lane to change or remove it. Ctrl+Z undoes every step; nothing is
+  deleted from your files. PLAY shows the edits (also in the camera window); SAVE AS... with MP4 VIDEO saves the
+  video with them, and after a RE-FILM the video is saved again automatically.
 - Camera window: IN SCREEN REC switch (off by default). On = the camera window is seen in screen recordings
   (AMPSURD's SCREEN, and on Windows also OBS and other recorders).
+- Windows: phone videos in HEVC (newer iPhones) need Microsoft's free "HEVC Video Extensions"; H.264 videos work
+  without them.
 
 ## AMPSURD 0.9.34 (beta)
 

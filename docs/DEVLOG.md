@@ -6,6 +6,45 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-04 — Release 0.9.35 + Session 6e: VIDEO editing phases 2 + 3 - Claude (Opus 5.5)
+
+- Owner: "implement everything (phases 2 and 3), publish it, then we test; keep copies of earlier versions so that
+  changes can be reverted". Earlier versions: every release stays on GitHub Releases (tags v0.9.x), and the code
+  before the video work is kept as branch keep/before-video-editing (= 0.9.34). Inside the app, every video edit is an
+  undo step and no file is deleted.
+- Model (VideoEdit.h): ANGLES = other pictures of the take (camera2 / refilm / imported) with their start in camera
+  video time; USES = parts where an angle is shown instead of the take's camera (addUse replaces what it covers;
+  angle -1 = the camera again). Edit = cuts + angles + uses, handed to the muxers.
+- Phase 2, RE-FILM (video punch-in): drag a part on the VIDEO lane > RE-FILM (picture only, or picture + sound). The
+  take plays from 3 s before; the camera records a new file; with the sound the armed tracks are punched in / out
+  at the part's edges (30 Hz timer, ~33 ms). The new file is placed by the wall clock of PLAY's start
+  (PlayerRecorder::cameraTimeOfWallClock, the same sync as a take's first frame), shown for the part, and the video
+  is saved again ~2.5 s after the end. STOP / REC ends it early (the part up to there).
+- Phase 3:
+  - CAMERA 2 in the camera window (off by default; its picture next to the first one): records with the video take;
+    the file becomes angle "CAM 2" (start = difference of the two first-frame wall clocks; no undo step of its own).
+  - Add a video (right-click the lane, or a part > Add a video...): its sound (VideoTools::readSound, 8 kHz mono) is
+    lined up with the take's mix (findSoundOffset: note onsets in 5 ms steps, FFT cross-correlation, then 1 ms
+    around the match; "sure" = how much the best match beats the next one). Phone videos are turned upright
+    (Windows MF_MT_VIDEO_ROTATION, macOS preferredTransform).
+  - Pictures on the VIDEO lane (VideoThumbs: a background thread, VideoTools::FrameGrabber - MF RGB32 / AVAssetImage
+    Generator), the lane is 30 px high now. Other pictures shown as blue blocks with their name; right-click: the
+    camera again / 1/30 s earlier / later / remove completely.
+  - The camera window plays the take with its other pictures (a second muted VideoComponent, kept within 0.25 s;
+    also the cameras that took over when the camera was switched during a take - before only camera 1 was shown).
+  - Muxers: Windows AngleReader (seeks when > 3 s ahead), macOS AngleReader (a new AVAssetReader from the place); the
+    other picture fitted into the saved picture, the screen box drawn over it.
+- Files: VideoEdit.h/.cpp, VideoTools.h + _win.cpp / _mac.mm / _none.cpp (new), VideoMux.h/_win/_mac/_none,
+  PlayerRecorder.h/.cpp, ui/VideoThumbs.h/.cpp (new), ui/Components.h/.cpp, ui/CameraWindow.h/.cpp, tests.
+- Tests (Linux): recorder_test VIDEO OTHER PICTURES arithmetic (uses, lining up: 1.7167 s found for 1.7170 s with a
+  duller, noisier copy - sure 0.82, unrelated sound 0.03; turning 90 / 180 / 270), on the take (undo / redo / no
+  step), RE-FILM sync - ALL PASS. ui_snapshot VIDEO LANE (19v with CAM 2) PASS. Windows / macOS: CI builds only.
+- NOT tested: anything with real cameras / phone files (Windows and Mac); two cameras at once on one computer (USB
+  bandwidth); HEVC on Windows needs the HEVC Video Extensions; the turn direction of phone videos on Windows
+  (MF_MT_VIDEO_ROTATION read as clockwise) is a guess until a real portrait phone video is tried.
+
+---
+
 ## 2026-12-04 — Session 6d: VIDEO lane (cuts) + IN SCREEN REC - Claude (Opus 5.5)
 
 - Owner: basic video editing in the player - a video track, cut parts out (the user chooses: picture + sound, or
