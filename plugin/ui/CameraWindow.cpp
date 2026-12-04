@@ -133,11 +133,29 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
         juce::PropertiesFile pf(settingsOptions());
         const auto saved = juce::Rectangle<float>::fromString(pf.getValue("screenBoxRect"));
         if (saved.getWidth() > 0.05f && saved.getHeight() > 0.05f) boxRect = saved;
+        inScreenRec = pf.getBoolValue("videoWindowInScreenRec", false);
     }
+    addAndMakeVisible(inRecButton);
+    inRecButton.setClickingTogglesState(false);
+    inRecButton.setWantsKeyboardFocus(false);
+    inRecButton.setToggleState(inScreenRec, juce::dontSendNotification);
+    inRecButton.setTooltip("IN SCREEN REC: on = this camera window is seen in screen recordings (AMPSURD's SCREEN and, on Windows, "
+                           "also OBS and other recorders). Off (default) = it is left out while a SCREEN is chosen, so the screen "
+                           "recording does not show the window inside itself");
+    inRecButton.onClick = [this] {
+        inScreenRec = !inScreenRec;
+        inRecButton.setToggleState(inScreenRec, juce::dontSendNotification);
+        juce::PropertiesFile pf(settingsOptions());
+        pf.setValue("videoWindowInScreenRec", inScreenRec);
+        pf.saveIfNeeded();
+        applyScreenRecVisibility();
+        setStatus(inScreenRec ? juce::String("IN SCREEN REC on: this window is seen in screen recordings.")
+                              : juce::String("IN SCREEN REC off: this window is left out of screen recordings while a SCREEN is chosen."));
+    };
     addChildComponent(bigScreen); // first: behind the camera picture
     addAndMakeVisible(screenBox);
     screenBox.setTooltip("SCREEN: record a screen of this computer as well (shown in a box over the camera picture). "
-                         "The camera window itself is left out of the screen recording");
+                         "The camera window itself is left out of the screen recording unless IN SCREEN REC is on");
     screenBox.onChange = [this] { chooseScreen(screenBox.getSelectedId() - 2); };
     addAndMakeVisible(boxButton);
     boxButton.setClickingTogglesState(false);
@@ -298,7 +316,7 @@ void CameraView::chooseScreen(int index)
         screenBox.setSelectedId(1, juce::dontSendNotification);
         return;
     }
-    excludedPeer = nullptr; // refresh() leaves the camera window out of this screen's recording
+    excludedPeer = nullptr; // refresh() sets the camera window's place in this screen's recording (IN SCREEN REC)
     {
         juce::PropertiesFile pf(settingsOptions());
         pf.setValue("videoScreen", screenBox.getText());
@@ -332,7 +350,7 @@ void CameraView::setBoxShown(bool on)
         boxView->limits = [this] { return previewArea; };
        #endif
         placeBox();
-        screen.excludeWindow(boxView.get());
+        if (!inScreenRec) screen.excludeWindow(boxView.get());
     }
     if (boxView != nullptr)
     {
@@ -342,6 +360,29 @@ void CameraView::setBoxShown(bool on)
     layoutPictures();
     pushKey();
     repaint();
+}
+
+void CameraView::applyScreenRecVisibility()
+{
+    // hidden only while a SCREEN is chosen and IN SCREEN REC is off (Windows: hidden from every recorder then)
+    auto* peer = getPeer();
+    if (peer == nullptr) return;
+    const int hide = screen.isOpen() && !inScreenRec ? 1 : 0;
+    if (peer == excludedPeer && hide == appliedHidden) return;
+    const bool newPeer = peer != excludedPeer;
+    excludedPeer = peer;
+    if (newPeer && hide == 0 && appliedHidden != 1) { appliedHidden = 0; return; } // a new window is seen anyway
+    appliedHidden = hide;
+    if (hide == 1)
+    {
+        screen.excludeWindow(getTopLevelComponent());
+        if (boxView != nullptr) screen.excludeWindow(boxView.get());
+    }
+    else
+    {
+        screen.includeWindow(getTopLevelComponent());
+        if (boxView != nullptr) screen.includeWindow(boxView.get());
+    }
 }
 
 void CameraView::setSwapped(bool on)
@@ -525,7 +566,9 @@ void CameraView::resized()
     auto r = getLocalBounds().reduced(12, 10);
     auto top = r.removeFromTop(26);
     top.removeFromLeft(70);
-    cameraBox.setBounds(top.removeFromLeft(juce::jmin(320, top.getWidth())));
+    cameraBox.setBounds(top.removeFromLeft(juce::jmin(320, juce::jmax(120, top.getWidth() - 138))));
+    top.removeFromLeft(8);
+    inRecButton.setBounds(top.removeFromLeft(juce::jmin(130, top.getWidth())));
     r.removeFromTop(6);
     auto scr = r.removeFromTop(26);
     scr.removeFromLeft(70);
@@ -730,11 +773,7 @@ void CameraView::refresh()
     if (!camera.isRecording() && !camera.isOpen() && cameraBox.getSelectedId() != 0)
         cameraBox.setSelectedId(0, juce::dontSendNotification);
     screenBox.setEnabled(ScreenCapture::isSupported() && !screen.isRecording());
-    if (screen.isOpen() && getPeer() != nullptr && getPeer() != excludedPeer)
-    {
-        excludedPeer = getPeer();
-        screen.excludeWindow(getTopLevelComponent()); // the camera window is not in the screen recording
-    }
+    applyScreenRecVisibility();
     boxButton.setEnabled(screen.isOpen());
     swapButton.setEnabled(screen.isOpen());
     // the bar under the video: the chosen video's length (loaded in the background when stopped)

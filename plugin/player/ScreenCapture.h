@@ -40,6 +40,9 @@ public:
 
     // a window that must not appear in the recording (the camera window, the box)
     void excludeWindow(juce::Component* topLevelWindow);
+    // ... and back in (the camera window's IN SCREEN REC switch, owner 2026-12-04). Windows: also other recorders
+    // (OBS, Game Bar) see it again - Windows hides a window from every recorder or from none.
+    void includeWindow(juce::Component* topLevelWindow);
 
     std::function<void(const juce::String&)> onError; // called on the message thread
     std::function<void(const juce::String&)> onInfo;  // notes for the log (how the screen is recorded), message thread

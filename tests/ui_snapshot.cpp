@@ -2205,6 +2205,21 @@ int main(int argc, char** argv)
         view.setSize(600, 590); // as the real window
         view.showNotice(juce::String::charToString((juce::juce_wchar) 0x2713) + "  VIDEO SAVED: AMPSURD video 2026-10-24 15-20-11", 6.0);
         save(view, out.getChildFile("20_camera_window.png"));
+        // IN SCREEN REC (owner 2026-12-04): a switch on the CAMERA row, off by default, toggles on a click
+        {
+            juce::TextButton* inRec = nullptr;
+            for (auto* c : view.getChildren())
+                if (auto* b = dynamic_cast<juce::TextButton*>(c)) if (b->getButtonText() == "IN SCREEN REC") inRec = b;
+            bool ok = inRec != nullptr && inRec->isVisible() && inRec->getWidth() > 60 && !inRec->getToggleState();
+            if (ok)
+            {
+                inRec->onClick();
+                ok = inRec->getToggleState();
+                inRec->onClick();
+                ok = ok && !inRec->getToggleState();
+            }
+            std::cout << (ok ? "[PASS] " : "[FAIL] ") << "IN SCREEN REC: a switch in the camera window, off by default, toggles\n";
+        }
         // owner 2026-10-24: no SAVE MP4 button (every take is saved automatically); WATCH lists the last take + saved videos
         bool saveBtn = false;
         juce::ComboBox* watch = nullptr;

@@ -119,7 +119,13 @@ private:
     juce::Rectangle<int> previewArea;
     std::vector<TimedKey> liveKeys;
     double lastKeyMs = 0.0;
-    void* excludedPeer = nullptr;      // the window left out of the screen recording (again when it changes)
+    void* excludedPeer = nullptr;      // the window whose screen-recording state was set last (again when it changes)
+    // IN SCREEN REC (owner 2026-12-04, off by default): on = the camera window (and the box) appear in screen
+    // recordings - AMPSURD's own SCREEN and, on Windows, other recorders too. Off = left out while a SCREEN is chosen.
+    juce::TextButton inRecButton { "IN SCREEN REC" };
+    bool inScreenRec = false;
+    int appliedHidden = -1;            // what was applied to excludedPeer: 1 hidden, 0 shown, -1 nothing yet
+    void applyScreenRecVisibility();
     void startPlayback();
     VideoCapture& camera;
     PlayerRecorder& player;

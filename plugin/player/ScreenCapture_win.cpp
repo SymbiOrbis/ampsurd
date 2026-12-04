@@ -526,3 +526,10 @@ void ScreenCapture::excludeWindow(juce::Component* w)
     if (auto* peer = w->getPeer())
         SetWindowDisplayAffinity((HWND) peer->getNativeHandle(), kWdaExcludeFromCapture); // older Windows: ignored (fails)
 }
+
+void ScreenCapture::includeWindow(juce::Component* w)
+{
+    if (w == nullptr) return;
+    if (auto* peer = w->getPeer())
+        SetWindowDisplayAffinity((HWND) peer->getNativeHandle(), 0 /* WDA_NONE */);
+}

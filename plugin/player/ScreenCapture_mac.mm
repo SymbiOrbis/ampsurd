@@ -3,6 +3,7 @@
 // macOS asks for the permission to record the screen (System Settings > Privacy & Security > Screen Recording).
 // Windows marked with excludeWindow() (the camera window, the box) are left out. Manual retain / release (no ARC).
 #include "ScreenCapture.h"
+#include <algorithm>
 #include "ScreenOverlay.h"
 
 #include <mutex>
@@ -390,6 +391,26 @@ void ScreenCapture::excludeWindow(juce::Component* w)
     for (auto e : impl->excluded)
         if (e == wid) return;
     impl->excluded.push_back(wid);
+    if (@available(macOS 12.3, *))
+    {
+        juce::String err;
+        SCContentFilter* filter = makeFilter(impl->display.id, impl->excluded, err);
+        if (filter != nil && impl->stream != nil) [(SCStream*) impl->stream updateContentFilter: filter completionHandler: nil];
+    }
+}
+
+void ScreenCapture::includeWindow(juce::Component* w)
+{
+    if (w == nullptr || impl == nullptr) return;
+    auto* peer = w->getPeer();
+    if (peer == nullptr) return;
+    NSView* view = (NSView*) peer->getNativeHandle();
+    NSWindow* win = [view window];
+    if (win == nil) return;
+    const auto wid = (uint32_t) [win windowNumber];
+    const auto before = impl->excluded.size();
+    impl->excluded.erase(std::remove(impl->excluded.begin(), impl->excluded.end(), wid), impl->excluded.end());
+    if (impl->excluded.size() == before) return;
     if (@available(macOS 12.3, *))
     {
         juce::String err;

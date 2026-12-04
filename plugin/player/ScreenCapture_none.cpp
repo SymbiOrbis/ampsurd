@@ -41,3 +41,4 @@ bool ScreenCapture::isOpen() const { return openIndex >= 0; }
 juce::String ScreenCapture::startRecording(const juce::File&) { return "Screen recording is not available on this system."; }
 juce::int64 ScreenCapture::stopRecording(juce::File& f) { f = juce::File(); recording = false; return 0; }
 void ScreenCapture::excludeWindow(juce::Component*) {}
+void ScreenCapture::includeWindow(juce::Component*) {}
