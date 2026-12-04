@@ -95,8 +95,17 @@ public:
     bool isPlayingTake() const { return playingBack && !playingFile; } // the take (with AMPSURD's sound), not a saved video
     // a notice over the picture ("SAVING VIDEO...", "VIDEO SAVED ..."), for `seconds`; ok = false: an error
     void showNotice(const juce::String& text, double seconds, bool ok = true);
+    // CAMERA 2 (phase 3, owner 2026-12-04): a second camera that films with the first one during a video take; its
+    // picture is shown next to the first one. The player panel owns it (and records with it).
+    void setSecondCamera(VideoCapture* c);
 
 private:
+    VideoCapture* camera2 = nullptr;
+    juce::ComboBox camera2Box;           // 1 = off, 2 + i = camera i
+    std::unique_ptr<juce::Component> preview2;
+    juce::Rectangle<int> preview2Area;
+    void openCamera2(int index);         // -1 = off
+    void updateAnglePlayback();          // while the take plays: the other pictures (CAM 2, RE-FILM, phone) where they are shown
     void listCameras();
     void listScreens();
     void chooseScreen(int index);      // -1 = none
@@ -145,6 +154,9 @@ private:
    #if JUCE_WINDOWS || JUCE_MAC
     juce::Result loadPlayback(const juce::File& f); // creates the player in the window, then loads (Windows needs both)
     std::unique_ptr<juce::VideoComponent> playback; // the recorded take (muted; the sound comes from the player)
+    std::unique_ptr<juce::VideoComponent> anglePlayback; // another picture of the take where it is shown (muted)
+    juce::File angleLoaded, angleFailed;
+    bool angleShowing = false;
     juce::File loadedVideo;
     juce::File preloadTried;                        // loaded in the background once (for the bar under the video)
    #endif

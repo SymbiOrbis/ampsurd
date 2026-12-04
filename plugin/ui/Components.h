@@ -10,6 +10,7 @@
 #include "../player/VideoCapture.h"
 #include "CameraWindow.h"
 #include "Theme.h"
+#include "VideoThumbs.h"
 
 namespace ampsurd::ui
 {
@@ -674,6 +675,10 @@ public:
     // VIDEO lane (owner 2026-12-04): shown under the tracks when the take has a video. Drag across it = choose a part
     // to cut (picture + sound, or picture only); drag a cut's edges; right-click a cut = remove / change it.
     std::function<void(const juce::String&)> onVideoEdited; // a cut was made / changed / removed (the status text)
+    // phases 2 + 3: RE-FILM a part (video punch-in; withSound = the armed tracks are punched in too), add a video
+    // (phone...) lined up by its sound (to <= from: no part chosen - it is only added). Camera video time.
+    std::function<void(double fromVideo, double toVideo, bool withSound)> onRefilm;
+    std::function<void(double fromVideo, double toVideo)> onAddVideo;
     // the strip left of each track (owner 2026-11-12: knobs on every track): lane 0 = BACKING, 1 + track;
     // columns: 0 name / input, 1 VOL knob, 2 PAN knob, 3 meter, 4 button (LOAD / LISTEN), 5 ARM, 6 delete
     juce::Rectangle<int> stripCell(int lane, int column) const;
@@ -728,7 +733,7 @@ private:
     EdgeHit hover, drag;
     double dragTime = 0.0;
     // the VIDEO lane
-    static constexpr int kVideoLaneH = 22; // thin: the three audio lanes keep most of the room
+    static constexpr int kVideoLaneH = 30; // pictures of the video in it (the audio lanes keep most of the room)
     bool videoLaneShown = false;
     juce::Rectangle<int> videoLane() const { return laneArea().removeFromBottom(kVideoLaneH); }
     struct CutHit { int index = -1; bool start = true; };
@@ -740,6 +745,11 @@ private:
     void videoRangeMenu(double fromSong, double toSong);
     void cutMenu(int index);
     void applyCuts(std::vector<ampsurd::video::Cut> cuts, const juce::String& what);
+    int hitUse(juce::Point<int>) const; // the other picture shown there (index into the uses, -1 none)
+    void useMenu(int index);
+    void laneMenu();                    // right-click on the lane where nothing is
+    void applyPictures(std::vector<ampsurd::video::Angle> angles, std::vector<ampsurd::video::Use> uses, const juce::String& what);
+    VideoThumbs thumbs;
 public:
     void updateVideoLane(); // ~30 Hz from the panel: the lane appears / goes with the take's video
 };
@@ -810,6 +820,21 @@ private:
     // VIDEO takes (camera in its own window)
     juce::TextButton videoButton { "VIDEO" };
     VideoCapture camera;
+    VideoCapture camera2; // CAMERA 2 (phase 3): films with the first camera; on the VIDEO lane "Show CAM 2 here"
+    // RE-FILM (video punch-in, phase 2): the take plays from 3 s before the part, the camera films it again
+    struct Refilm
+    {
+        bool active = false;
+        double from = 0.0, to = 0.0; // camera video time
+        bool withSound = false, punched = false, punchedOut = false;
+        double reached = -1.0;       // how far it played (camera video time)
+    };
+    Refilm refilm;
+    void startRefilm(double fromVideo, double toVideo, bool withSound);
+    void updateRefilm(); // ~30 Hz: punch in / out, the end
+    void finishRefilm();
+    void addVideo(double fromVideo, double toVideo); // a phone video, lined up by its sound
+    bool addingVideo = false;
     ScreenCapture screenCap; // SCREEN BOX: the screen recorded with a video take
     juce::String screenProblem; // why the last video take has no screen (shown when it is saved)
     std::unique_ptr<CameraWindow> cameraWindow;

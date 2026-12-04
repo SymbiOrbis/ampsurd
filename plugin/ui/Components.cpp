@@ -2289,6 +2289,7 @@ juce::String clock(double seconds)
 Timeline::Timeline(PlayerRecorder& p) : player(p)
 {
     setRepaintsOnMouseActivity(false);
+    thumbs.onNew = [this] { if (videoLaneShown) repaint(videoLane()); };
     scroll.setAutoHide(false);
     scroll.addListener(this);
     scroll.setColour(juce::ScrollBar::thumbColourId, textFaint);
@@ -2593,7 +2594,10 @@ void Timeline::mouseDown(const juce::MouseEvent& e)
         if (e.mods.isPopupMenu())
         {
             const int i = ampsurd::video::cutAt(player.getVideoCuts(), v);
+            const int u = hitUse(e.getPosition());
             if (i >= 0) cutMenu(i);
+            else if (u >= 0) useMenu(u);
+            else laneMenu();
             return;
         }
         const auto ch = hitCut(e.getPosition());
@@ -2749,8 +2753,31 @@ void Timeline::videoRangeMenu(double fromSong, double toSong)
     m.addSectionHeader("VIDEO: " + clock(fromSong) + " - " + clock(toSong) + " (" + len + ")");
     m.addItem(1, "Cut picture + sound (the video gets shorter)");
     m.addItem(2, "Cut picture only (black there, the sound goes on)");
+    m.addSeparator();
+    m.addItem(3, "RE-FILM this part: picture only (it plays, the camera films it again)");
+    m.addItem(4, "RE-FILM this part: picture + sound (the armed tracks are punched in too)");
+    const auto& angles = player.getVideoAngles();
+    if (!angles.empty())
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < (int) angles.size(); ++i) sub.addItem(100 + i, "Show " + angles[(size_t) i].name + " here");
+        sub.addItem(99, "Show the take's own camera here");
+        m.addSubMenu("Show another picture here", sub);
+    }
+    m.addItem(5, "Add a video (phone, other camera) and show it here - lined up by its sound...");
     m.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [sp = juce::Component::SafePointer<Timeline>(this), a, b, len](int r) {
         if (sp == nullptr || r <= 0) return;
+        if (r == 3 || r == 4) { if (sp->onRefilm) sp->onRefilm(a, b, r == 4); return; }
+        if (r == 5) { if (sp->onAddVideo) sp->onAddVideo(a, b); return; }
+        if (r == 99 || r >= 100)
+        {
+            const int ai = r == 99 ? -1 : r - 100;
+            const auto ang = sp->player.getVideoAngles();
+            if (ai >= (int) ang.size()) return;
+            auto uses = ampsurd::video::addUse(sp->player.getVideoUses(), { a, b, ai });
+            sp->applyPictures(ang, uses, ai < 0 ? "The take's own camera shown for " + len : ang[(size_t) ai].name + " shown for " + len);
+            return;
+        }
         auto cuts = sp->player.getVideoCuts();
         cuts.push_back({ a, b, r == 1 });
         sp->applyCuts(cuts, (r == 1 ? "Cut " + len + " of picture + sound" : "Cut " + len + " of picture (black, the sound goes on)"));
@@ -2773,6 +2800,82 @@ void Timeline::cutMenu(int index)
         if (it == list.end()) return;
         if (r == 1) { list.erase(it); sp->applyCuts(list, "Cut removed"); }
         else { it->withSound = !it->withSound; sp->applyCuts(list, it->withSound ? "Cut: now picture + sound" : "Cut: now picture only"); }
+    });
+}
+
+int Timeline::hitUse(juce::Point<int> p) const
+{
+    if (!videoLaneShown || !videoLane().contains(p)) return -1;
+    const double v = player.videoTimeOfSong(xToTime((float) p.x));
+    const auto& uses = player.getVideoUses();
+    for (int i = 0; i < (int) uses.size(); ++i)
+        if (v >= uses[(size_t) i].from && v < uses[(size_t) i].to) return i;
+    return -1;
+}
+
+void Timeline::applyPictures(std::vector<ampsurd::video::Angle> angles, std::vector<ampsurd::video::Use> uses, const juce::String& what)
+{
+    player.setVideoPictures(std::move(angles), std::move(uses));
+    if (onVideoEdited) onVideoEdited(what);
+    repaint();
+}
+
+void Timeline::useMenu(int index)
+{
+    const auto& uses = player.getVideoUses();
+    const auto& angles = player.getVideoAngles();
+    if (index < 0 || index >= (int) uses.size() || !juce::isPositiveAndBelow(uses[(size_t) index].angle, (int) angles.size())) return;
+    const auto u = uses[(size_t) index];
+    const auto name = angles[(size_t) u.angle].name;
+    juce::PopupMenu m;
+    m.addSectionHeader(name + ": " + clock(player.songTimeOfVideo(u.from)) + " - " + clock(player.songTimeOfVideo(u.to)) + " ("
+                       + juce::String(u.to - u.from, 1) + " s)");
+    m.addItem(1, "Show the take's own camera here again");
+    m.addItem(2, name + ": its picture earlier (1/30 s) - it is late");
+    m.addItem(3, name + ": its picture later (1/30 s) - it is early");
+    m.addItem(4, "Remove " + name + " completely (everywhere it is shown)");
+    m.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [sp = juce::Component::SafePointer<Timeline>(this), u, name](int r) {
+        if (sp == nullptr || r <= 0) return;
+        auto angles = sp->player.getVideoAngles();
+        auto uses = sp->player.getVideoUses();
+        if (!juce::isPositiveAndBelow(u.angle, (int) angles.size())) return;
+        if (r == 1) sp->applyPictures(angles, ampsurd::video::addUse(uses, { u.from, u.to, -1 }), "The take's own camera shown again");
+        else if (r == 2 || r == 3)
+        {
+            angles[(size_t) u.angle].start += r == 2 ? -1.0 / 30.0 : 1.0 / 30.0;
+            sp->applyPictures(angles, uses, name + " moved " + (r == 2 ? "earlier" : "later") + " by 1/30 s (Ctrl+Z takes it back)");
+        }
+        else if (r == 4)
+        {
+            ampsurd::video::removeAngle(angles, uses, u.angle);
+            sp->applyPictures(angles, uses, name + " removed (Ctrl+Z brings it back; its file stays in Recordings / Takes)");
+        }
+    });
+}
+
+void Timeline::laneMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader("VIDEO");
+    m.addItem(1, "Add a video (phone, other camera) - lined up by its sound...");
+    const auto& angles = player.getVideoAngles();
+    if (!angles.empty())
+    {
+        juce::PopupMenu sub;
+        for (int i = 0; i < (int) angles.size(); ++i) sub.addItem(100 + i, angles[(size_t) i].name + " (" + angles[(size_t) i].file.getFileName() + ")");
+        m.addSubMenu("Remove a picture", sub);
+    }
+    m.addItem(2, "How: drag across the lane to choose a part - cut it, RE-FILM it, or show another picture there", false);
+    m.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [sp = juce::Component::SafePointer<Timeline>(this)](int r) {
+        if (sp == nullptr || r <= 0) return;
+        if (r == 1) { if (sp->onAddVideo) sp->onAddVideo(0.0, 0.0); return; }
+        auto angles = sp->player.getVideoAngles();
+        auto uses = sp->player.getVideoUses();
+        const int ai = r - 100;
+        if (!juce::isPositiveAndBelow(ai, (int) angles.size())) return;
+        const auto name = angles[(size_t) ai].name;
+        ampsurd::video::removeAngle(angles, uses, ai);
+        sp->applyPictures(angles, uses, name + " removed (Ctrl+Z brings it back)");
     });
 }
 
@@ -2993,7 +3096,7 @@ void Timeline::paint(juce::Graphics& g)
             g.drawText("VIDEO", sa.removeFromLeft(88), juce::Justification::centredLeft, false);
             g.setFont(Fonts::get().regular(9.5f));
             g.setColour(textFaint);
-            g.drawFittedText("drag across it = cut", sa, juce::Justification::centredLeft, 1, 0.85f);
+            g.drawFittedText("drag across it: cut, RE-FILM, other picture", sa, juce::Justification::centredLeft, 2, 0.85f);
         }
         g.setColour(line);
         g.drawRect(vl, 1);
@@ -3012,7 +3115,44 @@ void Timeline::paint(juce::Graphics& g)
                 g.fillRect(juce::Rectangle<float>(x, top + 2.0f, 4.0f, 3.0f));
                 g.fillRect(juce::Rectangle<float>(x, top + hgt - 5.0f, 4.0f, 3.0f));
             }
-            if (player.getVideoCuts().empty() && !selecting && x1 - x0 > 300.0f)
+            // PICTURES of the video (what is shown there: the take's camera, or another picture), on a fixed grid of the song
+            if (ampsurd::video::toolsSupported())
+            {
+                const float tw = hgt * 16.0f / 9.0f;
+                const double minStep = (double) tw * secondsPerPixel;
+                double step = 0.25;
+                for (double s2 : { 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0 })
+                    if (s2 >= minStep) { step = s2; break; }
+                    else step = s2;
+                const auto& uses = player.getVideoUses();
+                const auto& angles = player.getVideoAngles();
+                const auto& parts = player.getTakeScreen().cameraParts;
+                int drawn = 0;
+                g.saveState();
+                g.reduceClipRegion(juce::Rectangle<float>(x0, top, x1 - x0, hgt).toNearestInt());
+                for (double ts = std::floor(a / step) * step; ts < b && drawn < 120; ts += step, ++drawn)
+                {
+                    const double v = player.videoTimeOfSong(ts + step * 0.5);
+                    juce::File file = player.getTakeVideo();
+                    double start = 0.0;
+                    const int ai = ampsurd::video::angleAt(uses, v);
+                    if (ai >= 0 && ai < (int) angles.size()) { file = angles[(size_t) ai].file; start = angles[(size_t) ai].start; }
+                    else if (const auto pi = ampsurd::screen::partAt(parts, v); pi > 0) { file = parts[pi - 1].file; start = parts[pi - 1].start; }
+                    const double local = v - start;
+                    if (local < 0.0) continue;
+                    const auto img = thumbs.get(file, std::round(local * 4.0) / 4.0);
+                    if (!img.isValid()) continue;
+                    const float sx = timeToX(ts);
+                    const auto cell = juce::Rectangle<float>(sx + 1.0f, top + 1.0f, std::max(4.0f, std::min(tw, (float) (step / secondsPerPixel)) - 2.0f), hgt - 2.0f);
+                    g.saveState();
+                    g.reduceClipRegion(cell.toNearestInt());
+                    g.setOpacity(0.9f);
+                    g.drawImageWithin(img, (int) cell.getX(), (int) cell.getY(), (int) cell.getWidth(), (int) cell.getHeight(), juce::RectanglePlacement::fillDestination);
+                    g.restoreState();
+                }
+                g.restoreState();
+            }
+            if (player.getVideoCuts().empty() && player.getVideoUses().empty() && !selecting && x1 - x0 > 300.0f && !ampsurd::video::toolsSupported())
             {
                 g.setColour(textFaint);
                 g.setFont(Fonts::get().regular(10.0f));
@@ -3032,6 +3172,30 @@ void Timeline::paint(juce::Graphics& g)
             if (i > 0) g.drawLine(x, top, x, top + hgt, 1.5f);
             g.drawText("CAM " + juce::String((int) i + 1), juce::Rectangle<float>(std::max(x, (float) lanes.getX()) + 4.0f, top, 50.0f, hgt),
                        juce::Justification::centredLeft, false);
+        }
+        // the other pictures shown (second camera, re-filmed parts, phone videos)
+        {
+            const auto& uses = player.getVideoUses();
+            const auto& angles = player.getVideoAngles();
+            const juce::Colour pic(0xff4a90d9);
+            for (const auto& u : uses)
+            {
+                const double sf = player.songTimeOfVideo(u.from), st2 = player.songTimeOfVideo(u.to);
+                if (st2 < v0 || sf > v1) continue;
+                const float x0 = std::max(timeToX(sf), (float) lanes.getX()), x1 = std::min(timeToX(st2), (float) lanes.getRight());
+                const auto r = juce::Rectangle<float>(x0, top, std::max(1.0f, x1 - x0), hgt);
+                g.setColour(pic);
+                g.drawRect(r, 2.0f);
+                const auto band = r.withHeight(12.0f);
+                g.setColour(pic.withAlpha(0.85f));
+                g.fillRect(band);
+                if (x1 - x0 > 30.0f && juce::isPositiveAndBelow(u.angle, (int) angles.size()))
+                {
+                    g.setColour(juce::Colours::white);
+                    g.setFont(Fonts::get().semibold(9.0f));
+                    g.drawText(angles[(size_t) u.angle].name, band.reduced(3.0f, 0.0f), juce::Justification::centredLeft, true);
+                }
+            }
         }
         // the cuts
         const auto& cuts = player.getVideoCuts();
@@ -3161,9 +3325,12 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     };
     timeline.onVideoEdited = [this](const juce::String& what) {
         savedTakeVideo = juce::File(); // the saved MP4 has no such cut: a new video take must not throw this one away unasked
-        setStatus(what + " (Ctrl+Z takes it back). PLAY skips the cuts; SAVE AS... with MP4 VIDEO saves the video with them.");
+        setStatus(what + (what.contains("Ctrl+Z") ? juce::String(".") : juce::String(" (Ctrl+Z takes it back)."))
+                  + " PLAY shows it; SAVE AS... with MP4 VIDEO saves the video with it.");
         proc.getEventLog().add("Video", what);
     };
+    timeline.onRefilm = [this](double a, double b, bool withSound) { startRefilm(a, b, withSound); };
+    timeline.onAddVideo = [this](double a, double b) { addVideo(a, b); };
     timeline.onArm = [this](int t) { armPressed(t); };
     timeline.onInputSource = [this](int t) { if (t == 1) chooseInput2(false); else chooseGuitarInput(); };
     timeline.inputSourceName = [this](int t) { return t == 1 ? input2Name() : guitarInputName(); };
@@ -3524,6 +3691,7 @@ void PlayerPanel::refresh()
     pauseButton.setToggleState(st == S::pausedPlay || st == S::pausedRec, juce::dontSendNotification);
     pauseButton.setButtonText(st == S::pausedPlay || st == S::pausedRec ? "CONTINUE" : "PAUSE");
     checkVideoTake(); // STOP ended the video take
+    updateRefilm();
     showSaveProgress();
     if (cameraWindow != nullptr)
     {
@@ -3545,7 +3713,7 @@ void PlayerPanel::refresh()
     timeline.refreshDeleteBoxes(rec);
     timeline.updateVideoLane();
     // VIDEO cuts while playing: a part cut with the sound is skipped (the camera window does it itself while it plays the take)
-    if (st == S::playing && player.takeHasVideo() && !player.getVideoCuts().empty()
+    if (st == S::playing && player.takeHasVideo() && !player.getVideoCuts().empty() && !refilm.active
         && !(cameraWindow != nullptr && cameraWindow->view().isPlayingTake()))
     {
         const auto& cuts = player.getVideoCuts();
@@ -3586,8 +3754,10 @@ void PlayerPanel::loadBacking()
 PlayerPanel::~PlayerPanel()
 {
     if (videoRecording) finishVideoTake();
+    if (refilm.active) finishRefilm();
     cameraWindow.reset();
     camera.close();
+    camera2.close();
 }
 
 void PlayerPanel::setVideo(bool on)
@@ -3611,6 +3781,7 @@ void PlayerPanel::setVideo(bool on)
                 });
             });
         auto& v = cameraWindow->view();
+        v.setSecondCamera(&camera2);
         v.onRec = [this] { recordPressed(true); };
         v.onArm = [this](int t) { armPressed(t); };
         v.onListen = [this] { setInput2Listen(!player.isInput2Listen()); };
@@ -3637,8 +3808,10 @@ void PlayerPanel::setVideo(bool on)
     else
     {
         if (videoRecording) { player.stop(); finishVideoTake(); }
+        if (refilm.active) { player.stop(); finishRefilm(); }
         cameraWindow.reset();
         camera.close();
+        camera2.close();
         screenCap.close();
         setStatus("VIDEO off.");
     }
@@ -3664,6 +3837,11 @@ void PlayerPanel::startVideoTake()
     const auto err = camera.startRecording(player.getRecordingsFolder().getChildFile("Takes"));
     if (err.isNotEmpty()) { setStatus(err); return; }
     videoRecording = true;
+    if (camera2.isOpen())
+    {
+        const auto e2 = camera2.startRecording(player.getRecordingsFolder().getChildFile("Takes"));
+        proc.getEventLog().add("Video", e2.isEmpty() ? juce::String("CAMERA 2 records with the take") : "CAMERA 2 could not record: " + e2);
+    }
     if (videoActivity < 0)
         videoActivity = proc.getEventLog().beginActivity(screenCap.isOpen() ? "a video take (camera + screen recording; if it pops: ECO on some amps or buffer 1024 while filming)"
                                                                             : "a video take (camera recording; if it pops: ECO on some amps or buffer 1024 while filming)");
@@ -3686,6 +3864,7 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
 {
     // REC in the camera window and in the player do the same since 2026-11-12
     using S = PlayerRecorder::State;
+    if (refilm.active) { player.stop(); finishRefilm(); return; } // RE-FILM: REC / STOP ends it
     if (videoButton.getToggleState() || videoRecording)
     {
         const auto st0 = player.getState();
@@ -3978,6 +4157,7 @@ void PlayerPanel::backgroundTick()
 {
     player.poll();
     checkVideoTake();
+    updateRefilm();
     showSaveProgress();
     if (cameraWindow != nullptr) cameraWindow->view().refresh(); // REC / STOP text, blinking sign, title also with the panel closed
 }
@@ -3994,8 +4174,9 @@ void PlayerPanel::finishVideoTake()
 {
     videoRecording = false;
     if (videoActivity >= 0) { proc.getEventLog().endActivity(videoActivity); videoActivity = -1; }
-    juce::File f, sf;
+    juce::File f, sf, f2;
     const auto firstFrame = camera.stopRecording(f);
+    const auto firstFrame2 = camera2.isRecording() ? camera2.stopRecording(f2) : (juce::int64) 0;
     const bool screenWasRecording = screenCap.isRecording();
     const auto screenFirst = screenCap.stopRecording(sf);
     if (f == juce::File())
@@ -4004,6 +4185,18 @@ void PlayerPanel::finishVideoTake()
         return;
     }
     player.attachVideo(f, firstFrame);
+    // CAMERA 2 (phase 3): its file is another picture of the take, from its own first picture on
+    if (f2 != juce::File())
+    {
+        if (firstFrame2 > 0 && firstFrame > 0)
+        {
+            const ampsurd::video::Angle a { f2, (double) (firstFrame2 - firstFrame) / 1000.0, ampsurd::video::Angle::camera2, "CAM 2" };
+            player.addVideoAngle(a, {}, false);
+            proc.getEventLog().add("Video", "CAMERA 2 recorded " + f2.getFileName() + " (starts " + juce::String(a.start, 2) + " s after camera 1)");
+        }
+        else
+            proc.getEventLog().add("Video", "CAMERA 2's file " + f2.getFileName() + " has no start time - not used");
+    }
     // the camera switched during the take (owner 2026-12-02): the later camera files and when each took over
     std::vector<ampsurd::screen::CameraPart> cameraParts;
     {
@@ -4072,6 +4265,178 @@ void PlayerPanel::finishVideoTake()
     });
 }
 
+// ---- RE-FILM (video punch-in, phase 2) ----
+void PlayerPanel::startRefilm(double fromVideo, double toVideo, bool withSound)
+{
+    using S = PlayerRecorder::State;
+    if (refilm.active || videoRecording) return;
+    if (player.isBusy() || videoMixing) { setStatus("Still saving - RE-FILM works in a moment."); return; }
+    if (!camera.isOpen())
+    {
+        setStatus("RE-FILM: the camera is not open - switch VIDEO on and choose the camera in the camera window, then choose RE-FILM again.");
+        return;
+    }
+    if (withSound && !player.anyArmed())
+    {
+        setStatus("RE-FILM with the sound: arm a track first (ARM next to GUITAR or INPUT 2) - or choose RE-FILM picture only.");
+        return;
+    }
+    if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
+    if (player.getState() != S::stopped) player.stop();
+    player.renderNow();
+    constexpr double preroll = 3.0;
+    const double songFrom = player.songTimeOfVideo(fromVideo);
+    player.setPositionSeconds(std::max(0.0, songFrom - preroll));
+    const auto err = camera.startRecording(player.getRecordingsFolder().getChildFile("Takes"));
+    if (err.isNotEmpty()) { setStatus("RE-FILM: " + err); return; }
+    refilm = {};
+    refilm.active = true;
+    refilm.from = fromVideo;
+    refilm.to = toVideo;
+    refilm.withSound = withSound;
+    player.play();
+    const auto range = clock(songFrom) + " - " + clock(player.songTimeOfVideo(toVideo));
+    proc.getEventLog().add("Video", "RE-FILM " + range + (withSound ? " (picture + sound)" : " (picture only)") + " started");
+    setStatus("RE-FILM " + range + ": it plays from a moment before - play along; the camera films the part again"
+              + (withSound ? " and the armed tracks are punched in there" : "") + ". STOP (or REC) ends it.");
+    if (cameraWindow != nullptr) cameraWindow->view().showNotice("RE-FILM " + range + (withSound ? " (PICTURE + SOUND)" : " (PICTURE)"), preroll + (toVideo - fromVideo) + 1.0);
+}
+
+void PlayerPanel::updateRefilm()
+{
+    using S = PlayerRecorder::State;
+    if (!refilm.active) return;
+    const auto st = player.getState();
+    const bool running = st == S::playing || st == S::recording;
+    if (!running) { finishRefilm(); return; } // STOP (or the song ended)
+    const double v = player.videoTimeOfSong(player.getPositionSeconds());
+    refilm.reached = std::max(refilm.reached, v);
+    if (refilm.withSound)
+    {
+        if (!refilm.punched && v >= refilm.from)
+        {
+            player.record(); // punch in on the armed tracks (as REC while playing a take)
+            refilm.punched = true;
+        }
+        else if (refilm.punched && !refilm.punchedOut && v >= refilm.to && st == S::recording)
+        {
+            player.record(); // punch out
+            refilm.punchedOut = true;
+        }
+    }
+    if (v >= refilm.to + 0.5)
+    {
+        player.stop();
+        finishRefilm();
+    }
+}
+
+void PlayerPanel::finishRefilm()
+{
+    if (!refilm.active) return;
+    const auto r = refilm;
+    refilm.active = false;
+    juce::File f;
+    const auto first = camera.stopRecording(f);
+    const double to = std::min(r.to, r.reached);
+    if (f == juce::File() || first <= 0 || to - r.from < 0.3)
+    {
+        proc.getEventLog().add("Video", "RE-FILM ended before the part (or the camera wrote nothing) - the picture stays as it was");
+        setStatus("RE-FILM stopped before the part - the picture stays as it was." + juce::String(r.punched ? " (The sound you punched in is kept - Ctrl+Z takes it back.)" : ""));
+        return;
+    }
+    int n = 1;
+    for (const auto& a : player.getVideoAngles()) n += a.kind == ampsurd::video::Angle::refilm ? 1 : 0;
+    const ampsurd::video::Angle a { f, player.cameraTimeOfWallClock(first), ampsurd::video::Angle::refilm, "RE-FILM " + juce::String(n) };
+    player.addVideoAngle(a, { { r.from, to, 0 } });
+    proc.getEventLog().add("Video", a.name + ": " + f.getFileName() + " starts at camera time " + juce::String(a.start, 2) + " s, shown "
+                                        + juce::String(r.from, 2) + " - " + juce::String(to, 2) + " s");
+    setStatus(a.name + " done: the new picture is shown from " + clock(player.songTimeOfVideo(r.from)) + " to " + clock(player.songTimeOfVideo(to))
+              + " (Ctrl+Z takes it back; right-click it on the VIDEO lane to move it by 1/30 s). The video is saved again in a moment.");
+    timeline.repaint();
+    savedTakeVideo = juce::File();
+    // the camera finishes its file a moment after STOP; then the video is saved again (as after a correction)
+    juce::Timer::callAfterDelay(2500, [sp = juce::Component::SafePointer<PlayerPanel>(this)] {
+        if (sp != nullptr && sp->player.takeHasVideo()) sp->videoCorrectionPending = true;
+    });
+}
+
+// ---- a video from elsewhere (phone ...), lined up by its sound (phase 3) ----
+void PlayerPanel::addVideo(double fromVideo, double toVideo)
+{
+    if (addingVideo) { setStatus("Still lining up the last video..."); return; }
+    if (!ampsurd::video::toolsSupported()) { setStatus("Adding videos is not available on this system."); return; }
+    chooser = std::make_unique<juce::FileChooser>("Add a video to the take - it is lined up by its sound",
+                                                  juce::File::getSpecialLocation(juce::File::userMoviesDirectory), "*.mp4;*.mov;*.m4v;*.wmv;*.avi");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [this, fromVideo, toVideo](const juce::FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (!f.existsAsFile()) return;
+        addingVideo = true;
+        setStatus("Lining up " + f.getFileName() + " by its sound... (a few seconds)");
+        auto* log = &proc.getEventLog();
+        log->add("Video", "Adding " + f.getFileName() + " (" + juce::String(f.getSize() / (1024 * 1024)) + " MB), lining it up by its sound");
+        juce::Thread::launch([sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, f, fromVideo, toVideo, log] {
+            constexpr double rate = 8000.0;
+            const auto info = ampsurd::video::probe(f);
+            juce::String err = info.ok ? juce::String() : info.error;
+            std::vector<float> theirs, ours;
+            if (err.isEmpty()) err = ampsurd::video::readSound(f, rate, theirs);
+            juce::AudioBuffer<float> mix;
+            int start = 0;
+            const double sr = pl->getSampleRate();
+            if (err.isEmpty()) err = pl->renderMix(true, mix, start);
+            if (err.isEmpty() && mix.getNumSamples() > 0)
+            {
+                std::vector<float> mono((size_t) mix.getNumSamples());
+                for (int i = 0; i < mix.getNumSamples(); ++i)
+                {
+                    float m = 0.0f;
+                    for (int c = 0; c < mix.getNumChannels(); ++c) m += mix.getSample(c, i);
+                    mono[(size_t) i] = m / (float) std::max(1, mix.getNumChannels());
+                }
+                const double ratio = sr / rate;
+                const int n = (int) std::floor((double) mono.size() / ratio);
+                ours.resize((size_t) std::max(0, n));
+                juce::LagrangeInterpolator li;
+                if (n > 0) li.process(ratio, mono.data(), ours.data(), n);
+            }
+            ampsurd::video::SyncResult res;
+            if (err.isEmpty()) res = ampsurd::video::findSoundOffset(ours, theirs, rate);
+            log->add("Video", err.isNotEmpty() ? "Adding " + f.getFileName() + " failed: " + err
+                                               : "Adding " + f.getFileName() + ": " + juce::String(info.duration, 1) + " s, " + juce::String(info.width) + " x "
+                                                     + juce::String(info.height) + ", turned " + juce::String(info.rotation) + ", "
+                                                     + (res.found ? "lined up at " + juce::String(res.offset, 3) + " s of the take's sound (sure: "
+                                                                        + juce::String(juce::roundToInt(res.confidence * 100.0f)) + " %)"
+                                                                  : juce::String("NOT lined up")));
+            juce::MessageManager::callAsync([sp, pl, f, fromVideo, toVideo, err, res, start, sr] {
+                if (sp == nullptr) return;
+                sp->addingVideo = false;
+                if (err.isNotEmpty()) { sp->setStatus("The video could not be added: " + err); return; }
+                if (!res.found)
+                {
+                    sp->setStatus("The video could not be lined up: its sound and the take's are too short or too different.");
+                    return;
+                }
+                if (!pl->takeHasVideo()) return;
+                int n = 0;
+                for (const auto& a : pl->getVideoAngles()) n += a.kind == ampsurd::video::Angle::imported ? 1 : 0;
+                const ampsurd::video::Angle a { f, pl->videoTimeOfSong((double) start / sr + res.offset), ampsurd::video::Angle::imported,
+                                                n == 0 ? juce::String("PHONE") : "VIDEO " + juce::String(n + 1) };
+                std::vector<ampsurd::video::Use> uses;
+                if (toVideo > fromVideo) uses.push_back({ fromVideo, toVideo, 0 });
+                pl->addVideoAngle(a, uses);
+                sp->savedTakeVideo = juce::File();
+                sp->timeline.repaint();
+                const int sure = juce::roundToInt(res.confidence * 100.0f);
+                sp->setStatus(a.name + " added, lined up by its sound (sure: " + juce::String(sure) + " %"
+                              + (res.confidence < 0.25f ? " - NOT SURE: watch it; right-click it on the VIDEO lane to move it by 1/30 s" : "") + "). "
+                              + (uses.empty() ? "Drag across the VIDEO lane and choose Show " + a.name + " here." : juce::String("Ctrl+Z takes it back.")));
+            });
+        });
+    });
+}
+
 void PlayerPanel::saveVideo()
 {
     if (!player.takeHasVideo())
@@ -4091,7 +4456,8 @@ void PlayerPanel::saveVideo()
     const double sr = player.getSampleRate();
     const auto video = player.getTakeVideo();
     const auto screen = player.getTakeScreen(); // SCREEN BOX (when it was shown during the take)
-    const auto cuts = player.getVideoCuts();    // VIDEO TRACK cuts
+    const auto edit = player.getVideoEdit();    // VIDEO TRACK: cuts, other pictures
+    const auto& cuts = edit.cuts;
     videoMixing = true;
     ++videoSavesRunning;
     videosBeingSaved.add(video);
@@ -4115,13 +4481,21 @@ void PlayerPanel::saveVideo()
             list << (list.isEmpty() ? "" : ", ") << juce::String(c.from, 2) << "-" << juce::String(c.to, 2) << " s" << (c.withSound ? " (with sound)" : " (picture only)");
         log->add("Video", "Saving " + f.getFileName() + " with " + juce::String((int) cuts.size()) + " cut(s): " + list);
     }
-    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, cuts, sr, f, prog, log] {
+    if (!edit.uses.empty())
+    {
+        juce::String list;
+        for (const auto& u : edit.uses)
+            list << (list.isEmpty() ? "" : ", ") << juce::String(u.from, 2) << "-" << juce::String(u.to, 2) << " s: "
+                 << (juce::isPositiveAndBelow(u.angle, (int) edit.angles.size()) ? edit.angles[(size_t) u.angle].name + " (" + edit.angles[(size_t) u.angle].file.getFileName() + ")" : juce::String("?"));
+        log->add("Video", "Saving " + f.getFileName() + " with other pictures: " + list);
+    }
+    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, edit, sr, f, prog, log] {
         const double t0 = juce::Time::getMillisecondCounterHiRes();
         juce::AudioBuffer<float> mix;
         int start = 0;
         auto e = pl->renderMix(withBacking, mix, start);
         double lead = pl->videoAudioLeadSeconds(start);
-        if (e.isEmpty()) ampsurd::video::cutAudio(cuts, mix, sr, lead); // the parts cut with the sound
+        if (e.isEmpty()) ampsurd::video::cutAudio(edit.cuts, mix, sr, lead); // the parts cut with the sound
         log->add("Video", e.isEmpty() ? "Saving " + f.getFileName() + ": sound mixed in " + juce::String((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1)
                                             + " s, making the MP4"
                                       : "Saving " + f.getFileName() + ": the sound could not be mixed: " + e);
@@ -4135,7 +4509,7 @@ void PlayerPanel::saveVideo()
                 prog->store(p);
                 const int tenth = (int) (p * 10.0f);
                 if (tenth > lastLogged && tenth < 10) { lastLogged = tenth; log->add("Video", "Saving " + f.getFileName() + ": " + juce::String(tenth * 10) + " %"); }
-            }, &screen, &cuts);
+            }, &screen, &edit);
         const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
         log->add("Video", e.isEmpty() && f.existsAsFile()
                               ? "Saved " + f.getFileName() + " (" + juce::String(f.getSize() / (1024 * 1024)) + " MB) in " + juce::String((int) took / 60) + ":"

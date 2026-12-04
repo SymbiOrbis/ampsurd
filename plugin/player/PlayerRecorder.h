@@ -148,7 +148,7 @@ public:
     //     pass starts; with the camera's first-frame time this gives the timeline position of video frame 0.
     //     VIDEO OFFSET (ms, + = the sound later) fine-tunes it by hand. ---
     void attachVideo(const juce::File& videoFile, juce::int64 firstFrameEpochMs); // message thread, after stop
-    void dropVideo() { takeVideo = juce::File(); takeScreen = {}; videoCuts.clear(); }
+    void dropVideo() { takeVideo = juce::File(); takeScreen = {}; videoCuts.clear(); videoAngles.clear(); videoUses.clear(); }
     // SCREEN BOX: the take's screen recording and when / where its box is shown (times = camera video time).
     // Attached after a video take (with attachVideo); setTakeScreen after the take = the box moved (no undo step).
     void setTakeScreen(const ampsurd::screen::Overlay& o) { takeScreen = o; }
@@ -171,6 +171,17 @@ public:
     // an undo step each; they are used when the video is saved (SAVE AS... MP4 VIDEO) and when it plays.
     const std::vector<ampsurd::video::Cut>& getVideoCuts() const { return videoCuts; }
     void setVideoCuts(std::vector<ampsurd::video::Cut> cuts); // message thread; normalised; an undo step when changed
+    // OTHER PICTURES (phases 2 + 3): a second camera, re-filmed parts, imported videos (VideoEdit.h: Angle, Use).
+    // Kept with the take like the cuts, an undo step each change.
+    const std::vector<ampsurd::video::Angle>& getVideoAngles() const { return videoAngles; }
+    const std::vector<ampsurd::video::Use>& getVideoUses() const { return videoUses; }
+    // a new angle, shown where `uses` say (their angle index is set to the new one); returns its index
+    int addVideoAngle(const ampsurd::video::Angle& a, const std::vector<ampsurd::video::Use>& uses, bool undoStep = true);
+    void setVideoPictures(std::vector<ampsurd::video::Angle> angles, std::vector<ampsurd::video::Use> uses); // an undo step when changed
+    ampsurd::video::Edit getVideoEdit() const { return { videoCuts, videoAngles, videoUses }; }
+    // camera video time of a wall clock moment (epoch ms) while the song plays / records (the last PLAY / REC start;
+    // the same sync as a video take's first frame)
+    double cameraTimeOfWallClock(juce::int64 epochMs) const;
     // song time (seconds) <-> camera video time (seconds)
     double videoTimeOfSong(double songSeconds) const { return songSeconds + videoAudioLeadSeconds(0); }
     double songTimeOfVideo(double videoSeconds) const { return videoSeconds - videoAudioLeadSeconds(0); }
@@ -329,6 +340,10 @@ private:
     juce::File takeVideo;
     ampsurd::screen::Overlay takeScreen;
     std::vector<ampsurd::video::Cut> videoCuts;
+    std::vector<ampsurd::video::Angle> videoAngles;
+    std::vector<ampsurd::video::Use> videoUses;
+    std::atomic<bool> playWallPending { false };
+    std::atomic<juce::int64> playWallMs { 0 }, playWallPos { 0 }; // wall clock and song position when PLAY / REC started
     double videoFrame0Timeline = 0.0;
     std::atomic<float> videoOffsetMs { 0.0f };
 
@@ -342,6 +357,8 @@ private:
         double videoFrame0 = 0.0;
         ampsurd::screen::Overlay screen;
         std::vector<ampsurd::video::Cut> cuts;
+        std::vector<ampsurd::video::Angle> angles;
+        std::vector<ampsurd::video::Use> uses;
     };
     std::vector<Snapshot> undoSnaps, redoSnaps;
     Snapshot snapshot() const;

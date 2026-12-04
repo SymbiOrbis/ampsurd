@@ -192,6 +192,10 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
         if (i >= 0 && (i != camera.getOpenIndex() || !camera.isOpen())) message = openCamera(i);
         repaint();
     };
+    camera2Box.setTooltip("CAMERA 2: a second camera that films with the first one during a VIDEO take. Afterwards drag across the VIDEO "
+                          "lane in the player and choose \"Show CAM 2 here\" where you want its picture.");
+    camera2Box.setTextWhenNothingSelected("CAMERA 2: off");
+    camera2Box.onChange = [this] { openCamera2(camera2Box.getSelectedId() - 2); };
 
     offsetSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     offsetSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 20);
@@ -273,6 +277,7 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
 
 CameraView::~CameraView()
 {
+    preview2.reset();
     boxView.reset();
     screen.close();
 }
@@ -453,6 +458,7 @@ void CameraView::layoutPictures()
             preview->setVisible(show);
         }
     }
+    if (preview2 != nullptr) preview2->setVisible(!preview2Area.isEmpty() && show);
     if (boxView != nullptr && boxView->isVisible()) boxView->toFront(false);
 }
 
@@ -513,9 +519,64 @@ double CameraView::previewAspect() const
 void CameraView::listCameras()
 {
     cameraBox.clear(juce::dontSendNotification);
+    camera2Box.clear(juce::dontSendNotification);
+    camera2Box.addItem("CAMERA 2: off", 1);
     const auto names = VideoCapture::cameras();
     for (int i = 0; i < names.size(); ++i)
+    {
         cameraBox.addItem(names[i], i + 1);
+        camera2Box.addItem("CAMERA 2: " + names[i], i + 2);
+    }
+    camera2Box.setSelectedId(camera2 != nullptr && camera2->isOpen() ? camera2->getOpenIndex() + 2 : 1, juce::dontSendNotification);
+}
+
+void CameraView::setSecondCamera(VideoCapture* c)
+{
+    camera2 = c;
+    if (camera2 != nullptr)
+    {
+        addAndMakeVisible(camera2Box);
+        camera2Box.setSelectedId(camera2->isOpen() ? camera2->getOpenIndex() + 2 : 1, juce::dontSendNotification);
+        if (camera2->isOpen() && preview2 == nullptr)
+        {
+            preview2 = camera2->createPreview();
+            if (preview2 != nullptr) addAndMakeVisible(*preview2);
+        }
+    }
+    resized();
+}
+
+void CameraView::openCamera2(int index)
+{
+    if (camera2 == nullptr) return;
+    if (camera2->isRecording()) { camera2Box.setSelectedId(camera2->getOpenIndex() + 2, juce::dontSendNotification); return; }
+    preview2.reset();
+    camera2->close();
+    if (index >= 0)
+    {
+        if (camera.isOpen() && index == camera.getOpenIndex())
+        {
+            camera2Box.setSelectedId(1, juce::dontSendNotification);
+            setStatus("CAMERA 2: that is the first camera already - choose another one.");
+        }
+        else
+        {
+            const auto err = camera2->open(index);
+            if (err.isNotEmpty())
+            {
+                camera2Box.setSelectedId(1, juce::dontSendNotification);
+                setStatus("CAMERA 2 could not be started: " + err);
+            }
+            else
+            {
+                preview2 = camera2->createPreview();
+                if (preview2 != nullptr) addAndMakeVisible(*preview2);
+                setStatus("CAMERA 2 is on: it films with the first camera during a video take. Afterwards: drag across the VIDEO lane > Show CAM 2 here.");
+            }
+        }
+    }
+    resized();
+    repaint();
 }
 
 juce::String CameraView::openCamera(int index)
@@ -566,9 +627,15 @@ void CameraView::resized()
     auto r = getLocalBounds().reduced(12, 10);
     auto top = r.removeFromTop(26);
     top.removeFromLeft(70);
-    cameraBox.setBounds(top.removeFromLeft(juce::jmin(320, juce::jmax(120, top.getWidth() - 138))));
+    const int cam2W = camera2 != nullptr ? juce::jmin(240, juce::jmax(0, top.getWidth() - 138 - 128)) : 0;
+    cameraBox.setBounds(top.removeFromLeft(juce::jmin(320, juce::jmax(120, top.getWidth() - 138 - (cam2W > 0 ? cam2W + 8 : 0)))));
     top.removeFromLeft(8);
     inRecButton.setBounds(top.removeFromLeft(juce::jmin(130, top.getWidth())));
+    if (camera2 != nullptr)
+    {
+        top.removeFromLeft(8);
+        camera2Box.setBounds(top.removeFromLeft(juce::jmin(cam2W, top.getWidth())));
+    }
     r.removeFromTop(6);
     auto scr = r.removeFromTop(26);
     scr.removeFromLeft(70);
@@ -612,6 +679,17 @@ void CameraView::resized()
     const int bw = juce::jmin(96, controls.getWidth());
     showButton.setBounds(controls.removeFromLeft(bw).withSizeKeepingCentre(bw, 30));
     r.reduce(0, 8);
+    // CAMERA 2's picture right of the first camera's
+    preview2Area = {};
+    if (preview2 != nullptr && r.getWidth() > 300)
+    {
+        preview2Area = r.removeFromRight(r.getWidth() * 3 / 10);
+        r.removeFromRight(6);
+        const int h2 = juce::jmin(preview2Area.getHeight(), preview2Area.getWidth() * 9 / 16 + 18);
+        preview2Area = preview2Area.withSizeKeepingCentre(preview2Area.getWidth(), h2);
+        preview2->setBounds(preview2Area.withTrimmedTop(18));
+    }
+    if (preview2 != nullptr) preview2->setVisible(!preview2Area.isEmpty() && !playingBack);
     const bool areaChanged = previewArea != r;
     previewArea = r;
     layoutPictures();
@@ -620,6 +698,7 @@ void CameraView::resized()
     if (boxView != nullptr && boxView->isVisible()) boxView->toFront(false);
    #if JUCE_WINDOWS || JUCE_MAC
     if (playback != nullptr) playback->setBounds(r);
+    if (anglePlayback != nullptr) anglePlayback->setBounds(r);
    #endif
 }
 
@@ -663,6 +742,17 @@ void CameraView::paint(juce::Graphics& g)
         g.setFont(Fonts::get().label(11.0f));
     }
     r.reduce(0, 8);
+    if (!preview2Area.isEmpty())
+    {
+        auto p2 = preview2Area;
+        g.setColour(textDim);
+        g.setFont(Fonts::get().label(11.0f));
+        g.drawText(camera2 != nullptr && camera2->isRecording() ? "CAMERA 2 - RECORDING" : "CAMERA 2", p2.removeFromTop(18),
+                   juce::Justification::centredLeft, false);
+        g.setColour(line);
+        g.drawRect(p2);
+        r = previewArea;
+    }
     g.setColour(line);
     g.drawRect(r);
     if (playingBack && !playingFile)
@@ -774,7 +864,10 @@ void CameraView::refresh()
         const int i = ampsurd::video::cutAt(cuts, v);
         if (i >= 0 && cuts[(size_t) i].withSound) seekTo(cuts[(size_t) i].to, true);
         const bool black = i >= 0 && !cuts[(size_t) i].withSound;
-        if (playback->isVisible() == black) { playback->setVisible(!black); repaint(); }
+        updateAnglePlayback();
+        const bool mainShown = !black && !angleShowing;
+        if (playback->isVisible() != mainShown) { playback->setVisible(mainShown); repaint(); }
+        if (anglePlayback != nullptr && anglePlayback->isVisible() != (angleShowing && !black)) anglePlayback->setVisible(angleShowing && !black);
     }
    #endif
     const juce::String playText = playingBack ? juce::String::charToString((juce::juce_wchar) 0x25A0) + " STOP"
@@ -792,6 +885,7 @@ void CameraView::refresh()
     if (!camera.isRecording() && !camera.isOpen() && cameraBox.getSelectedId() != 0)
         cameraBox.setSelectedId(0, juce::dontSendNotification);
     screenBox.setEnabled(ScreenCapture::isSupported() && !screen.isRecording());
+    camera2Box.setEnabled(camera2 != nullptr && !camera2->isRecording());
     applyScreenRecVisibility();
     boxButton.setEnabled(screen.isOpen());
     swapButton.setEnabled(screen.isOpen());
@@ -915,6 +1009,73 @@ juce::Result CameraView::loadPlayback(const juce::File& f)
 }
 #endif
 
+void CameraView::updateAnglePlayback()
+{
+   #if JUCE_WINDOWS || JUCE_MAC
+    // which picture is shown at video time v: another one (USE), a camera that took over (camera switched), the take's
+    auto sourceAt = [this](double v, juce::File& f, double& start) {
+        const auto& uses = player.getVideoUses();
+        const auto& angles = player.getVideoAngles();
+        const int ai = ampsurd::video::angleAt(uses, v);
+        if (ai >= 0 && ai < (int) angles.size()) { f = angles[(size_t) ai].file; start = angles[(size_t) ai].start; return true; }
+        const auto& parts = player.getTakeScreen().cameraParts;
+        if (const auto pi = ampsurd::screen::partAt(parts, v); pi > 0) { f = parts[pi - 1].file; start = parts[pi - 1].start; return true; }
+        return false;
+    };
+    auto ensureLoaded = [this](const juce::File& f) {
+        if (anglePlayback != nullptr && angleLoaded == f) return true;
+        if (f == angleFailed || !f.existsAsFile()) return false;
+        if (anglePlayback != nullptr) removeChildComponent(anglePlayback.get());
+        anglePlayback = std::make_unique<juce::VideoComponent>(false);
+        addChildComponent(*anglePlayback);
+        anglePlayback->setBounds(previewArea);
+        if (anglePlayback->load(f).failed())
+        {
+            removeChildComponent(anglePlayback.get());
+            anglePlayback.reset();
+            angleFailed = f;
+            angleLoaded = juce::File();
+            return false;
+        }
+        anglePlayback->setAudioVolume(0.0f);
+        angleLoaded = f;
+        return true;
+    };
+    const double v = playback->getPlayPosition();
+    juce::File f;
+    double start = 0.0;
+    bool shown = false;
+    if (sourceAt(v, f, start) && v - start >= 0.0 && ensureLoaded(f))
+    {
+        const double local = v - start, d = anglePlayback->getVideoDuration();
+        if (d <= 0.0 || local < d - 0.05)
+        {
+            if (!angleShowing)
+            {
+                anglePlayback->setPlayPosition(local);
+                anglePlayback->play();
+                angleShowing = true;
+            }
+            else if (std::abs(anglePlayback->getPlayPosition() - local) > 0.25)
+                anglePlayback->setPlayPosition(local); // kept with the take
+            shown = true;
+        }
+    }
+    if (!shown && angleShowing)
+    {
+        anglePlayback->stop();
+        angleShowing = false;
+    }
+    if (!shown)
+    {
+        // the next other picture within 2 s: loaded now, so it is ready when it comes
+        juce::File nf;
+        double ns = 0.0;
+        if (sourceAt(v + 2.0, nf, ns) && nf != angleLoaded) ensureLoaded(nf);
+    }
+   #endif
+}
+
 void CameraView::stopPlayback()
 {
     if (!playingBack) return;
@@ -929,6 +1090,8 @@ void CameraView::stopPlayback()
         playback->stop();
         playback->setVisible(false);
     }
+    if (anglePlayback != nullptr) { anglePlayback->stop(); anglePlayback->setVisible(false); }
+    angleShowing = false;
    #endif
     if (!wasFile && player.getState() == PlayerRecorder::State::playing) player.stop();
     layoutPictures();

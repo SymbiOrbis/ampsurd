@@ -7,9 +7,10 @@
 //   macOS:   AVFoundation (AVMutableComposition + AVAssetExportSession).
 // SCREEN BOX: with an overlay that is used, the screen recording is drawn as a box into the camera picture
 // (ScreenOverlay: when / where; the camera picture stays large).
-// CUTS (VIDEO TRACK, owner 2026-12-04; camera video time): with the sound = those frames are left out and the rest
+// EDIT (VIDEO TRACK, owner 2026-12-04; camera video time): CUTS with the sound = those frames are left out and the rest
 // moves up; picture only = those frames are black. The sound must already be cut (ampsurd::video::cutAudio, which
-// also gives the new audioLeadSeconds).
+// also gives the new audioLeadSeconds). USES: another picture (a second camera, a re-filmed part, a phone video) is
+// shown instead of the camera there, fitted into the picture (turned upright).
 // Runs on a background thread (blocking). Returns an empty string on success, otherwise the error.
 
 #include <functional>
@@ -22,5 +23,5 @@
 
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
                            const juce::File& out, const std::function<void(float)>& progress,
-                           const ampsurd::screen::Overlay* overlay = nullptr, const std::vector<ampsurd::video::Cut>* cuts = nullptr);
+                           const ampsurd::screen::Overlay* overlay = nullptr, const ampsurd::video::Edit* edit = nullptr);
 bool isVideoExportSupported();

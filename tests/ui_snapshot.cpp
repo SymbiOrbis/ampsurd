@@ -2012,6 +2012,8 @@ int main(int argc, char** argv)
             pl->attachVideo(fakeVideo, juce::Time::currentTimeMillis());
             const double v0s = pl->videoTimeOfSong(0.5);
             pl->setVideoCuts({ { v0s, v0s + 0.6, true }, { v0s + 1.2, v0s + 1.6, false } });
+            // phases 2 + 3: CAMERA 2 shown for a part
+            pl->addVideoAngle({ fakeVideo, 0.0, ampsurd::video::Angle::camera2, "CAM 2" }, { { v0s + 2.0, v0s + 3.2, 0 } });
             ampsurd::ui::Timeline* tl = nullptr;
             std::function<void(juce::Component&)> findTl = [&](juce::Component& c) {
                 if (auto* t = dynamic_cast<ampsurd::ui::Timeline*>(&c)) tl = t;
@@ -2021,8 +2023,9 @@ int main(int argc, char** argv)
             if (tl != nullptr) { tl->updateVideoLane(); tl->repaint(); }
             e->refreshAll();
             save(*ed, out.getChildFile("19v_player_video_lane.png"));
-            const bool ok = tl != nullptr && pl->takeHasVideo() && pl->getVideoCuts().size() == 2;
-            std::cout << (ok ? "[PASS]" : "[FAIL]") << " VIDEO LANE: a take with a video shows its lane and 2 cuts (see 19v)\n";
+            const bool ok = tl != nullptr && pl->takeHasVideo() && pl->getVideoCuts().size() == 2 && pl->getVideoUses().size() == 1;
+            std::cout << (ok ? "[PASS]" : "[FAIL]") << " VIDEO LANE: a take with a video shows its lane, 2 cuts and CAM 2 shown for a part (see 19v)\n";
+            pl->undo(); // CAM 2
             pl->undo(); // the cuts
             pl->dropVideo();
             if (tl != nullptr) tl->updateVideoLane();

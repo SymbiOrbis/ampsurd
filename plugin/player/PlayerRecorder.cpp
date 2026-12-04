@@ -354,6 +354,11 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
     if (running)
     {
         const juce::int64 pos = songPos.load(std::memory_order_relaxed);
+        if (playWallPending.exchange(false, std::memory_order_acq_rel))
+        {
+            playWallMs.store(juce::Time::currentTimeMillis(), std::memory_order_relaxed); // RE-FILM sync
+            playWallPos.store(pos, std::memory_order_relaxed);
+        }
 
         // 1. record: GUITAR as AMPSURD outputs it, with GUITAR PAN (before the tracks are added); INPUT 2 as it
         //    comes in, with its PAN. Every pass is recorded while a take exists (so a correction can be extended
@@ -766,6 +771,7 @@ void PlayerRecorder::play()
     if (st == State::stopped) playStartPos = songPos.load();
     positionTransports(songPos.load());
     startArmedPasses(true); // a correction can be punched in at any moment
+    playWallPending.store(true);
     state.store((int) State::playing, std::memory_order_release);
 }
 
@@ -883,7 +889,7 @@ void PlayerRecorder::record()
 // ---------------------------------------------------------------------------------------------
 PlayerRecorder::Snapshot PlayerRecorder::snapshot() const
 {
-    Snapshot s { backingReady.load() ? backingFile : juce::File(), backingGainDb.load(), {}, takeVideo, videoFrame0Timeline, takeScreen, videoCuts };
+    Snapshot s { backingReady.load() ? backingFile : juce::File(), backingGainDb.load(), {}, takeVideo, videoFrame0Timeline, takeScreen, videoCuts, videoAngles, videoUses };
     for (int t = 0; t < kTracks; ++t) s.clips[(size_t) t] = lanes[(size_t) t].clips;
     return s;
 }
@@ -911,6 +917,8 @@ void PlayerRecorder::restore(const Snapshot& s)
     videoFrame0Timeline = s.videoFrame0;
     takeScreen = s.screen;
     videoCuts = s.cuts;
+    videoAngles = s.angles;
+    videoUses = s.uses;
     scheduleRender();
 }
 
@@ -1001,6 +1009,37 @@ void PlayerRecorder::attachVideo(const juce::File& videoFile, juce::int64 firstF
     takeVideo = videoFile;
     takeScreen = {}; // a new take: its screen recording (if any) is attached after this
     videoCuts.clear();
+    videoAngles.clear();
+    videoUses.clear();
+}
+
+int PlayerRecorder::addVideoAngle(const ampsurd::video::Angle& a, const std::vector<ampsurd::video::Use>& uses, bool undoStep)
+{
+    if (undoStep) pushStep();
+    videoAngles.push_back(a);
+    const int index = (int) videoAngles.size() - 1;
+    for (auto u : uses)
+    {
+        u.angle = index;
+        videoUses = ampsurd::video::addUse(videoUses, u);
+    }
+    return index;
+}
+
+void PlayerRecorder::setVideoPictures(std::vector<ampsurd::video::Angle> angles, std::vector<ampsurd::video::Use> uses)
+{
+    if (angles == videoAngles && uses == videoUses) return;
+    pushStep();
+    videoAngles = std::move(angles);
+    videoUses = std::move(uses);
+}
+
+double PlayerRecorder::cameraTimeOfWallClock(juce::int64 epochMs) const
+{
+    const int dev = deviceLatency ? deviceLatency() : 0;
+    const double outMs = (0.5 * dev + limiter.getLatencySamples()) * 1000.0 / sampleRate;
+    const double pos = (double) playWallPos.load() + ((double) (epochMs - playWallMs.load()) - outMs) * sampleRate / 1000.0;
+    return videoAudioLeadSeconds((juce::int64) 0) + pos / sampleRate;
 }
 
 void PlayerRecorder::setVideoCuts(std::vector<ampsurd::video::Cut> cuts)
@@ -1023,7 +1062,7 @@ void PlayerRecorder::clearTake(int track)
         if (track < 0 || t == track) lanes[(size_t) t].clips.clear();
     bool left = false;
     for (auto& l : lanes) left = left || !l.clips.empty();
-    if (!left) { takeVideo = juce::File(); takeScreen = {}; videoCuts.clear(); } // the video goes with the last track
+    if (!left) { takeVideo = juce::File(); takeScreen = {}; videoCuts.clear(); videoAngles.clear(); videoUses.clear(); } // the video goes with the last track
     scheduleRender();
 }
 
@@ -1471,6 +1510,8 @@ juce::String PlayerRecorder::adoptBounce(const juce::File& file)
     takeVideo = juce::File();
     takeScreen = {};
     videoCuts.clear();
+    videoAngles.clear();
+    videoUses.clear();
     for (auto& l : lanes)
     {
         l.clips.clear();

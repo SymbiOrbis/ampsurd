@@ -820,8 +820,34 @@ int main()
                   "VIDEO CUTS on the take: stored (" + juce::String((int) c1.size()) + "), UNDO " + juce::String((int) undone) + ", REDO "
                       + juce::String((int) redone) + ", an unchanged list is no step " + juce::String((int) same) + ", song <-> video time");
         }
+        // OTHER PICTURES (phases 2 + 3): an angle with its uses is one undo step; removing it is another; gone with the video
+        {
+            using namespace ampsurd::video;
+            const Angle a { juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("cam2.mov"), 0.25, Angle::camera2, "CAM 2" };
+            pl->addVideoAngle(a, { { 0.1, 0.3, 7 } });
+            const bool added = pl->getVideoAngles().size() == 1 && pl->getVideoUses().size() == 1 && pl->getVideoUses()[0].angle == 0;
+            const bool undone = pl->undo() && pl->getVideoAngles().empty() && pl->getVideoUses().empty() && pl->getVideoCuts().size() == 2;
+            const bool redone = pl->redo() && pl->getVideoAngles().size() == 1;
+            const auto e = pl->getVideoEdit();
+            pl->addVideoAngle(a, {}, false); // CAMERA 2 after a take: no undo step of its own
+            const bool quiet = pl->getVideoAngles().size() == 2 && pl->undo() && pl->getVideoAngles().empty() && pl->redo();
+            check(added && undone && redone && quiet && e.cuts.size() == 2 && e.uses.size() == 1,
+                  "VIDEO OTHER PICTURES on the take: added " + juce::String((int) added) + ", UNDO " + juce::String((int) undone) + ", REDO "
+                      + juce::String((int) redone) + ", without a step " + juce::String((int) quiet) + ", the edit for saving");
+        }
+        // RE-FILM sync: camera time of the moment PLAY started = the song position then (+ the lead), less the output latency
+        {
+            pl->toStart();
+            pl->play();
+            run(0.2, nullptr);
+            const auto now = juce::Time::currentTimeMillis();
+            const double v = pl->cameraTimeOfWallClock(now);
+            pl->stop();
+            // played 0.2 s of audio (faster than real time) from 0: the wall clock moved less, the camera time is near lead
+            check(v > lead - 0.5 && v < lead + 0.6, "VIDEO RE-FILM sync: camera time of now " + juce::String(v, 3) + " s (lead " + juce::String(lead, 3) + ")");
+        }
         pl->clearTake();
-        const bool cleared = !pl->takeHasVideo() && pl->getVideoCuts().empty();
+        const bool cleared = !pl->takeHasVideo() && pl->getVideoCuts().empty() && pl->getVideoAngles().empty() && pl->getVideoUses().empty();
         check(std::abs(a + 1.0) < 1e-9 && std::abs(b - 0.5) < 1e-9 && std::abs(c - 0.6) < 1e-9 && attached && cleared
                   && lead < 0.0 && lead > -3.0, // the take began before the (later) camera frame; tests run faster than real time
               "VIDEO: sync arithmetic (-1.0 / +0.5 / +0.6 s), a recorded take keeps its camera file (lead " + juce::String(lead, 2)
@@ -869,6 +895,67 @@ int main()
         check(s2.getNumSamples() == 1000 && std::abs(lead2 - 2.5) < 1e-9,
               "VIDEO CUTS: sound that starts inside a cut - " + juce::String(s2.getNumSamples()) + " samples left (1000), starts at "
                   + juce::String(lead2, 3) + " s (2.5)");
+    }
+
+    // OTHER PICTURES arithmetic (phases 2 + 3): uses replace what they cover; lining up by the sound; turning pictures
+    {
+        using namespace ampsurd::video;
+        std::vector<Use> u;
+        u = addUse(u, { 1.0, 5.0, 0 });
+        u = addUse(u, { 2.0, 3.0, 1 });  // splits the first
+        u = addUse(u, { 3.0, 4.0, 1 });  // touches the last one of angle 1: joined
+        u = addUse(u, { 4.5, 6.0, -1 }); // the take's camera again: cuts back
+        const bool usesOk = u.size() == 3 && u[0].angle == 0 && std::abs(u[0].to - 2.0) < 1e-9 && u[1].angle == 1 && std::abs(u[1].from - 2.0) < 1e-9
+                            && std::abs(u[1].to - 4.0) < 1e-9 && u[2].angle == 0 && std::abs(u[2].from - 4.0) < 1e-9 && std::abs(u[2].to - 4.5) < 1e-9;
+        const bool atOk = angleAt(u, 0.5) == -1 && angleAt(u, 1.5) == 0 && angleAt(u, 3.5) == 1 && angleAt(u, 4.2) == 0 && angleAt(u, 5.0) == -1;
+        std::vector<Angle> angles { { juce::File(), 0.0, Angle::camera2, "A" }, { juce::File(), 0.0, Angle::refilm, "B" } };
+        auto u2 = u;
+        removeAngle(angles, u2, 0);
+        const bool removeOk = angles.size() == 1 && angles[0].name == "B" && u2.size() == 1 && u2[0].angle == 0;
+
+        // a "take" of 20 s: noise bursts (notes) at random moments; the "phone" heard it from 3.217 s on, quieter, with
+        // room noise and a different tone, and started recording 1.5 s before that point in its own time
+        const double rate = 8000.0;
+        juce::Random rnd(7);
+        std::vector<float> take((size_t) (20.0 * rate), 0.0f);
+        for (int note = 0; note < 40; ++note)
+        {
+            const int at = rnd.nextInt((int) take.size() - 4000);
+            for (int i = 0; i < 2400; ++i) take[(size_t) (at + i)] += (rnd.nextFloat() * 2.0f - 1.0f) * 0.5f * std::exp(-i / 600.0f);
+        }
+        const double trueOffset = 3.217 - 1.5; // phone time u = take time u + offset
+        std::vector<float> phone((size_t) (12.0 * rate), 0.0f);
+        float lp = 0.0f;
+        for (size_t i = 0; i < phone.size(); ++i)
+        {
+            const double tt = (double) i / rate + trueOffset;
+            const auto k = (long) std::lround(tt * rate);
+            const float x = k >= 0 && k < (long) take.size() ? take[(size_t) k] : 0.0f;
+            lp += 0.3f * (x - lp); // a duller sound
+            phone[i] = 0.3f * lp + (rnd.nextFloat() * 2.0f - 1.0f) * 0.01f;
+        }
+        const auto res = findSoundOffset(take, phone, rate);
+        const bool syncOk = res.found && std::abs(res.offset - trueOffset) < 0.003 && res.confidence > 0.25f;
+        // unrelated sound: not sure
+        std::vector<float> other((size_t) (10.0 * rate));
+        for (auto& x : other) x = (rnd.nextFloat() * 2.0f - 1.0f) * 0.2f;
+        const auto res2 = findSoundOffset(take, other, rate);
+
+        // turning a 4 x 2 picture by 90: the top left pixel goes to the top right
+        const uint8_t pic[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+        std::vector<uint8_t> out;
+        int ow = 0, oh = 0;
+        rotatePlane(pic, 4, 2, 4, 1, 90, out, ow, oh);
+        const bool rot90 = ow == 2 && oh == 4 && out[1] == 1 && out[0] == 5 && out[7] == 4;
+        rotatePlane(pic, 4, 2, 4, 1, 180, out, ow, oh);
+        const bool rot180 = ow == 4 && oh == 2 && out[0] == 8 && out[7] == 1;
+        rotatePlane(pic, 4, 2, 4, 1, 270, out, ow, oh);
+        const bool rot270 = ow == 2 && oh == 4 && out[0] == 4 && out[6] == 1;
+        check(usesOk && atOk && removeOk && syncOk && rot90 && rot180 && rot270 && res2.confidence < res.confidence,
+              "VIDEO OTHER PICTURES arithmetic: uses " + juce::String((int) usesOk) + ", which at a time " + juce::String((int) atOk) + ", remove "
+                  + juce::String((int) removeOk) + ", lined up by the sound at " + juce::String(res.offset, 4) + " s (true " + juce::String(trueOffset, 4)
+                  + ", sure " + juce::String(res.confidence, 2) + "; unrelated sound: sure " + juce::String(res2.confidence, 2) + "), turned 90 / 180 / 270 "
+                  + juce::String((int) rot90) + juce::String((int) rot180) + juce::String((int) rot270));
     }
 
     // INPUT 2 (owner 2026-11-12): a second interface input (mic, keyboard...) on its own track. GUITAR is armed by

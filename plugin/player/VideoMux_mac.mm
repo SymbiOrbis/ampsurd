@@ -2,6 +2,8 @@
 #include "VideoMux.h"
 
 #include <algorithm>
+#include <cmath>
+#include <memory>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -92,17 +94,123 @@ static juce::String muxPlain(const juce::File& video, const juce::AudioBuffer<fl
 
 namespace
 {
+// ANGLES (VIDEO TRACK phases 2 + 3): another picture of the take (second camera, re-filmed part, phone video), read
+// where it is shown. A reader cannot jump back or far ahead, so for that a new one starts at the place.
+struct AngleReader
+{
+    AVURLAsset* asset = nil;
+    AVAssetTrack* track = nil;
+    AVAssetReader* reader = nil;
+    AVAssetReaderTrackOutput* out = nil;
+    double first = 0.0;     // the track's own start (seconds)
+    int rotation = 0;       // clockwise degrees to show it upright
+    CMSampleBufferRef cur = nullptr, next = nullptr;
+    double curT = -1.0, nextT = 0.0;
+    bool ended = true;
+    std::vector<uint8_t> upright;
+    int uw = 0, uh = 0;
+
+    ~AngleReader() { drop(); if (reader != nil) [reader cancelReading]; }
+    void drop()
+    {
+        if (cur != nullptr) CFRelease(cur);
+        if (next != nullptr) CFRelease(next);
+        cur = next = nullptr;
+        curT = -1.0;
+    }
+    bool open(const juce::File& f)
+    {
+        asset = [AVURLAsset URLAssetWithURL: urlFor(f) options: nil];
+        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        NSArray<AVAssetTrack*>* vt = [asset tracksWithMediaType: AVMediaTypeVideo];
+        JUCE_END_IGNORE_DEPRECATION_WARNINGS
+        if (vt.count == 0) return false;
+        track = vt[0];
+        first = CMTimeGetSeconds(track.timeRange.start);
+        if (!std::isfinite(first)) first = 0.0;
+        const CGAffineTransform t = track.preferredTransform;
+        rotation = ((int) std::lround(std::atan2((double) t.b, (double) t.a) * 180.0 / M_PI / 90.0) * 90 + 360) % 360;
+        return true;
+    }
+    void restart(double local)
+    {
+        if (reader != nil) [reader cancelReading];
+        drop();
+        NSError* e = nil;
+        reader = [AVAssetReader assetReaderWithAsset: asset error: &e];
+        ended = true;
+        if (reader == nil) return;
+        reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(first + std::max(0.0, local - 1.0), 600), kCMTimePositiveInfinity);
+        out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: track
+                                                         outputSettings: @{ (id) kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA) }];
+        [reader addOutput: out];
+        if (![reader startReading]) return;
+        readNext();
+    }
+    void readNext()
+    {
+        next = [out copyNextSampleBuffer];
+        ended = next == nullptr;
+        if (next != nullptr) nextT = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next)) - first;
+    }
+    // the picture at the angle's own time `local` (upright, BGRA, stride uw * 4); false = none there
+    bool pictureAt(double local)
+    {
+        if (local < 0.0) return false;
+        if (reader == nil || local < curT - 0.05 || (!ended && local - nextT > 3.0) || (cur == nullptr && ended)) restart(local);
+        while (next != nullptr && nextT <= local)
+        {
+            if (cur != nullptr) CFRelease(cur);
+            cur = next;
+            curT = nextT;
+            readNext();
+        }
+        if (cur == nullptr || local - curT > 0.5) return false; // its end passed: the camera again
+        CVImageBufferRef pb = CMSampleBufferGetImageBuffer(cur);
+        if (pb == nullptr) return false;
+        CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+        const auto* src = (const uint8_t*) CVPixelBufferGetBaseAddress(pb);
+        const int w = (int) CVPixelBufferGetWidth(pb), h = (int) CVPixelBufferGetHeight(pb), pitch = (int) CVPixelBufferGetBytesPerRow(pb);
+        if (rotation == 0)
+        {
+            uw = w;
+            uh = h;
+            upright.resize((size_t) w * h * 4);
+            for (int y = 0; y < h; ++y) memcpy(upright.data() + (size_t) y * w * 4, src + (size_t) y * pitch, (size_t) w * 4);
+        }
+        else
+            ampsurd::video::rotatePlane(src, w, h, pitch, 4, rotation, upright, uw, uh);
+        CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+        return uw > 0 && uh > 0;
+    }
+};
+
 // SCREEN BOX: the camera picture with the screen recording drawn in as a box -> a video-only file (H.264). The camera
 // file is decoded to BGRA, the newest screen frame (at camera time - offset) is drawn where the box was, re-encoded.
 // The camera switched during the take (o.cameraParts): the later camera files follow, each from its first picture on,
 // fitted into the first camera's picture size. Without a screen box only that is done.
 // CUTS (VIDEO TRACK): frames cut with the sound are left out (the rest moves up), picture-only cuts are black.
 juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Overlay& o, const juce::File& result,
-                              const std::function<void(float)>& progress, const std::vector<ampsurd::video::Cut>& cuts)
+                              const std::function<void(float)>& progress, const ampsurd::video::Edit& edit)
 {
+    const auto& cuts = edit.cuts;
     juce::String error;
     @autoreleasepool
     {
+        // the other pictures that are shown somewhere (an unreadable one: the camera is shown there)
+        std::vector<std::unique_ptr<AngleReader>> angles;
+        for (size_t i = 0; i < edit.angles.size(); ++i)
+        {
+            bool used = false;
+            for (const auto& u : edit.uses) used = used || u.angle == (int) i;
+            std::unique_ptr<AngleReader> ar;
+            if (used && edit.angles[i].file.existsAsFile())
+            {
+                ar = std::make_unique<AngleReader>();
+                if (!ar->open(edit.angles[i].file)) ar.reset();
+            }
+            angles.push_back(std::move(ar));
+        }
         const bool withScreen = o.isUsed() && o.file.existsAsFile();
         AVURLAsset* cam = [AVURLAsset URLAssetWithURL: urlFor(video) options: nil];
         AVURLAsset* scr = withScreen ? [AVURLAsset URLAssetWithURL: urlFor(o.file) options: nil] : nil;
@@ -220,7 +328,23 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                 const size_t dp = CVPixelBufferGetBytesPerRow(outPb), sp = CVPixelBufferGetBytesPerRow(cpb);
                 const auto* src = (const uint8_t*) CVPixelBufferGetBaseAddress(cpb);
                 const int sw = (int) CVPixelBufferGetWidth(cpb), sh = (int) CVPixelBufferGetHeight(cpb);
-                if (fate == ampsurd::video::Fate::black)
+                const int ai = fate == ampsurd::video::Fate::keep ? ampsurd::video::angleAt(edit.uses, tc) : -1;
+                AngleReader* ar = ai >= 0 && ai < (int) angles.size() ? angles[(size_t) ai].get() : nullptr;
+                if (ar != nullptr && !ar->pictureAt(tc - edit.angles[(size_t) ai].start)) ar = nullptr;
+                if (ar != nullptr)
+                {
+                    // another picture here: fitted into the saved picture (centred, black around)
+                    for (int y = 0; y < h; ++y)
+                    {
+                        auto* row = dst + (size_t) y * dp;
+                        for (int x = 0; x < w; ++x) { row[x * 4] = 0; row[x * 4 + 1] = 0; row[x * 4 + 2] = 0; row[x * 4 + 3] = 255; }
+                    }
+                    const auto r = ampsurd::screen::fitInArea({ 0, 0, w, h }, ar->uw, ar->uh);
+                    if (r.getWidth() >= 2 && r.getHeight() >= 2)
+                        ampsurd::screen::scaleBilinear(ar->upright.data(), ar->uw, ar->uh, ar->uw * 4, dst + (size_t) r.getY() * dp + (size_t) r.getX() * 4,
+                                                       r.getWidth(), r.getHeight(), (int) dp, 4);
+                }
+                else if (fate == ampsurd::video::Fate::black)
                 {
                     for (int y = 0; y < h; ++y)
                     {
@@ -285,18 +409,19 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
 
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
                            const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay,
-                           const std::vector<ampsurd::video::Cut>* cuts)
+                           const ampsurd::video::Edit* edit)
 {
     const bool withScreen = overlay != nullptr && overlay->isUsed() && overlay->file.existsAsFile();
     const bool withCameras = overlay != nullptr && !overlay->cameraParts.empty();
-    const bool withCuts = cuts != nullptr && !cuts->empty();
-    if (!withScreen && !withCameras && !withCuts)
+    const bool withCuts = edit != nullptr && !edit->cuts.empty();
+    const bool withAngles = edit != nullptr && !edit->uses.empty();
+    if (!withScreen && !withCameras && !withCuts && !withAngles)
         return muxPlain(video, audio, sampleRate, audioLeadSeconds, out, progress);
     // 1. camera(s) + screen box + cuts -> a temporary picture file, 2. that picture + AMPSURD's sound -> the MP4
     const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AMPSURD video picture", ".mp4");
     const ampsurd::screen::Overlay none;
     auto err = composeScreenBox(video, overlay != nullptr ? *overlay : none, tmp, [&](float p) { if (progress) progress(p * 0.6f); },
-                                withCuts ? *cuts : std::vector<ampsurd::video::Cut> {});
+                                edit != nullptr ? *edit : ampsurd::video::Edit {});
     if (err.isEmpty())
         err = muxPlain(tmp, audio, sampleRate, audioLeadSeconds, out, [&](float p) { if (progress) progress(0.6f + p * 0.4f); });
     else if (!withCuts) // (with cuts the sound is cut already: the uncut picture would not fit it)

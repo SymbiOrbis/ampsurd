@@ -10,6 +10,7 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <propvarutil.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 #pragma comment(lib, "mfreadwrite.lib")
 #pragma comment(lib, "mfuuid.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "propsys.lib")
 
 using Microsoft::WRL::ComPtr;
 
@@ -104,6 +106,8 @@ struct ScreenReader
     LONGLONG nextTime = 0;
     LONGLONG duration = 0;        // 100 ns (0 = not known)
     double start = 0.0;           // a camera file that took over: camera time of its first picture
+    int rotation = 0;             // clockwise degrees to show it upright (phones), from the file
+    LONGLONG haveTime = -1;       // the time of the picture in `frame`
 
     bool open(const juce::File& f)
     {
@@ -117,6 +121,7 @@ struct ScreenReader
         if (FAILED(reader->GetNativeMediaType(kVideo, 0, &native))) return false;
         UINT32 nw = 0, nh = 0;
         MFGetAttributeSize(native.Get(), MF_MT_FRAME_SIZE, &nw, &nh);
+        rotation = (int) MFGetAttributeUINT32(native.Get(), MF_MT_VIDEO_ROTATION, 0);
         w = (int) (nw & ~1u);
         h = (int) (nh & ~1u);
         if (w < 16 || h < 16) return false;
@@ -163,20 +168,76 @@ struct ScreenReader
     {
         while (!ended && next != nullptr && nextTime <= t)
         {
-            have = copyNv12(next.Get(), w, h, planeH, frame) || have;
+            if (copyNv12(next.Get(), w, h, planeH, frame)) { have = true; haveTime = nextTime; }
             readNext();
         }
         return have;
     }
 };
+
+// ANGLES (VIDEO TRACK phases 2 + 3): another picture of the take, read where it is shown. Far ahead: it seeks.
+struct AngleReader
+{
+    ScreenReader r;
+    std::vector<uint8_t> upright; // the picture turned upright (NV12, stride uw)
+    int uw = 0, uh = 0;
+    std::vector<uint8_t> rotY, rotUV;
+
+    // the picture at the angle's own time `local` (seconds from its first picture); false = none there
+    bool pictureAt(double local)
+    {
+        if (local < 0.0) return false;
+        const auto t = (LONGLONG) (local * 1.0e7);
+        if (!r.ended && r.next != nullptr && t - r.nextTime > 30000000LL)
+        {
+            // more than 3 s ahead: jump (to a second before it; the decoder starts at the key picture before)
+            PROPVARIANT pos;
+            InitPropVariantFromInt64(r.first + std::max<LONGLONG>(0, t - 10000000LL), &pos);
+            if (SUCCEEDED(r.reader->SetCurrentPosition(GUID_NULL, pos))) r.readNext();
+            PropVariantClear(&pos);
+        }
+        if (!r.at(t) || t - r.haveTime > 5000000LL) return false; // its end passed (half a second): the camera again
+        const int rot = ((r.rotation % 360) + 360) % 360;
+        if (rot == 0)
+        {
+            uw = r.w;
+            uh = r.h;
+            upright = r.frame;
+            return true;
+        }
+        int yw = 0, yh = 0, cw = 0, chh = 0;
+        ampsurd::video::rotatePlane(r.frame.data(), r.w, r.h, r.w, 1, rot, rotY, yw, yh);
+        ampsurd::video::rotatePlane(r.frame.data() + (size_t) r.w * (size_t) r.h, r.w / 2, r.h / 2, r.w, 2, rot, rotUV, cw, chh);
+        uw = yw;
+        uh = yh;
+        upright.resize((size_t) uw * uh * 3 / 2);
+        memcpy(upright.data(), rotY.data(), (size_t) uw * uh);
+        // (the UV plane: cw x chh pairs, stride cw * 2 = uw)
+        memcpy(upright.data() + (size_t) uw * uh, rotUV.data(), std::min(rotUV.size(), upright.size() - (size_t) uw * uh));
+        return true;
+    }
+};
+
+// an NV12 picture fitted (centred, black around) into an NV12 canvas of cw x ch
+void fitNv12(const uint8_t* src, int sw, int sh, std::vector<uint8_t>& canvas, int cw, int ch)
+{
+    canvas.assign((size_t) cw * ch, 16);
+    canvas.resize((size_t) cw * ch * 3 / 2, 128);
+    const auto r = ampsurd::screen::fitInArea({ 0, 0, cw, ch }, sw, sh);
+    if (r.getWidth() < 2 || r.getHeight() < 2) return;
+    ampsurd::screen::scaleBilinear(src, sw, sh, sw, canvas.data() + (size_t) r.getY() * cw + (size_t) r.getX(), r.getWidth(), r.getHeight(), cw, 1);
+    ampsurd::screen::scaleBilinear(src + (size_t) sw * sh, sw / 2, sh / 2, sw, canvas.data() + (size_t) cw * ch + (size_t) (r.getY() / 2) * cw + (size_t) r.getX(),
+                                   r.getWidth() / 2, r.getHeight() / 2, cw, 2);
+}
 } // namespace
 
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
                            const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay,
-                           const std::vector<ampsurd::video::Cut>* cutList)
+                           const ampsurd::video::Edit* edit)
 {
     // CUTS (VIDEO TRACK): frames cut with the sound are left out (the rest moves up), picture-only cuts are black
-    const std::vector<ampsurd::video::Cut> cuts = cutList != nullptr ? *cutList : std::vector<ampsurd::video::Cut> {};
+    const std::vector<ampsurd::video::Cut> cuts = edit != nullptr ? edit->cuts : std::vector<ampsurd::video::Cut> {};
+    const std::vector<ampsurd::video::Use> uses = edit != nullptr ? edit->uses : std::vector<ampsurd::video::Use> {};
     ComScope com;
     MfScope mf;
     if (FAILED(mf.hr)) return failed("Starting Media Foundation", mf.hr);
@@ -256,7 +317,22 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             if (pr->duration > 0) duration = std::max(duration, (LONGLONG) (cp.start * 1.0e7) + pr->duration);
             later.push_back(std::move(pr));
         }
-    std::vector<uint8_t> partPic, canvas, blackPic;
+    std::vector<uint8_t> partPic, canvas, blackPic, anglePic;
+    // the other pictures (second camera, re-filmed parts, phone videos) that are shown somewhere
+    std::vector<std::unique_ptr<AngleReader>> angles;
+    if (edit != nullptr)
+        for (size_t i = 0; i < edit->angles.size(); ++i)
+        {
+            bool used = false;
+            for (const auto& u : uses) used = used || u.angle == (int) i;
+            std::unique_ptr<AngleReader> ar;
+            if (used && edit->angles[i].file.existsAsFile())
+            {
+                ar = std::make_unique<AngleReader>();
+                if (!ar->r.open(edit->angles[i].file)) ar.reset(); // unreadable: the camera is shown there
+            }
+            angles.push_back(std::move(ar));
+        }
 
     // 2. the MP4 writer: H.264 + AAC
     out.deleteFile();
@@ -446,6 +522,35 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             memcpy(d, blackPic.data(), blackPic.size());
             nb->Unlock();
             nb->SetCurrentLength((DWORD) blackPic.size());
+            ComPtr<IMFSample> ns;
+            MFCreateSample(&ns);
+            ns->AddBuffer(nb.Get());
+            LONGLONG dur = 0;
+            if (SUCCEEDED(s->GetSampleDuration(&dur))) ns->SetSampleDuration(dur);
+            s = ns;
+        }
+        else if (const int ai = ampsurd::video::angleAt(uses, (double) t / 1.0e7);
+                 ai >= 0 && ai < (int) angles.size() && angles[(size_t) ai] != nullptr
+                 && angles[(size_t) ai]->pictureAt((double) t / 1.0e7 - edit->angles[(size_t) ai].start))
+        {
+            // another picture here: fitted into the saved video's picture, the screen box over it as over the camera
+            auto& ar = *angles[(size_t) ai];
+            fitNv12(ar.upright.data(), ar.uw, ar.uh, anglePic, (int) ow, (int) oh);
+            if (screen != nullptr)
+            {
+                const double tc = (double) t / 1.0e7;
+                const auto key = ampsurd::screen::boxAt(overlay->keys, tc);
+                const LONGLONG st = (LONGLONG) ((tc - overlay->offsetSeconds) * 1.0e7);
+                if (st >= 0 && screen->at(st) && (key.visible || key.swapped))
+                    ampsurd::screen::composeNv12(key, overlay->previewAspect, anglePic.data(), (int) ow, (int) oh, screen->frame.data(), screen->w, screen->h, scratch);
+            }
+            ComPtr<IMFMediaBuffer> nb;
+            if (FAILED(MFCreateMemoryBuffer((DWORD) anglePic.size(), &nb))) continue;
+            BYTE* d = nullptr;
+            nb->Lock(&d, nullptr, nullptr);
+            memcpy(d, anglePic.data(), anglePic.size());
+            nb->Unlock();
+            nb->SetCurrentLength((DWORD) anglePic.size());
             ComPtr<IMFSample> ns;
             MFCreateSample(&ns);
             ns->AddBuffer(nb.Get());
