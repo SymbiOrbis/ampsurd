@@ -805,12 +805,70 @@ int main()
                       + juce::String(hole, 5) + ", after " + juce::String(after, 3) + "; the take keeps its camera file: "
                       + juce::String((int) (pl->getTakeVideo() == fakeVideo)));
         }
+        // VIDEO TRACK cuts (owner 2026-12-04): kept with the take, an undo step each, gone with the video
+        {
+            using ampsurd::video::Cut;
+            pl->setVideoCuts({ { 0.2, 0.4, true }, { 0.5, 0.6, false } });
+            const auto c1 = pl->getVideoCuts();
+            const bool undone = pl->undo() && pl->getVideoCuts().empty();
+            const bool redone = pl->redo() && pl->getVideoCuts() == c1;
+            pl->setVideoCuts(pl->getVideoCuts()); // the same: no new step
+            const bool same = pl->undo() && pl->getVideoCuts().empty() && pl->redo();
+            // song <-> video time
+            const double vt = pl->videoTimeOfSong(1.0), back = pl->songTimeOfVideo(vt);
+            check(c1.size() == 2 && undone && redone && same && std::abs(back - 1.0) < 1e-9 && std::abs(vt - (1.0 + lead)) < 1e-9,
+                  "VIDEO CUTS on the take: stored (" + juce::String((int) c1.size()) + "), UNDO " + juce::String((int) undone) + ", REDO "
+                      + juce::String((int) redone) + ", an unchanged list is no step " + juce::String((int) same) + ", song <-> video time");
+        }
         pl->clearTake();
-        const bool cleared = !pl->takeHasVideo();
+        const bool cleared = !pl->takeHasVideo() && pl->getVideoCuts().empty();
         check(std::abs(a + 1.0) < 1e-9 && std::abs(b - 0.5) < 1e-9 && std::abs(c - 0.6) < 1e-9 && attached && cleared
                   && lead < 0.0 && lead > -3.0, // the take began before the (later) camera frame; tests run faster than real time
               "VIDEO: sync arithmetic (-1.0 / +0.5 / +0.6 s), a recorded take keeps its camera file (lead " + juce::String(lead, 2)
                   + " s), CLEAR TAKE drops it");
+    }
+
+    // VIDEO TRACK cuts: the arithmetic the saved video uses (VideoEdit)
+    {
+        using namespace ampsurd::video;
+        // normalise: sorted, same kind joined, the sound cut wins over a picture-only cut, tiny ones dropped
+        const auto n = normalise({ { 5.0, 6.0, true }, { 1.0, 2.0, false }, { 1.5, 3.0, false }, { 5.5, 7.0, true }, { 2.5, 4.0, true },
+                                   { 9.0, 9.01, true }, { -1.0, 0.5, false } });
+        // expected: [0,0.5) pic, [1,2.5) pic, [2.5,4) snd, [5,7) snd
+        const bool normOk = n.size() == 4 && !n[0].withSound && std::abs(n[0].from) < 1e-9 && std::abs(n[0].to - 0.5) < 1e-9
+                            && !n[1].withSound && std::abs(n[1].from - 1.0) < 1e-9 && std::abs(n[1].to - 2.5) < 1e-9
+                            && n[2].withSound && std::abs(n[2].from - 2.5) < 1e-9 && std::abs(n[2].to - 4.0) < 1e-9
+                            && n[3].withSound && std::abs(n[3].from - 5.0) < 1e-9 && std::abs(n[3].to - 7.0) < 1e-9;
+        const bool fateOk = fateAt(n, 0.7) == Fate::keep && fateAt(n, 1.2) == Fate::black && fateAt(n, 3.0) == Fate::drop
+                            && fateAt(n, 4.0) == Fate::keep && fateAt(n, 6.99) == Fate::drop && fateAt(n, 7.0) == Fate::keep;
+        // output time: 1.5 s removed before 4.0, 3.5 s before 8.0; inside a cut = where the cut is
+        const bool outOk = std::abs(outputTime(n, 1.0) - 1.0) < 1e-9 && std::abs(outputTime(n, 4.0) - 2.5) < 1e-9
+                           && std::abs(outputTime(n, 8.0) - 4.5) < 1e-9 && std::abs(outputTime(n, 3.0) - 2.5) < 1e-9;
+        // the sound: 10 s of a ramp (value = its camera time) starting 1 s before frame 0 (lead -1); cut 2.5-4 and 5-7
+        const double rate = 1000.0;
+        juce::AudioBuffer<float> snd(2, 10000);
+        for (int i = 0; i < 10000; ++i) for (int ch = 0; ch < 2; ++ch) snd.setSample(ch, i, (float) (-1.0 + i / rate));
+        double lead = -1.0;
+        cutAudio(n, snd, rate, lead);
+        // 3.5 s gone; at saved time t the sound is camera time: t (< 2.5), t + 1.5 (2.5 .. 3.5), t + 3.5 (>= 3.5)
+        auto at = [&](double t) { return snd.getSample(0, (int) std::lround((t - lead) * rate)); };
+        const bool lenOk = snd.getNumSamples() == 6500 && std::abs(lead + 1.0) < 1e-9;
+        const bool mapOk = std::abs(at(1.0) - 1.0f) < 1e-3f && std::abs(at(3.0) - 4.5f) < 1e-3f && std::abs(at(4.0) - 7.5f) < 1e-3f;
+        // a short fade at each join (no click): the sample right at the join is (near) 0
+        const bool fadeOk = std::abs(at(2.5)) < 0.05f * 4.0f && std::abs(snd.getSample(0, (int) std::lround((2.5 - lead) * rate) - 1)) < 0.6f;
+        // sound that starts inside a cut: its start moves to the cut's place
+        juce::AudioBuffer<float> s2(1, 3000);
+        s2.clear();
+        double lead2 = 3.0; // starts at camera time 3 (inside 2.5-4)
+        cutAudio(n, s2, rate, lead2);
+        check(normOk && fateOk && outOk && lenOk && mapOk && fadeOk,
+              "VIDEO CUTS arithmetic: normalise " + juce::String((int) normOk) + ", frame fate " + juce::String((int) fateOk) + ", saved time "
+                  + juce::String((int) outOk) + ", sound cut (length " + juce::String(snd.getNumSamples()) + ", lead " + juce::String(lead, 3) + ", map "
+                  + juce::String((int) mapOk) + ", fades " + juce::String((int) fadeOk) + ")");
+        // a sound starting inside a cut: (3..6 s) minus 3-4 and 5-6 = 1 s left, it starts where the first cut is (2.5)
+        check(s2.getNumSamples() == 1000 && std::abs(lead2 - 2.5) < 1e-9,
+              "VIDEO CUTS: sound that starts inside a cut - " + juce::String(s2.getNumSamples()) + " samples left (1000), starts at "
+                  + juce::String(lead2, 3) + " s (2.5)");
     }
 
     // INPUT 2 (owner 2026-11-12): a second interface input (mic, keyboard...) on its own track. GUITAR is armed by

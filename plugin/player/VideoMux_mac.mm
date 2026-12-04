@@ -96,8 +96,9 @@ namespace
 // file is decoded to BGRA, the newest screen frame (at camera time - offset) is drawn where the box was, re-encoded.
 // The camera switched during the take (o.cameraParts): the later camera files follow, each from its first picture on,
 // fitted into the first camera's picture size. Without a screen box only that is done.
+// CUTS (VIDEO TRACK): frames cut with the sound are left out (the rest moves up), picture-only cuts are black.
 juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Overlay& o, const juce::File& result,
-                              const std::function<void(float)>& progress)
+                              const std::function<void(float)>& progress, const std::vector<ampsurd::video::Cut>& cuts)
 {
     juce::String error;
     @autoreleasepool
@@ -195,6 +196,13 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
             if (part < later.size() && tc >= later[part].start) { CFRelease(cs); ++part; continue; }
             if (tc <= lastTc) { CFRelease(cs); continue; }
             lastTc = tc;
+            const auto fate = ampsurd::video::fateAt(cuts, tc);
+            if (fate == ampsurd::video::Fate::drop)
+            {
+                CFRelease(cs);
+                if (progress) progress((float) juce::jlimit(0.0, 1.0, tc / dur));
+                continue;
+            }
             // the newest screen frame at this moment
             const double ts = tc - o.offsetSeconds;
             while (scrNext != nullptr && CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(scrNext)) - scrFirst <= ts)
@@ -212,7 +220,15 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                 const size_t dp = CVPixelBufferGetBytesPerRow(outPb), sp = CVPixelBufferGetBytesPerRow(cpb);
                 const auto* src = (const uint8_t*) CVPixelBufferGetBaseAddress(cpb);
                 const int sw = (int) CVPixelBufferGetWidth(cpb), sh = (int) CVPixelBufferGetHeight(cpb);
-                if (part > 0)
+                if (fate == ampsurd::video::Fate::black)
+                {
+                    for (int y = 0; y < h; ++y)
+                    {
+                        auto* row = dst + (size_t) y * dp;
+                        for (int x = 0; x < w; ++x) { row[x * 4] = 0; row[x * 4 + 1] = 0; row[x * 4 + 2] = 0; row[x * 4 + 3] = 255; }
+                    }
+                }
+                else if (part > 0)
                 {
                     // a later camera: fitted into the picture (centred, black around)
                     for (int y = 0; y < h; ++y)
@@ -235,7 +251,7 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                 CVPixelBufferUnlockBaseAddress(cpb, kCVPixelBufferLock_ReadOnly);
                 const auto key = ampsurd::screen::boxAt(o.keys, tc);
                 CVImageBufferRef spb = scrCur != nullptr ? CMSampleBufferGetImageBuffer(scrCur) : nullptr;
-                if (withScreen && (key.visible || key.swapped) && spb != nullptr && ts >= 0.0)
+                if (fate == ampsurd::video::Fate::keep && withScreen && (key.visible || key.swapped) && spb != nullptr && ts >= 0.0)
                 {
                     // the screen box, or SWAP: the screen large and the camera in the box
                     CVPixelBufferLockBaseAddress(spb, kCVPixelBufferLock_ReadOnly);
@@ -246,7 +262,7 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                 }
                 CVPixelBufferUnlockBaseAddress(outPb, 0);
                 while (![in isReadyForMoreMediaData]) juce::Thread::sleep(2);
-                [ad appendPixelBuffer: outPb withPresentationTime: CMTimeMakeWithSeconds(tc, 600)];
+                [ad appendPixelBuffer: outPb withPresentationTime: CMTimeMakeWithSeconds(ampsurd::video::outputTime(cuts, tc), 600)];
                 CVPixelBufferRelease(outPb);
             }
             CFRelease(cs);
@@ -268,18 +284,22 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
 } // namespace
 
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
-                           const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay)
+                           const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay,
+                           const std::vector<ampsurd::video::Cut>* cuts)
 {
     const bool withScreen = overlay != nullptr && overlay->isUsed() && overlay->file.existsAsFile();
     const bool withCameras = overlay != nullptr && !overlay->cameraParts.empty();
-    if (!withScreen && !withCameras)
+    const bool withCuts = cuts != nullptr && !cuts->empty();
+    if (!withScreen && !withCameras && !withCuts)
         return muxPlain(video, audio, sampleRate, audioLeadSeconds, out, progress);
-    // 1. camera(s) + screen box -> a temporary picture file, 2. that picture + AMPSURD's sound -> the MP4
+    // 1. camera(s) + screen box + cuts -> a temporary picture file, 2. that picture + AMPSURD's sound -> the MP4
     const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AMPSURD video picture", ".mp4");
-    auto err = composeScreenBox(video, *overlay, tmp, [&](float p) { if (progress) progress(p * 0.6f); });
+    const ampsurd::screen::Overlay none;
+    auto err = composeScreenBox(video, overlay != nullptr ? *overlay : none, tmp, [&](float p) { if (progress) progress(p * 0.6f); },
+                                withCuts ? *cuts : std::vector<ampsurd::video::Cut> {});
     if (err.isEmpty())
         err = muxPlain(tmp, audio, sampleRate, audioLeadSeconds, out, [&](float p) { if (progress) progress(0.6f + p * 0.4f); });
-    else
+    else if (!withCuts) // (with cuts the sound is cut already: the uncut picture would not fit it)
         err = muxPlain(video, audio, sampleRate, audioLeadSeconds, out, progress).isEmpty()
                   ? juce::String() // saved without the box rather than not at all
                   : err;

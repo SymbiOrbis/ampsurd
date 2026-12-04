@@ -53,6 +53,7 @@ target_sources(Ampsurd PRIVATE
   standalone/StandaloneApp.cpp
   player/PlayerRecorder.cpp
   player/ScreenOverlay.cpp
+  player/VideoEdit.cpp
   player/ScreenCapture_common.cpp
   player/VideoCapture.cpp)
 # VIDEO takes: MP4 export with the operating system's own media framework

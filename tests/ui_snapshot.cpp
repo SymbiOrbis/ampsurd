@@ -2004,6 +2004,30 @@ int main(int argc, char** argv)
             ed->setSize(1200, 800);
         }
         pl->stop();
+        // VIDEO lane (owner 2026-12-04): a take with a video shows the VIDEO lane under the tracks with its cuts
+        {
+            const auto fakeVideo = out.getChildFile("camera_demo.mov");
+            fakeVideo.replaceWithText("not really a video");
+            pl->renderNow();
+            pl->attachVideo(fakeVideo, juce::Time::currentTimeMillis());
+            const double v0s = pl->videoTimeOfSong(0.5);
+            pl->setVideoCuts({ { v0s, v0s + 0.6, true }, { v0s + 1.2, v0s + 1.6, false } });
+            ampsurd::ui::Timeline* tl = nullptr;
+            std::function<void(juce::Component&)> findTl = [&](juce::Component& c) {
+                if (auto* t = dynamic_cast<ampsurd::ui::Timeline*>(&c)) tl = t;
+                for (auto* ch : c.getChildren()) findTl(*ch);
+            };
+            findTl(*ed);
+            if (tl != nullptr) { tl->updateVideoLane(); tl->repaint(); }
+            e->refreshAll();
+            save(*ed, out.getChildFile("19v_player_video_lane.png"));
+            const bool ok = tl != nullptr && pl->takeHasVideo() && pl->getVideoCuts().size() == 2;
+            std::cout << (ok ? "[PASS]" : "[FAIL]") << " VIDEO LANE: a take with a video shows its lane and 2 cuts (see 19v)\n";
+            pl->undo(); // the cuts
+            pl->dropVideo();
+            if (tl != nullptr) tl->updateVideoLane();
+            fakeVideo.deleteFile();
+        }
         // the X before the GUITAR track asks first; DELETE removes the take, CANCEL keeps it
         {
             std::vector<ampsurd::ui::DeleteBox*> boxes;

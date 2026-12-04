@@ -92,6 +92,7 @@ public:
     void refreshVideoList();                    // the saved videos in Recordings (also after a save)
     juce::File selectedSavedVideo() const;      // the saved video chosen in WATCH (none = the last take)
     bool isPlayingBack() const { return playingBack; }
+    bool isPlayingTake() const { return playingBack && !playingFile; } // the take (with AMPSURD's sound), not a saved video
     // a notice over the picture ("SAVING VIDEO...", "VIDEO SAVED ..."), for `seconds`; ok = false: an error
     void showNotice(const juce::String& text, double seconds, bool ok = true);
 

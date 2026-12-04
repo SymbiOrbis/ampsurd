@@ -44,6 +44,7 @@
 #include "ampsurd/Engine.h"
 #include "ampsurd/SafetyLimiter.h"
 #include "ScreenOverlay.h"
+#include "VideoEdit.h"
 
 class PlayerRecorder
 {
@@ -147,7 +148,7 @@ public:
     //     pass starts; with the camera's first-frame time this gives the timeline position of video frame 0.
     //     VIDEO OFFSET (ms, + = the sound later) fine-tunes it by hand. ---
     void attachVideo(const juce::File& videoFile, juce::int64 firstFrameEpochMs); // message thread, after stop
-    void dropVideo() { takeVideo = juce::File(); takeScreen = {}; }
+    void dropVideo() { takeVideo = juce::File(); takeScreen = {}; videoCuts.clear(); }
     // SCREEN BOX: the take's screen recording and when / where its box is shown (times = camera video time).
     // Attached after a video take (with attachVideo); setTakeScreen after the take = the box moved (no undo step).
     void setTakeScreen(const ampsurd::screen::Overlay& o) { takeScreen = o; }
@@ -166,6 +167,15 @@ public:
     {
         return ((double) audioStart - frame0TimelineSamples) / sr + offsetMs / 1000.0;
     }
+    // VIDEO TRACK (owner 2026-12-04): cuts in the video take (camera video time, see VideoEdit.h). Kept with the take,
+    // an undo step each; they are used when the video is saved (SAVE AS... MP4 VIDEO) and when it plays.
+    const std::vector<ampsurd::video::Cut>& getVideoCuts() const { return videoCuts; }
+    void setVideoCuts(std::vector<ampsurd::video::Cut> cuts); // message thread; normalised; an undo step when changed
+    // song time (seconds) <-> camera video time (seconds)
+    double videoTimeOfSong(double songSeconds) const { return songSeconds + videoAudioLeadSeconds(0); }
+    double songTimeOfVideo(double videoSeconds) const { return videoSeconds - videoAudioLeadSeconds(0); }
+    // the song position where video frame 0 is (seconds; can be < 0)
+    double videoStartSongSeconds() const { return songTimeOfVideo(0.0); }
     bool isRendering() const { return adoptedGeneration.load() != renderGeneration.load(); }
     juce::String getRenderError() const { return renderError; }
     juce::String renderNow();          // blocking (tests): waits for the composite
@@ -318,6 +328,7 @@ private:
     std::atomic<juce::int64> passWallMs { 0 }, passWallPos { 0 }; // wall clock (epoch ms) and song position when the pass started
     juce::File takeVideo;
     ampsurd::screen::Overlay takeScreen;
+    std::vector<ampsurd::video::Cut> videoCuts;
     double videoFrame0Timeline = 0.0;
     std::atomic<float> videoOffsetMs { 0.0f };
 
@@ -330,6 +341,7 @@ private:
         juce::File video;
         double videoFrame0 = 0.0;
         ampsurd::screen::Overlay screen;
+        std::vector<ampsurd::video::Cut> cuts;
     };
     std::vector<Snapshot> undoSnaps, redoSnaps;
     Snapshot snapshot() const;

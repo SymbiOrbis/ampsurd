@@ -665,7 +665,13 @@ void CameraView::paint(juce::Graphics& g)
     r.reduce(0, 8);
     g.setColour(line);
     g.drawRect(r);
-    if (preview == nullptr || message.isNotEmpty())
+    if (playingBack && !playingFile)
+    {
+        // the take plays: inside a picture-only cut it is black
+        g.setColour(juce::Colours::black);
+        g.fillRect(r.reduced(1));
+    }
+    else if (preview == nullptr || message.isNotEmpty())
     {
         g.setColour(textDim);
         g.setFont(Fonts::get().regular(13.0f));
@@ -757,6 +763,19 @@ void CameraView::refresh()
     if (playingBack && (playback == nullptr || (!playingFile && st != S::playing)
                         || (playback->getVideoDuration() > 0.0 && playback->getPlayPosition() >= playback->getVideoDuration() - 0.05)))
         stopPlayback();
+   #endif
+   #if JUCE_WINDOWS || JUCE_MAC
+    // VIDEO cuts while the take plays here: a part cut with the sound is skipped (picture and sound), a part cut
+    // without it is black (the video is hidden there)
+    if (playingBack && !playingFile && playback != nullptr)
+    {
+        const auto& cuts = player.getVideoCuts();
+        const double v = playback->getPlayPosition();
+        const int i = ampsurd::video::cutAt(cuts, v);
+        if (i >= 0 && cuts[(size_t) i].withSound) seekTo(cuts[(size_t) i].to, true);
+        const bool black = i >= 0 && !cuts[(size_t) i].withSound;
+        if (playback->isVisible() == black) { playback->setVisible(!black); repaint(); }
+    }
    #endif
     const juce::String playText = playingBack ? juce::String::charToString((juce::juce_wchar) 0x25A0) + " STOP"
                                               : juce::String::charToString((juce::juce_wchar) 0x25B6) + " PLAY";

@@ -2463,16 +2463,17 @@ void Timeline::updateScrollBar()
     scroll.setCurrentRange(viewStart, span, juce::dontSendNotification);
 }
 
-// BACKING, GUITAR (PLAYER 1), INPUT 2 (PLAYER 2): three lanes of the same height (each has its strip of knobs)
+// BACKING, GUITAR (PLAYER 1), INPUT 2 (PLAYER 2): three lanes of the same height (each has its strip of knobs);
+// the VIDEO lane (thinner) under them when the take has a video
 juce::Rectangle<int> Timeline::backingLane() const
 {
-    auto r = laneArea().withTrimmedTop(18);
+    auto r = laneArea().withTrimmedTop(18).withTrimmedBottom(videoLaneShown ? kVideoLaneH + 4 : 0);
     return r.removeFromTop((r.getHeight() - 8) / 3);
 }
 
 juce::Rectangle<int> Timeline::trackLane(int track) const
 {
-    auto r = laneArea().withTrimmedTop(18);
+    auto r = laneArea().withTrimmedTop(18).withTrimmedBottom(videoLaneShown ? kVideoLaneH + 4 : 0);
     const int h = (r.getHeight() - 8) / 3;
     r.removeFromTop(h + 4);
     if (track == 0) return r.removeFromTop(h);
@@ -2555,6 +2556,9 @@ Timeline::EdgeHit Timeline::hitEdge(juce::Point<int> p) const
 
 void Timeline::mouseMove(const juce::MouseEvent& e)
 {
+    const auto ch = hitCut(e.getPosition());
+    if (ch.index != cutHover.index || ch.start != cutHover.start) { cutHover = ch; repaint(); }
+    if (ch.index >= 0) { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
     const auto h = hitEdge(e.getPosition());
     const bool overName = nameArea(0).contains(e.getPosition()) || nameArea(1).contains(e.getPosition());
     if (h.clip != hover.clip || h.start != hover.start || h.track != hover.track)
@@ -2568,7 +2572,7 @@ void Timeline::mouseMove(const juce::MouseEvent& e)
 
 void Timeline::mouseExit(const juce::MouseEvent&)
 {
-    if (hover.clip >= 0) { hover = {}; repaint(); }
+    if (hover.clip >= 0 || cutHover.index >= 0) { hover = {}; cutHover = {}; repaint(); }
 }
 
 void Timeline::mouseDown(const juce::MouseEvent& e)
@@ -2581,6 +2585,30 @@ void Timeline::mouseDown(const juce::MouseEvent& e)
             if (!recording && onInputSource) onInputSource(t); // which interface input the track records
             return;
         }
+    // the VIDEO lane: cuts
+    if (videoLaneShown && videoLane().contains(e.getPosition()))
+    {
+        if (recording) return;
+        const double v = player.videoTimeOfSong(xToTime((float) e.x));
+        if (e.mods.isPopupMenu())
+        {
+            const int i = ampsurd::video::cutAt(player.getVideoCuts(), v);
+            if (i >= 0) cutMenu(i);
+            return;
+        }
+        const auto ch = hitCut(e.getPosition());
+        if (ch.index >= 0)
+        {
+            cutDrag = ch;
+            const auto& c = player.getVideoCuts()[(size_t) ch.index];
+            cutDragTime = ch.start ? c.from : c.to;
+            return;
+        }
+        selecting = true;
+        selFrom = selTo = std::max(0.0, xToTime((float) e.x));
+        repaint();
+        return;
+    }
     const auto h = hitEdge(e.getPosition());
     if (e.mods.isPopupMenu())
     {
@@ -2614,6 +2642,23 @@ void Timeline::mouseDown(const juce::MouseEvent& e)
 
 void Timeline::mouseDrag(const juce::MouseEvent& e)
 {
+    if (cutDrag.index >= 0)
+    {
+        const auto& cuts = player.getVideoCuts();
+        if (cutDrag.index >= (int) cuts.size()) { cutDrag = {}; return; }
+        const auto& c = cuts[(size_t) cutDrag.index];
+        const double v = player.videoTimeOfSong(xToTime((float) e.x));
+        cutDragTime = cutDrag.start ? juce::jlimit(0.0, c.to - ampsurd::video::kMinCutSeconds, v)
+                                    : std::max(c.from + ampsurd::video::kMinCutSeconds, v);
+        repaint();
+        return;
+    }
+    if (selecting)
+    {
+        selTo = std::max(0.0, xToTime((float) e.x));
+        repaint();
+        return;
+    }
     if (drag.clip < 0) return;
     const auto& clips = player.getClips(drag.track);
     if (drag.clip >= (int) clips.size()) { drag = {}; return; }
@@ -2626,8 +2671,31 @@ void Timeline::mouseDrag(const juce::MouseEvent& e)
     repaint();
 }
 
-void Timeline::mouseUp(const juce::MouseEvent&)
+void Timeline::mouseUp(const juce::MouseEvent& e)
 {
+    if (cutDrag.index >= 0)
+    {
+        auto cuts = player.getVideoCuts();
+        if (cutDrag.index < (int) cuts.size())
+        {
+            (cutDrag.start ? cuts[(size_t) cutDrag.index].from : cuts[(size_t) cutDrag.index].to) = cutDragTime;
+            applyCuts(cuts, "Cut moved");
+        }
+        cutDrag = {};
+        repaint();
+        return;
+    }
+    if (selecting)
+    {
+        selecting = false;
+        const double a = std::min(selFrom, selTo), b = std::max(selFrom, selTo);
+        if (std::abs(e.getDistanceFromDragStartX()) < 4 || b - a < ampsurd::video::kMinCutSeconds)
+            player.setPositionSeconds(selFrom); // a click: go there
+        else
+            videoRangeMenu(a, b);
+        repaint();
+        return;
+    }
     if (drag.clip < 0) return;
     const auto& clips = player.getClips(drag.track);
     if (drag.clip < (int) clips.size())
@@ -2638,6 +2706,74 @@ void Timeline::mouseUp(const juce::MouseEvent&)
     }
     drag = {};
     repaint();
+}
+
+// ---- the VIDEO lane ----
+void Timeline::updateVideoLane()
+{
+    const bool want = player.takeHasVideo();
+    if (want == videoLaneShown) return;
+    videoLaneShown = want;
+    selecting = false;
+    cutDrag = cutHover = {};
+    resized();
+    if (auto* p = getParentComponent()) p->resized(); // the strips' knobs / buttons the panel places (VOL, LOAD, LISTEN)
+    repaint();
+}
+
+Timeline::CutHit Timeline::hitCut(juce::Point<int> p) const
+{
+    if (!videoLaneShown || !videoLane().expanded(0, 1).contains(p)) return {};
+    const auto& cuts = player.getVideoCuts();
+    for (int i = (int) cuts.size() - 1; i >= 0; --i)
+    {
+        if (std::abs(timeToX(player.songTimeOfVideo(cuts[(size_t) i].from)) - (float) p.x) <= 5.0f) return { i, true };
+        if (std::abs(timeToX(player.songTimeOfVideo(cuts[(size_t) i].to)) - (float) p.x) <= 5.0f) return { i, false };
+    }
+    return {};
+}
+
+void Timeline::applyCuts(std::vector<ampsurd::video::Cut> cuts, const juce::String& what)
+{
+    player.setVideoCuts(std::move(cuts));
+    if (onVideoEdited) onVideoEdited(what);
+    repaint();
+}
+
+void Timeline::videoRangeMenu(double fromSong, double toSong)
+{
+    const double a = std::max(0.0, player.videoTimeOfSong(fromSong)), b = player.videoTimeOfSong(toSong);
+    if (b - a < ampsurd::video::kMinCutSeconds) return;
+    const auto len = juce::String(b - a, b - a < 10.0 ? 2 : 1) + " s";
+    juce::PopupMenu m;
+    m.addSectionHeader("VIDEO: " + clock(fromSong) + " - " + clock(toSong) + " (" + len + ")");
+    m.addItem(1, "Cut picture + sound (the video gets shorter)");
+    m.addItem(2, "Cut picture only (black there, the sound goes on)");
+    m.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [sp = juce::Component::SafePointer<Timeline>(this), a, b, len](int r) {
+        if (sp == nullptr || r <= 0) return;
+        auto cuts = sp->player.getVideoCuts();
+        cuts.push_back({ a, b, r == 1 });
+        sp->applyCuts(cuts, (r == 1 ? "Cut " + len + " of picture + sound" : "Cut " + len + " of picture (black, the sound goes on)"));
+    });
+}
+
+void Timeline::cutMenu(int index)
+{
+    const auto& cuts = player.getVideoCuts();
+    if (index < 0 || index >= (int) cuts.size()) return;
+    const auto c = cuts[(size_t) index];
+    juce::PopupMenu m;
+    m.addSectionHeader(juce::String(c.withSound ? "CUT (picture + sound): " : "CUT (picture only): ") + juce::String(c.length(), 2) + " s");
+    m.addItem(1, "Remove this cut");
+    m.addItem(2, c.withSound ? "Change to picture only (the sound stays)" : "Change to picture + sound");
+    m.showMenuAsync(juce::PopupMenu::Options().withMousePosition(), [sp = juce::Component::SafePointer<Timeline>(this), c](int r) {
+        if (sp == nullptr || r <= 0) return;
+        auto list = sp->player.getVideoCuts();
+        const auto it = std::find(list.begin(), list.end(), c);
+        if (it == list.end()) return;
+        if (r == 1) { list.erase(it); sp->applyCuts(list, "Cut removed"); }
+        else { it->withSound = !it->withSound; sp->applyCuts(list, it->withSound ? "Cut: now picture + sound" : "Cut: now picture only"); }
+    });
 }
 
 void Timeline::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
@@ -2845,6 +2981,107 @@ void Timeline::paint(juce::Graphics& g)
         g.drawText(player.getRenderError(), trackLane(1).reduced(8, 2), juce::Justification::bottomRight, false);
     }
 
+    // the VIDEO lane: the take's picture (camera files), its cuts, the part being chosen
+    if (videoLaneShown)
+    {
+        const auto vl = videoLane();
+        {
+            // its strip: the name and what to do
+            auto sa = juce::Rectangle<int>(4, vl.getY(), kLabelW - 8, vl.getHeight());
+            g.setFont(Fonts::get().semibold(10.5f));
+            g.setColour(text);
+            g.drawText("VIDEO", sa.removeFromLeft(88), juce::Justification::centredLeft, false);
+            g.setFont(Fonts::get().regular(9.5f));
+            g.setColour(textFaint);
+            g.drawFittedText("drag across it = cut", sa, juce::Justification::centredLeft, 1, 0.85f);
+        }
+        g.setColour(line);
+        g.drawRect(vl, 1);
+        const double vs = player.videoStartSongSeconds(), ve = std::max(vs, player.getLengthSeconds());
+        const double a = std::max(v0, vs), b = std::min(v1, ve);
+        const float top = (float) vl.getY() + 2.0f, hgt = (float) vl.getHeight() - 4.0f;
+        if (b > a)
+        {
+            // the picture: a film strip
+            const float x0 = timeToX(a), x1 = timeToX(b);
+            g.setColour(raised);
+            g.fillRect(juce::Rectangle<float>(x0, top, x1 - x0, hgt));
+            g.setColour(grid);
+            for (float x = x0 + 3.0f; x < x1 - 3.0f; x += 9.0f)
+            {
+                g.fillRect(juce::Rectangle<float>(x, top + 2.0f, 4.0f, 3.0f));
+                g.fillRect(juce::Rectangle<float>(x, top + hgt - 5.0f, 4.0f, 3.0f));
+            }
+            if (player.getVideoCuts().empty() && !selecting && x1 - x0 > 300.0f)
+            {
+                g.setColour(textFaint);
+                g.setFont(Fonts::get().regular(10.0f));
+                g.drawText("drag across the video to cut a part out - right-click a cut to change or remove it",
+                           juce::Rectangle<float>(x0 + 60.0f, top, x1 - x0 - 70.0f, hgt), juce::Justification::centredLeft, true);
+            }
+        }
+        // the cameras (switched during the take)
+        const auto& parts = player.getTakeScreen().cameraParts;
+        g.setFont(Fonts::get().semibold(9.5f));
+        for (size_t i = 0; i <= parts.size() && !parts.empty(); ++i)
+        {
+            const double t = player.songTimeOfVideo(i == 0 ? 0.0 : parts[i - 1].start);
+            const float x = timeToX(t);
+            if (x < (float) lanes.getX() - 60.0f || x > (float) lanes.getRight()) continue;
+            g.setColour(textDim);
+            if (i > 0) g.drawLine(x, top, x, top + hgt, 1.5f);
+            g.drawText("CAM " + juce::String((int) i + 1), juce::Rectangle<float>(std::max(x, (float) lanes.getX()) + 4.0f, top, 50.0f, hgt),
+                       juce::Justification::centredLeft, false);
+        }
+        // the cuts
+        const auto& cuts = player.getVideoCuts();
+        for (int i = 0; i < (int) cuts.size(); ++i)
+        {
+            double from = cuts[(size_t) i].from, to = cuts[(size_t) i].to;
+            if (cutDrag.index == i) (cutDrag.start ? from : to) = cutDragTime;
+            const double sf = player.songTimeOfVideo(from), st2 = player.songTimeOfVideo(to);
+            if (st2 < v0 || sf > v1) continue;
+            const float x0 = std::max(timeToX(sf), (float) lanes.getX()), x1 = std::min(timeToX(st2), (float) lanes.getRight());
+            const bool snd = cuts[(size_t) i].withSound;
+            const auto r = juce::Rectangle<float>(x0, top, std::max(1.0f, x1 - x0), hgt);
+            g.setColour(snd ? accent.withAlpha(0.75f) : juce::Colours::black);
+            g.fillRect(r);
+            g.setColour(snd ? accent : textFaint);
+            g.drawRect(r, 1.0f);
+            if (x1 - x0 > 44.0f)
+            {
+                g.setColour(text);
+                g.setFont(Fonts::get().semibold(9.5f));
+                g.drawText(snd ? "CUT" : "BLACK", r.reduced(4.0f, 0.0f), juce::Justification::centred, false);
+            }
+            for (int e2 = 0; e2 < 2; ++e2)
+            {
+                const bool isStart = e2 == 0;
+                const float x = timeToX(isStart ? sf : st2);
+                if (x < (float) lanes.getX() || x > (float) lanes.getRight()) continue;
+                const bool hot = (cutHover.index == i && cutHover.start == isStart) || (cutDrag.index == i && cutDrag.start == isStart);
+                g.setColour(hot ? text : textDim);
+                g.drawLine(x, (float) vl.getY(), x, (float) vl.getBottom(), hot ? 2.0f : 1.0f);
+            }
+        }
+        if (cutDrag.index >= 0)
+        {
+            g.setColour(text);
+            g.setFont(Fonts::get().regular(11.0f));
+            const double t = player.songTimeOfVideo(cutDragTime);
+            g.drawText(clock(t), juce::Rectangle<float>(timeToX(t) + 6.0f, (float) vl.getY() - 14.0f, 80.0f, 13.0f), juce::Justification::centredLeft, false);
+        }
+        if (selecting && std::abs(selTo - selFrom) > 0.0)
+        {
+            const float x0 = std::max(timeToX(std::min(selFrom, selTo)), (float) lanes.getX());
+            const float x1 = std::min(timeToX(std::max(selFrom, selTo)), (float) lanes.getRight());
+            g.setColour(text.withAlpha(0.18f));
+            g.fillRect(juce::Rectangle<float>(x0, (float) vl.getY(), x1 - x0, (float) vl.getHeight()));
+            g.setColour(text);
+            g.drawRect(juce::Rectangle<float>(x0, (float) vl.getY(), x1 - x0, (float) vl.getHeight()), 1.0f);
+        }
+    }
+
     // playhead
     const float px = timeToX(player.getPositionSeconds());
     if (px >= (float) lanes.getX() && px <= (float) lanes.getRight())
@@ -2921,6 +3158,11 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
         if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
         player.clearTake(t);
         setStatus(juce::String(t == 0 ? "Guitar" : "INPUT 2") + " track deleted (Ctrl+Z brings it back).");
+    };
+    timeline.onVideoEdited = [this](const juce::String& what) {
+        savedTakeVideo = juce::File(); // the saved MP4 has no such cut: a new video take must not throw this one away unasked
+        setStatus(what + " (Ctrl+Z takes it back). PLAY skips the cuts; SAVE AS... with MP4 VIDEO saves the video with them.");
+        proc.getEventLog().add("Video", what);
     };
     timeline.onArm = [this](int t) { armPressed(t); };
     timeline.onInputSource = [this](int t) { if (t == 1) chooseInput2(false); else chooseGuitarInput(); };
@@ -3301,6 +3543,15 @@ void PlayerPanel::refresh()
     if (!backVol.isMouseButtonDown() && std::abs(backVol.getValue() - player.getBackingGainDb()) > 0.05)
         backVol.setValue(player.getBackingGainDb(), juce::dontSendNotification);
     timeline.refreshDeleteBoxes(rec);
+    timeline.updateVideoLane();
+    // VIDEO cuts while playing: a part cut with the sound is skipped (the camera window does it itself while it plays the take)
+    if (st == S::playing && player.takeHasVideo() && !player.getVideoCuts().empty()
+        && !(cameraWindow != nullptr && cameraWindow->view().isPlayingTake()))
+    {
+        const auto& cuts = player.getVideoCuts();
+        const int i = ampsurd::video::cutAt(cuts, player.videoTimeOfSong(player.getPositionSeconds()));
+        if (i >= 0 && cuts[(size_t) i].withSound) player.setPositionSeconds(player.songTimeOfVideo(cuts[(size_t) i].to));
+    }
     backLevel = std::max(player.getAndResetBackingPeak(), backLevel * 0.85f);
     takeLevel = std::max(player.getAndResetTakePeak(0), takeLevel * 0.85f);
     {
@@ -3840,6 +4091,7 @@ void PlayerPanel::saveVideo()
     const double sr = player.getSampleRate();
     const auto video = player.getTakeVideo();
     const auto screen = player.getTakeScreen(); // SCREEN BOX (when it was shown during the take)
+    const auto cuts = player.getVideoCuts();    // VIDEO TRACK cuts
     videoMixing = true;
     ++videoSavesRunning;
     videosBeingSaved.add(video);
@@ -3856,12 +4108,20 @@ void PlayerPanel::saveVideo()
     // the sound is rendered here too, in the background: a long song must not freeze the window. Once the sound
     // is mixed (seconds), REC may start a new take; the MP4 is made from the copy, at low priority so a new take
     // keeps the CPU it needs
-    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, sr, f, prog, log] {
+    if (!cuts.empty())
+    {
+        juce::String list;
+        for (const auto& c : cuts)
+            list << (list.isEmpty() ? "" : ", ") << juce::String(c.from, 2) << "-" << juce::String(c.to, 2) << " s" << (c.withSound ? " (with sound)" : " (picture only)");
+        log->add("Video", "Saving " + f.getFileName() + " with " + juce::String((int) cuts.size()) + " cut(s): " + list);
+    }
+    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, cuts, sr, f, prog, log] {
         const double t0 = juce::Time::getMillisecondCounterHiRes();
         juce::AudioBuffer<float> mix;
         int start = 0;
         auto e = pl->renderMix(withBacking, mix, start);
-        const double lead = pl->videoAudioLeadSeconds(start);
+        double lead = pl->videoAudioLeadSeconds(start);
+        if (e.isEmpty()) ampsurd::video::cutAudio(cuts, mix, sr, lead); // the parts cut with the sound
         log->add("Video", e.isEmpty() ? "Saving " + f.getFileName() + ": sound mixed in " + juce::String((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1)
                                             + " s, making the MP4"
                                       : "Saving " + f.getFileName() + ": the sound could not be mixed: " + e);
@@ -3875,7 +4135,7 @@ void PlayerPanel::saveVideo()
                 prog->store(p);
                 const int tenth = (int) (p * 10.0f);
                 if (tenth > lastLogged && tenth < 10) { lastLogged = tenth; log->add("Video", "Saving " + f.getFileName() + ": " + juce::String(tenth * 10) + " %"); }
-            }, &screen);
+            }, &screen, &cuts);
         const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
         log->add("Video", e.isEmpty() && f.existsAsFile()
                               ? "Saved " + f.getFileName() + " (" + juce::String(f.getSize() / (1024 * 1024)) + " MB) in " + juce::String((int) took / 60) + ":"

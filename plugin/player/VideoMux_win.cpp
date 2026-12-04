@@ -172,8 +172,11 @@ struct ScreenReader
 } // namespace
 
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
-                           const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay)
+                           const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay,
+                           const std::vector<ampsurd::video::Cut>* cutList)
 {
+    // CUTS (VIDEO TRACK): frames cut with the sound are left out (the rest moves up), picture-only cuts are black
+    const std::vector<ampsurd::video::Cut> cuts = cutList != nullptr ? *cutList : std::vector<ampsurd::video::Cut> {};
     ComScope com;
     MfScope mf;
     if (FAILED(mf.hr)) return failed("Starting Media Foundation", mf.hr);
@@ -253,7 +256,7 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             if (pr->duration > 0) duration = std::max(duration, (LONGLONG) (cp.start * 1.0e7) + pr->duration);
             later.push_back(std::move(pr));
         }
-    std::vector<uint8_t> partPic, canvas;
+    std::vector<uint8_t> partPic, canvas, blackPic;
 
     // 2. the MP4 writer: H.264 + AAC
     out.deleteFile();
@@ -317,7 +320,8 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
         juce::LagrangeInterpolator li;
         li.process(ratio, audio.getReadPointer(juce::jmin(c, audio.getNumChannels() - 1)), rs.getWritePointer(c), resampledLen);
     }
-    const LONGLONG totalFrames = duration > 0 ? duration * (LONGLONG) kAudioRate / 10000000LL
+    const LONGLONG outDuration = duration > 0 ? (LONGLONG) (ampsurd::video::outputTime(cuts, (double) duration / 1.0e7) * 1.0e7) : 0;
+    const LONGLONG totalFrames = outDuration > 0 ? outDuration * (LONGLONG) kAudioRate / 10000000LL
                                               : (LONGLONG) resampledLen + (LONGLONG) (audioLeadSeconds * kAudioRate);
     const LONGLONG leadFrames = (LONGLONG) std::llround(audioLeadSeconds * kAudioRate);
     LONGLONG audioDone = 0;
@@ -421,7 +425,35 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
         if (part < later.size() && t >= partStart(part + 1)) { part = part + 1; continue; }
         if (t <= lastT) continue;
         lastT = t;
-        if (screen != nullptr)
+        const auto fate = ampsurd::video::fateAt(cuts, (double) t / 1.0e7);
+        if (fate == ampsurd::video::Fate::drop)
+        {
+            if (progress && duration > 0) progress((float) juce::jlimit(0.0, 1.0, (double) t / (double) duration));
+            continue;
+        }
+        if (fate == ampsurd::video::Fate::black)
+        {
+            // a black picture at the saved video's size (NV12: Y 16, UV 128)
+            if (blackPic.empty())
+            {
+                blackPic.assign((size_t) ow * oh, 16);
+                blackPic.resize((size_t) ow * oh * 3 / 2, 128);
+            }
+            ComPtr<IMFMediaBuffer> nb;
+            if (FAILED(MFCreateMemoryBuffer((DWORD) blackPic.size(), &nb))) continue;
+            BYTE* d = nullptr;
+            nb->Lock(&d, nullptr, nullptr);
+            memcpy(d, blackPic.data(), blackPic.size());
+            nb->Unlock();
+            nb->SetCurrentLength((DWORD) blackPic.size());
+            ComPtr<IMFSample> ns;
+            MFCreateSample(&ns);
+            ns->AddBuffer(nb.Get());
+            LONGLONG dur = 0;
+            if (SUCCEEDED(s->GetSampleDuration(&dur))) ns->SetSampleDuration(dur);
+            s = ns;
+        }
+        else if (screen != nullptr)
         {
             const double tc = (double) t / 1.0e7;
             const auto key = ampsurd::screen::boxAt(overlay->keys, tc);
@@ -463,8 +495,9 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
                                                      screen->h, scratch))
                 replaceWith(composed);
         }
-        s->SetSampleTime(t);
-        hr = writeAudioUntil(t + 5000000LL);
+        const LONGLONG outT = cuts.empty() ? t : (LONGLONG) (ampsurd::video::outputTime(cuts, (double) t / 1.0e7) * 1.0e7);
+        s->SetSampleTime(outT);
+        hr = writeAudioUntil(outT + 5000000LL);
         if (FAILED(hr)) return failed("Writing the sound", hr);
         hr = writer->WriteSample(vStream, s.Get());
         if (FAILED(hr)) return failed("Writing a picture frame", hr);

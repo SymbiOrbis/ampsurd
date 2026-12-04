@@ -671,6 +671,9 @@ public:
     std::function<void(int track)> onInputSource;        // a track's name was clicked: choose its interface input
     std::function<juce::String(int track)> inputSourceName; // the interface input a track records ("" = none chosen)
     std::function<float(int lane)> meterLevel; // 0 backing, 1 + track: the level (gain) for the strip's meter
+    // VIDEO lane (owner 2026-12-04): shown under the tracks when the take has a video. Drag across it = choose a part
+    // to cut (picture + sound, or picture only); drag a cut's edges; right-click a cut = remove / change it.
+    std::function<void(const juce::String&)> onVideoEdited; // a cut was made / changed / removed (the status text)
     // the strip left of each track (owner 2026-11-12: knobs on every track): lane 0 = BACKING, 1 + track;
     // columns: 0 name / input, 1 VOL knob, 2 PAN knob, 3 meter, 4 button (LOAD / LISTEN), 5 ARM, 6 delete
     juce::Rectangle<int> stripCell(int lane, int column) const;
@@ -724,6 +727,21 @@ private:
     bool fitted = false;
     EdgeHit hover, drag;
     double dragTime = 0.0;
+    // the VIDEO lane
+    static constexpr int kVideoLaneH = 22; // thin: the three audio lanes keep most of the room
+    bool videoLaneShown = false;
+    juce::Rectangle<int> videoLane() const { return laneArea().removeFromBottom(kVideoLaneH); }
+    struct CutHit { int index = -1; bool start = true; };
+    CutHit hitCut(juce::Point<int>) const;
+    CutHit cutHover, cutDrag;
+    double cutDragTime = 0.0;          // video time of the dragged edge
+    bool selecting = false;
+    double selFrom = 0.0, selTo = 0.0; // the part being chosen (song seconds)
+    void videoRangeMenu(double fromSong, double toSong);
+    void cutMenu(int index);
+    void applyCuts(std::vector<ampsurd::video::Cut> cuts, const juce::String& what);
+public:
+    void updateVideoLane(); // ~30 Hz from the panel: the lane appears / goes with the take's video
 };
 
 class PlayerPanel final : public juce::Component
