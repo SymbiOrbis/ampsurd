@@ -21,7 +21,12 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- Player: a VIDEO lane under the tracks when the take has a video. Drag across it to cut a part out - picture and
+  sound (the video gets shorter) or the picture only (black, the sound goes on). Drag a cut's edges to move them,
+  right-click a cut to remove or change it, Ctrl+Z undoes. PLAY skips the cuts; SAVE AS... with MP4 VIDEO saves the
+  video with them.
+- Camera window: IN SCREEN REC switch (off by default). On = the camera window is seen in screen recordings
+  (AMPSURD's SCREEN, and on Windows also OBS and other recorders).
 
 ## AMPSURD 0.9.34 (beta)
 

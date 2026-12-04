@@ -84,6 +84,11 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k6. VIDEO editing in the player (owner 2026-12-04) — PHASE 1 IMPLEMENTED 2026-12-04, awaiting test on Windows / Mac
+Phase 1: a VIDEO lane with cuts (picture + sound or picture only), undo, PLAY skips them, MP4 export with them; IN
+SCREEN REC switch for the camera window. Phase 2: video punch-in (re-film a part). Phase 3 (optional): frame
+thumbnails, two cameras at once with cuts chosen afterwards, a phone video lined up by its sound.
+
 ## 3k5. ENHANCE (owner 2026-12-02) — IMPLEMENTED 2026-12-02, awaiting a listening test
 Quick help for a dull tone, a button next to DOUBLER: SPARKLE (exciter + air), PICK (attack), MUD (dynamic low-mid cut),
 all on with one button, each can be switched off; AMOUNT. docs/ENHANCE.md.

@@ -6,6 +6,33 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-04 — Session 6d: VIDEO lane (cuts) + IN SCREEN REC - Claude (Opus 5.5)
+
+- Owner: basic video editing in the player - a video track, cut parts out (the user chooses: picture + sound, or
+  picture only), export. Phase 1 implemented (branch wip/video-track):
+  - plugin/player/VideoEdit.h/.cpp (new, platform-independent): cuts in camera video time; normalise (same kind
+    joined, a picture + sound cut wins over a picture-only one), frame fate (keep / black / drop), saved time,
+    cutAudio (the sound's parts cut out with 5 ms fades, new start).
+  - PlayerRecorder: the take's cuts (setVideoCuts = one undo step; gone with the video), song <-> video time.
+  - Timeline: a thin VIDEO lane under the tracks when the take has a video (film strip, CAM 1 / CAM 2 where the
+    camera was switched). Drag across it = a menu: "Cut picture + sound" / "Cut picture only (black)". Drag a cut's
+    edges; right-click a cut = remove / change its kind. Ctrl+Z undoes.
+  - PLAY skips picture + sound cuts (in the player and in the camera window, which shows black in picture-only cuts).
+  - SAVE AS... MP4 VIDEO applies the cuts: VideoMux_win (frames dropped / black, re-timed, sound cut) and
+    VideoMux_mac (the same in the compose pass, which now also runs when there are cuts only). The log lists the cuts.
+- Owner: the camera window should be recordable by screen recorders, the user decides (off by default). IN SCREEN REC
+  switch on the CAMERA row (remembered): off = the window (and the box) left out of screen recordings while a SCREEN
+  is chosen (as before); on = included (Windows: SetWindowDisplayAffinity NONE - also OBS etc. see it; macOS: taken
+  out of AMPSURD's own capture filter).
+- Tests (Linux): recorder_test VIDEO CUTS arithmetic + on the take (undo / redo / no step when unchanged) PASS;
+  ui_snapshot VIDEO LANE (19v) + IN SCREEN REC PASS. Windows / macOS: CI build; real video export with cuts NOT yet
+  tried on a real camera file - owner test needed.
+- Not in phase 1: frame thumbnails in the lane, moving a camera switch point (only ~1 s of overlap is recorded),
+  video punch-in (phase 2), two cameras at once / phone video synced by sound (phase 3). Cuts apply to the saved
+  video only, not to audio exports.
+
+---
+
 ## 2026-12-03 — Release 0.9.34 - Claude (Opus 5.5)
 
 - Owner: "please publish the version with the EQ presets" - 0.9.34 published (seven factory EQ presets). Windows files to be
