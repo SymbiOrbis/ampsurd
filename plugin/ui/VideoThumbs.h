@@ -36,4 +36,27 @@ private:
     std::map<juce::String, bool> asked;
     std::map<juce::String, std::unique_ptr<ampsurd::video::FrameGrabber>> grabbers; // (background thread only)
 };
+
+// One large picture of a video at a time (the video editor's picture while it stands still, owner 2026-12-05): the
+// newest wish wins, older ones that were not made yet are dropped. onReady (message thread) gets the picture, the
+// file and the time it was asked for (invalid picture = none there).
+class StillFrames final : private juce::Thread, private juce::AsyncUpdater
+{
+public:
+    StillFrames();
+    ~StillFrames() override;
+    void request(const juce::File& file, double t, int maxW, int maxH);
+    std::function<void(const juce::Image&, const juce::File&, double t)> onReady;
+
+private:
+    void run() override;
+    void handleAsyncUpdate() override;
+    juce::CriticalSection lock;
+    bool pending = false;
+    juce::File wantFile, doneFile;
+    double wantT = 0.0, doneT = 0.0;
+    int wantW = 0, wantH = 0;
+    juce::Image doneImage;
+    std::map<juce::String, std::unique_ptr<ampsurd::video::FrameGrabber>> grabbers; // (background thread only)
+};
 } // namespace ampsurd::ui

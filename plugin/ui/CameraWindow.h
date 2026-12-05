@@ -16,6 +16,7 @@
 #include "../player/ScreenOverlay.h"
 #include "../player/VideoCapture.h"
 #include "Theme.h"
+#include "VideoEditor.h"
 
 namespace ampsurd::ui
 {
@@ -98,8 +99,25 @@ public:
     // CAMERA 2 (phase 3, owner 2026-12-04): a second camera that films with the first one during a video take; its
     // picture is shown next to the first one. The player panel owns it (and records with it).
     void setSecondCamera(VideoCapture* c);
+    // RECORD / EDIT (owner 2026-12-05): EDIT = the video editor (VideoEditor) for the take, everything with buttons
+    void setTab(int t);                         // 0 RECORD, 1 EDIT
+    int getTab() const { return tab; }
+    void openEditor(double videoSeconds);       // EDIT at that place (the player's EDIT VIDEO button)
+    void refilmDone();                          // a RE-FILM started from EDIT ended: back to EDIT
+    VideoEditor& getEditor() { return *editor; }
+    // the player panel does these for the editor
+    std::function<bool(double from, double to, bool withSound)> onEditRefilm; // true = it started
+    std::function<void(double from, double to)> onEditAddVideo;
+    std::function<void()> onEditSave, onUndo, onRedo;
+    std::function<bool()> canUndo, canRedo, canSave;
 
 private:
+    int tab = 0;
+    bool returnToEdit = false;
+    juce::TextButton recordTab { "RECORD" }, editTab { "EDIT" };
+    std::unique_ptr<VideoEditor> editor;
+    juce::Rectangle<int> playArea() const;      // where the take's video plays (RECORD: the preview, EDIT: the editor's picture)
+    juce::String windowTitle() const { return tab == 1 ? "AMPSURD - Video editor" : "AMPSURD - Camera"; }
     VideoCapture* camera2 = nullptr;
     juce::ComboBox camera2Box;           // 1 = off, 2 + i = camera i
     std::unique_ptr<juce::Component> preview2;

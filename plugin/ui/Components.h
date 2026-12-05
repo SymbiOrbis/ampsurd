@@ -718,6 +718,7 @@ private:
     juce::Rectangle<int> trackLane(int track) const; // 0 GUITAR, 1 INPUT 2
     juce::Rectangle<int> nameArea(int track) const;  // the track's name in the left column (INPUT 2: click = choose the input)
     void clampView();
+    juce::Rectangle<int> clipRemoveBox(int track, int clip) const; // the X that removes a correction (empty: too narrow)
 
     PlayerRecorder& player;
     juce::ScrollBar scroll { false }; // wide horizontal bar under the tracks: drag to move along the song
@@ -819,6 +820,7 @@ private:
     int input2Check = 0;               // the INPUT 2 device input is checked about once a second
     // VIDEO takes (camera in its own window)
     juce::TextButton videoButton { "VIDEO" };
+    juce::TextButton editVideoButton { "EDIT VIDEO" }; // the video editor (camera window, EDIT tab)
     VideoCapture camera;
     VideoCapture camera2; // CAMERA 2 (phase 3): films with the first camera; on the VIDEO lane "Show CAM 2 here"
     // RE-FILM (video punch-in, phase 2): the take plays from 3 s before the part, the camera films it again

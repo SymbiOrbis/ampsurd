@@ -2613,6 +2613,18 @@ void Timeline::mouseDown(const juce::MouseEvent& e)
         repaint();
         return;
     }
+    if (!e.mods.isPopupMenu() && !recording)
+        for (int tr = 0; tr < kTracks; ++tr)
+        {
+            const auto& clips = player.getClips(tr);
+            for (int i = (int) clips.size() - 1; i >= 1; --i)
+                if (clipRemoveBox(tr, i).contains(e.getPosition()))
+                {
+                    player.removeClip(i, tr); // UNDO brings it back
+                    repaint();
+                    return;
+                }
+        }
     const auto h = hitEdge(e.getPosition());
     if (e.mods.isPopupMenu())
     {
@@ -2710,6 +2722,19 @@ void Timeline::mouseUp(const juce::MouseEvent& e)
     }
     drag = {};
     repaint();
+}
+
+juce::Rectangle<int> Timeline::clipRemoveBox(int track, int clip) const
+{
+    const auto& clips = player.getClips(track);
+    if (clip < 1 || clip >= (int) clips.size()) return {};
+    const double sr = player.getSampleRate();
+    const auto lanes = laneArea();
+    const auto glane = trackLane(track);
+    const auto& c = clips[(size_t) clip];
+    const float x0 = std::max(timeToX((double) c.in / sr), (float) lanes.getX()), x1 = std::min(timeToX((double) c.out / sr), (float) lanes.getRight());
+    if (x1 - x0 < 44.0f) return {};
+    return { (int) x1 - 19, glane.getY() + 6, 13, 13 };
 }
 
 // ---- the VIDEO lane ----
@@ -3042,6 +3067,21 @@ void Timeline::paint(juce::Graphics& g)
                 g.setFont(Fonts::get().semibold(10.0f));
                 g.drawText(juce::String(i + 1), juce::Rectangle<float>(x0 + 10.0f, (float) glane.getY() + 3.0f, 30.0f, 12.0f), juce::Justification::centredLeft, false);
             }
+            // a button to remove the correction (owner 2026-12-05: buttons instead of the right-click menu)
+            if (correction && !recording)
+            {
+                const auto xb = clipRemoveBox(t, i);
+                if (!xb.isEmpty())
+                {
+                    g.setColour(raised);
+                    g.fillRect(xb);
+                    g.setColour(textDim);
+                    g.drawRect(xb, 1);
+                    const auto xr = xb.reduced(3).toFloat();
+                    g.drawLine(xr.getX(), xr.getY(), xr.getRight(), xr.getBottom(), 1.4f);
+                    g.drawLine(xr.getRight(), xr.getY(), xr.getX(), xr.getBottom(), 1.4f);
+                }
+            }
         }
         if (drag.clip >= 0 && drag.track == t)
         {
@@ -3096,7 +3136,7 @@ void Timeline::paint(juce::Graphics& g)
             g.drawText("VIDEO", sa.removeFromLeft(88), juce::Justification::centredLeft, false);
             g.setFont(Fonts::get().regular(9.5f));
             g.setColour(textFaint);
-            g.drawFittedText("drag across it: cut, RE-FILM, other picture", sa, juce::Justification::centredLeft, 2, 0.85f);
+            g.drawFittedText("EDIT VIDEO (above) opens the editor", sa, juce::Justification::centredLeft, 2, 0.85f);
         }
         g.setColour(line);
         g.drawRect(vl, 1);
@@ -3290,6 +3330,20 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     pauseButton.onClick = [this] { player.pause(); };
     stopButton.onClick = [this] { if (videoRecording) recordPressed(); else player.stop(); }; // a video take: stopped and saved at once
     recButton.onClick = [this] { recordPressed(); };
+    addAndMakeVisible(editVideoButton);
+    editVideoButton.setWantsKeyboardFocus(false);
+    editVideoButton.setTooltip("EDIT VIDEO: opens the video editor (the camera window's EDIT tab) at the playhead - cut parts out, re-film "
+                               "them, show another picture, save the MP4. All with buttons");
+    editVideoButton.onClick = [this] {
+        if (!player.takeHasVideo()) { setStatus("No video take yet: switch VIDEO on and record one."); return; }
+        const double v = player.videoTimeOfSong(player.getPositionSeconds());
+        if (cameraWindow == nullptr) setVideo(true);
+        if (cameraWindow != nullptr)
+        {
+            cameraWindow->view().openEditor(v);
+            cameraWindow->toFront(true);
+        }
+    };
     addAndMakeVisible(videoButton);
     videoButton.setClickingTogglesState(true);
     videoButton.setWantsKeyboardFocus(false);
@@ -3527,6 +3581,8 @@ void PlayerPanel::resized()
     }
     videoButton.setBounds(transport.removeFromLeft(64));
     transport.removeFromLeft(6);
+    editVideoButton.setBounds(transport.removeFromLeft(96));
+    transport.removeFromLeft(6);
     transport.removeFromLeft(14);
     transport.removeFromLeft(14);
     fitButton.setBounds(transport.removeFromRight(52));
@@ -3702,6 +3758,7 @@ void PlayerPanel::refresh()
     if (videoButton.getToggleState())
         recButton.setButtonText(st == S::recording || st == S::pausedRec ? "STOP REC" : replaceArmedAt > 0.0 ? "REPLACE?" : "REC");
     videoButton.setEnabled(VideoCapture::isSupported() && !videoRecording);
+    editVideoButton.setEnabled(VideoCapture::isSupported() && player.takeHasVideo() && !videoRecording && !refilm.active);
     const bool busy = player.isBusy();
     for (auto* b : { &saveButton, &bounceButton })
         b->setEnabled(!busy && !rec && player.hasAnyTake() && !player.isRendering());
@@ -3800,6 +3857,18 @@ void PlayerPanel::setVideo(bool on)
         v.hasSavedFile = [this] { return lastSavedVideo.existsAsFile(); };
         v.replaceArmed = [this] { return replaceArmedAt > 0.0 && juce::Time::getMillisecondCounterHiRes() - replaceArmedAt < 3000.0; };
         v.setSoundChoice(contentBox.getSelectedId());
+        // the video editor (EDIT tab, owner 2026-12-05)
+        v.onEditRefilm = [this](double a, double b, bool ws) { startRefilm(a, b, ws); return refilm.active; };
+        v.onEditAddVideo = [this](double a, double b) { addVideo(a, b); };
+        v.onEditSave = [this] {
+            if (player.isBusy() || videoMixing) { setStatus("Still saving - SAVE MP4 works again in a moment."); return; }
+            saveVideo();
+        };
+        v.onUndo = [this] { proc.undo(); };
+        v.onRedo = [this] { proc.redo(); };
+        v.canUndo = [this] { return proc.canUndo(); };
+        v.canRedo = [this] { return proc.canRedo(); };
+        v.canSave = [this] { return player.takeHasVideo() && !videoRecording && !refilm.active && !player.isBusy() && !videoMixing; };
         cameraWindow->toFront(true);
         v.setWantsKeyboardFocus(true);
         v.grabKeyboardFocus(); // R / Ctrl+R / Space work in the camera window too
@@ -4338,6 +4407,7 @@ void PlayerPanel::finishRefilm()
     refilm.active = false;
     juce::File f;
     const auto first = camera.stopRecording(f);
+    if (cameraWindow != nullptr) cameraWindow->view().refilmDone(); // started from the editor: back to EDIT
     const double to = std::min(r.to, r.reached);
     if (f == juce::File() || first <= 0 || to - r.from < 0.3)
     {
@@ -4352,7 +4422,7 @@ void PlayerPanel::finishRefilm()
     proc.getEventLog().add("Video", a.name + ": " + f.getFileName() + " starts at camera time " + juce::String(a.start, 2) + " s, shown "
                                         + juce::String(r.from, 2) + " - " + juce::String(to, 2) + " s");
     setStatus(a.name + " done: the new picture is shown from " + clock(player.songTimeOfVideo(r.from)) + " to " + clock(player.songTimeOfVideo(to))
-              + " (Ctrl+Z takes it back; right-click it on the VIDEO lane to move it by 1/30 s). The video is saved again in a moment.");
+              + " (UNDO takes it back; in EDIT VIDEO select it and use SYNC < / > if it is early / late). The video is saved again in a moment.");
     timeline.repaint();
     savedTakeVideo = juce::File();
     // the camera finishes its file a moment after STOP; then the video is saved again (as after a correction)
@@ -4430,8 +4500,8 @@ void PlayerPanel::addVideo(double fromVideo, double toVideo)
                 sp->timeline.repaint();
                 const int sure = juce::roundToInt(res.confidence * 100.0f);
                 sp->setStatus(a.name + " added, lined up by its sound (sure: " + juce::String(sure) + " %"
-                              + (res.confidence < 0.25f ? " - NOT SURE: watch it; right-click it on the VIDEO lane to move it by 1/30 s" : "") + "). "
-                              + (uses.empty() ? "Drag across the VIDEO lane and choose Show " + a.name + " here." : juce::String("Ctrl+Z takes it back.")));
+                              + (res.confidence < 0.25f ? " - NOT SURE: watch it; in EDIT VIDEO select it and use SYNC < / >" : "") + "). "
+                              + (uses.empty() ? "EDIT VIDEO: mark a part, then SHOW " + a.name + "." : juce::String("UNDO takes it back.")));
             });
         });
     });

@@ -2025,6 +2025,92 @@ int main(int argc, char** argv)
             save(*ed, out.getChildFile("19v_player_video_lane.png"));
             const bool ok = tl != nullptr && pl->takeHasVideo() && pl->getVideoCuts().size() == 2 && pl->getVideoUses().size() == 1;
             std::cout << (ok ? "[PASS]" : "[FAIL]") << " VIDEO LANE: a take with a video shows its lane, 2 cuts and CAM 2 shown for a part (see 19v)\n";
+            // VIDEO EDITOR (owner 2026-12-05): the camera window's EDIT tab - everything with buttons
+            {
+                VideoCapture cam;
+                ScreenCapture scr;
+                ampsurd::ui::CameraView view(cam, scr, *pl);
+                ampsurd::ui::LookAndFeel lf;
+                view.setLookAndFeel(&lf);
+                view.setSize(880, 800);
+                auto& vedit = view.getEditor();
+                view.onUndo = [&] { pl->undo(); }; // (the player panel does the processor's UNDO in the app)
+                view.canUndo = [] { return true; };
+                const auto cuts0 = pl->getVideoCuts();
+                const auto uses0 = pl->getVideoUses();
+                const auto angles0 = pl->getVideoAngles();
+                auto button = [&](const juce::String& t) -> juce::TextButton* {
+                    for (auto* c : vedit.getChildren())
+                        if (auto* b = dynamic_cast<juce::TextButton*>(c)) if (b->getButtonText() == t && b->isVisible()) return b;
+                    return nullptr;
+                };
+                auto press = [&](const juce::String& t) {
+                    auto* b = button(t);
+                    if (b == nullptr || !b->isEnabled() || !b->onClick) return false;
+                    b->onClick();
+                    view.refresh();
+                    return true;
+                };
+                bool tabs = !vedit.isVisible();
+                view.setTab(1);
+                view.refresh();
+                bool recHidden = true;
+                for (auto* c : view.getChildren())
+                    if (auto* b = dynamic_cast<juce::TextButton*>(c)) if (b->getButtonText().endsWith(" REC") && b->isVisible()) recHidden = false;
+                tabs = tabs && vedit.isVisible() && recHidden && vedit.getWidth() > 800;
+                const juce::String guide0 = vedit.guideText();
+                // mark with the buttons: |<, then the playhead to v0s + 0.7, MARK START, FRAME > x6, MARK END (clear of the other cuts)
+                bool marked = press("|<") && std::abs(vedit.getPlayhead()) < 1e-6;
+                vedit.setPosition(v0s + 0.7);
+                marked = marked && press("MARK START") && vedit.guideText().contains("MARK END");
+                for (int i = 0; i < 6; ++i) marked = marked && press("FRAME >");
+                marked = marked && press("MARK END") && vedit.hasMark() && vedit.guideText().contains("CUT takes it out");
+                const bool frameOk = std::abs(vedit.getPlayhead() - (std::round((v0s + 0.7) * 30.0) + 6.0) / 30.0) < 1e-6;
+                // CUT -> a third cut, selected; END > x3 makes it 0.1 s longer; MAKE IT BLACK; REMOVE
+                bool cutOk = press("CUT") && pl->getVideoCuts().size() == 3 && vedit.selectedKind() == 1 && !vedit.hasMark();
+                const int ci = ampsurd::video::cutAt(pl->getVideoCuts(), v0s + 0.8);
+                const double len0 = ci >= 0 ? pl->getVideoCuts()[(size_t) ci].length() : 0.0;
+                for (int i = 0; i < 3; ++i) cutOk = cutOk && press("END >");
+                const int ci2 = ampsurd::video::cutAt(pl->getVideoCuts(), v0s + 0.8);
+                cutOk = cutOk && ci2 >= 0 && std::abs(pl->getVideoCuts()[(size_t) ci2].length() - len0 - 0.1) < 1e-6;
+                cutOk = cutOk && press("MAKE IT BLACK") && ci2 >= 0 && !pl->getVideoCuts()[(size_t) ampsurd::video::cutAt(pl->getVideoCuts(), v0s + 0.8)].withSound;
+                // the editor with a marked part next to the selected cut (for the eye)
+                vedit.setPosition(v0s + 1.7);
+                vedit.markStart();
+                vedit.setPosition(v0s + 1.9);
+                vedit.markEnd();
+                vedit.selectAt(v0s + 0.8);
+                vedit.setPosition(v0s + 0.85);
+                view.refresh();
+                save(view, out.getChildFile("20e_video_editor.png"));
+                cutOk = cutOk && press("REMOVE") && pl->getVideoCuts().size() == 2 && vedit.selectedKind() == 0;
+                // SHOW CAM 2 in a marked part (the SHOW list), SYNC > moves it 1/30 s, MY CAMERA takes it back
+                vedit.setPosition(v0s + 1.7);
+                vedit.markStart();
+                vedit.setPosition(v0s + 1.9);
+                vedit.markEnd();
+                bool showOk = vedit.hasMark();
+                juce::ComboBox* showBox = nullptr;
+                for (auto* c : vedit.getChildren()) if (auto* cb = dynamic_cast<juce::ComboBox*>(c)) showBox = cb;
+                showOk = showOk && showBox != nullptr && showBox->isEnabled() && showBox->getNumItems() == 2 && showBox->getItemText(0) == "SHOW CAM 2";
+                if (showOk) showBox->setSelectedId(100, juce::sendNotificationSync);
+                view.refresh();
+                showOk = showOk && pl->getVideoUses().size() == 2 && vedit.selectedKind() == 2;
+                const double start0 = pl->getVideoAngles().empty() ? 0.0 : pl->getVideoAngles()[0].start;
+                showOk = showOk && press("SYNC >") && std::abs(pl->getVideoAngles()[0].start - start0 - 1.0 / 30.0) < 1e-6;
+                showOk = showOk && press("MY CAMERA") && pl->getVideoUses().size() == 1;
+                // UNDO (a button here too) takes all 9 changes back (CUT, END > x3, MAKE IT BLACK, REMOVE, SHOW, SYNC >, MY CAMERA)
+                int undone = 0;
+                for (int i = 0; i < 9; ++i) undone += press("UNDO") ? 1 : 0;
+                view.refresh();
+                const bool undoOk = pl->getVideoCuts() == cuts0 && pl->getVideoUses() == uses0 && pl->getVideoAngles() == angles0;
+                std::cout << ((tabs && marked && frameOk && cutOk && showOk && undoOk) ? "[PASS] " : "[FAIL] ")
+                          << "VIDEO EDITOR: EDIT tab (record controls hidden " << tabs << "), MARK START / FRAME > / MARK END " << marked
+                          << " (frame step " << frameOk << "), CUT / END > / MAKE IT BLACK / REMOVE " << cutOk << ", SHOW CAM 2 / SYNC > / MY CAMERA "
+                          << showOk << ", UNDO x" << undone << " back to the start " << undoOk << " (see 20e)\n";
+                std::cout << "       guide at first: " << guide0 << "\n";
+                view.setLookAndFeel(nullptr);
+            }
             pl->undo(); // CAM 2
             pl->undo(); // the cuts
             pl->dropVideo();

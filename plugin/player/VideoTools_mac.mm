@@ -119,6 +119,10 @@ juce::Image FrameGrabber::grab(double t, int maxW, int maxH)
     @autoreleasepool
     {
         impl->gen.maximumSize = CGSizeMake(maxW, maxH);
+        // the editor's large picture (frame steps) needs the exact picture; the small lane pictures may be near it
+        const CMTime tol = maxW > 200 ? kCMTimeZero : CMTimeMakeWithSeconds(0.1, 600);
+        impl->gen.requestedTimeToleranceBefore = tol;
+        impl->gen.requestedTimeToleranceAfter = tol;
         JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
         CGImageRef img = [impl->gen copyCGImageAtTime: CMTimeMakeWithSeconds(std::max(0.0, t), 600) actualTime: nil error: nil];
         JUCE_END_IGNORE_DEPRECATION_WARNINGS

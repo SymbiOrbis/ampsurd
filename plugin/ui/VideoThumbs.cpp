@@ -59,4 +59,74 @@ void VideoThumbs::run()
         triggerAsyncUpdate();
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+StillFrames::StillFrames() : juce::Thread("AMPSURD video still")
+{
+    if (ampsurd::video::toolsSupported()) startThread(juce::Thread::Priority::normal);
+}
+
+StillFrames::~StillFrames()
+{
+    cancelPendingUpdate();
+    signalThreadShouldExit();
+    notify();
+    stopThread(4000);
+}
+
+void StillFrames::request(const juce::File& file, double t, int maxW, int maxH)
+{
+    if (!ampsurd::video::toolsSupported() || file == juce::File()) return;
+    const juce::ScopedLock sl(lock);
+    wantFile = file;
+    wantT = t;
+    wantW = maxW;
+    wantH = maxH;
+    pending = true;
+    notify();
+}
+
+void StillFrames::run()
+{
+    while (!threadShouldExit())
+    {
+        juce::File f;
+        double t = 0.0;
+        int w = 0, h = 0;
+        {
+            const juce::ScopedLock sl(lock);
+            if (pending) { f = wantFile; t = wantT; w = wantW; h = wantH; pending = false; }
+        }
+        if (f == juce::File()) { wait(500); continue; }
+        auto& g = grabbers[f.getFullPathName()];
+        if (g == nullptr)
+        {
+            if (grabbers.size() > 6) grabbers.clear();
+            auto& g2 = grabbers[f.getFullPathName()];
+            g2 = std::make_unique<ampsurd::video::FrameGrabber>(f);
+        }
+        auto img = grabbers[f.getFullPathName()]->grab(t, w, h);
+        {
+            const juce::ScopedLock sl(lock);
+            doneImage = img;
+            doneFile = f;
+            doneT = t;
+        }
+        triggerAsyncUpdate();
+    }
+}
+
+void StillFrames::handleAsyncUpdate()
+{
+    juce::Image img;
+    juce::File f;
+    double t = 0.0;
+    {
+        const juce::ScopedLock sl(lock);
+        img = doneImage;
+        f = doneFile;
+        t = doneT;
+    }
+    if (onReady) onReady(img, f, t);
+}
 } // namespace ampsurd::ui

@@ -21,6 +21,25 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.36 (beta)
+
+**Windows 10 / 11 (64-bit):** AMPSURD-Windows-Setup.exe installs the VST3 plugin and the standalone app.
+**macOS 10.15 or newer:** AMPSURD-macOS.pkg installs the app, the VST3 plugin and the Audio Unit. Installing over an
+older version is fine: presets and recordings (Documents/AMPSURD) stay untouched.
+Every earlier version stays downloadable on the Releases page: to go back, install the older version over this one.
+
+New:
+- **Video editor:** the camera window has two tabs, RECORD and EDIT. EDIT is a video editor where everything is a
+  button: the picture at the playhead (as the saved video will show it), a timeline with pictures, cuts and other
+  pictures; |< / -5 s / < FRAME / PLAY / FRAME > / +5 s / >|; MARK START / MARK END (or drag across the timeline);
+  CUT, BLACK, RE-FILM, RE-FILM + SOUND, SHOW (CAMERA 2, a re-filmed part, a phone video), ADD VIDEO; click a cut or
+  a picture to select it, then move its start / end by one picture, change it, PREVIEW the join or REMOVE it;
+  UNDO / REDO and SAVE MP4 right there; a line under it says what to do next.
+- **EDIT VIDEO** button in the player: opens the editor at the playhead.
+- Corrections (punch-ins) have a small X button to remove them (UNDO brings them back) - no right-click needed.
+
+Not tested with real cameras / videos yet (Windows and macOS builds pass their tests).
+
 ## AMPSURD 0.9.35 (beta)
 
 **Windows 10 / 11 (64-bit):** AMPSURD-Windows-Setup.exe installs the VST3 plugin and the standalone app.

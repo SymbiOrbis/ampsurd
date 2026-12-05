@@ -273,6 +273,105 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
         for (int i = 1; i < screenBox.getNumItems() && lastScreen.isNotEmpty(); ++i)
             if (screenBox.getItemText(i) == lastScreen) { screenBox.setSelectedItemIndex(i, juce::dontSendNotification); chooseScreen(i - 1); }
     }
+
+    // RECORD / EDIT tabs and the video editor (owner 2026-12-05)
+    for (auto* b : { &recordTab, &editTab })
+    {
+        b->setClickingTogglesState(false);
+        b->setWantsKeyboardFocus(false);
+        addAndMakeVisible(*b);
+    }
+    recordTab.setTooltip("RECORD: the camera, the screen box and REC");
+    editTab.setTooltip("EDIT: the video editor - watch the take, cut parts out, re-film them, show another picture, save the MP4");
+    recordTab.onClick = [this] { setTab(0); };
+    editTab.onClick = [this] { setTab(1); };
+    editor = std::make_unique<VideoEditor>(player);
+    addChildComponent(*editor);
+    auto& ed = *editor;
+    ed.onPlay = [this](double from) {
+        if (playingBack) stopPlayback();
+        watchBox.setSelectedId(1, juce::dontSendNotification); // the take (with its edits), not a saved video
+        seekStart = from;
+        startPlayback();
+    };
+    ed.onStop = [this] { stopPlayback(); };
+    ed.isPlaying = [this] { return playingBack && !playingFile; };
+    ed.playPosition = [this] {
+       #if JUCE_WINDOWS || JUCE_MAC
+        if (playback != nullptr) return playback->getPlayPosition();
+       #endif
+        return editor->getPlayhead();
+    };
+    ed.onSeekWhilePlaying = [this](double v) { seekTo(v, true); };
+    ed.onRefilm = [this](double a, double b, bool ws) {
+        if (onEditRefilm && onEditRefilm(a, b, ws)) { setTab(0); returnToEdit = true; } // the camera's picture while it films
+    };
+    ed.onAddVideo = [this](double a, double b) { if (onEditAddVideo) onEditAddVideo(a, b); };
+    ed.onSave = [this] { if (onEditSave) onEditSave(); };
+    ed.onUndo = [this] { if (onUndo) onUndo(); };
+    ed.onRedo = [this] { if (onRedo) onRedo(); };
+    ed.canUndo = [this] { return canUndo && canUndo(); };
+    ed.canRedo = [this] { return canRedo && canRedo(); };
+    ed.canSave = [this] { return canSave && canSave(); };
+    setTab(0);
+}
+
+juce::Rectangle<int> CameraView::playArea() const
+{
+    if (tab == 1 && editor != nullptr) return editor->pictureArea() + editor->getPosition();
+    return previewArea;
+}
+
+void CameraView::setTab(int t)
+{
+    if (t == 1 && camera.isRecording()) { setStatus("EDIT: after the take (press STOP first)."); t = 0; }
+    const bool changed = t != tab;
+    if (changed && playingBack) stopPlayback();
+    tab = t;
+    recordTab.setToggleState(tab == 0, juce::dontSendNotification);
+    editTab.setToggleState(tab == 1, juce::dontSendNotification);
+    const bool rec = tab == 0;
+    for (juce::Component* c : { (juce::Component*) &cameraBox, (juce::Component*) &inRecButton, (juce::Component*) &screenBox,
+                                (juce::Component*) &boxButton, (juce::Component*) &swapButton, (juce::Component*) &seekBar,
+                                (juce::Component*) &offsetSlider, (juce::Component*) &recButton, (juce::Component*) &armButtons[0],
+                                (juce::Component*) &armButtons[1], (juce::Component*) &listenButton, (juce::Component*) &playButton,
+                                (juce::Component*) &showButton, (juce::Component*) &soundBox, (juce::Component*) &watchBox })
+        c->setVisible(rec);
+    camera2Box.setVisible(rec && camera2 != nullptr);
+    if (editor != nullptr) editor->setVisible(!rec);
+    if (changed && !rec)
+    {
+        returnToEdit = false;
+        // the editor needs room: the window grows (never shrinks), within the screen
+        if (auto* w = dynamic_cast<juce::DocumentWindow*>(getTopLevelComponent()); w != nullptr && !w->isFullScreen() && !w->isMinimised())
+        {
+            const int wantW = 880, wantH = 800;
+            if (w->getWidth() < wantW || w->getHeight() < wantH)
+            {
+                auto b = w->getBounds().withSize(juce::jmax(w->getWidth(), wantW), juce::jmax(w->getHeight(), wantH));
+                if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(w->getBounds()))
+                    b = b.constrainedWithin(d->userArea);
+                w->setBounds(b);
+            }
+        }
+    }
+    if (auto* w = dynamic_cast<juce::DocumentWindow*>(getTopLevelComponent()); w != nullptr && !camera.isRecording()) w->setName(windowTitle());
+    resized();
+    if (!rec && editor != nullptr) { editor->refresh(); editor->setPosition(editor->getPlayhead()); }
+    repaint();
+}
+
+void CameraView::openEditor(double videoSeconds)
+{
+    setTab(1);
+    if (tab == 1 && editor != nullptr) editor->setPosition(videoSeconds);
+}
+
+void CameraView::refilmDone()
+{
+    if (!returnToEdit) return;
+    returnToEdit = false;
+    setTab(1);
 }
 
 CameraView::~CameraView()
@@ -436,7 +535,7 @@ juce::Rectangle<float> CameraView::normalisedBox() const
 
 void CameraView::layoutPictures()
 {
-    const bool show = !playingBack;
+    const bool show = !playingBack && tab == 0;
     if (swapped && screen.isOpen())
     {
         // SWAP: the screen fills the preview, the camera picture sits in the box (hidden with the box)
@@ -625,6 +724,23 @@ juce::String CameraView::openCamera(int index)
 void CameraView::resized()
 {
     auto r = getLocalBounds().reduced(12, 10);
+    {
+        auto tabs = r.removeFromTop(28);
+        recordTab.setBounds(tabs.removeFromLeft(110));
+        tabs.removeFromLeft(4);
+        editTab.setBounds(tabs.removeFromLeft(110));
+        r.removeFromTop(8);
+    }
+    if (tab == 1 && editor != nullptr)
+    {
+        editor->setBounds(r);
+        layoutPictures();
+       #if JUCE_WINDOWS || JUCE_MAC
+        if (playback != nullptr) playback->setBounds(playArea());
+        if (anglePlayback != nullptr) anglePlayback->setBounds(playArea());
+       #endif
+        return;
+    }
     auto top = r.removeFromTop(26);
     top.removeFromLeft(70);
     const int cam2W = camera2 != nullptr ? juce::jmin(240, juce::jmax(0, top.getWidth() - 138 - 128)) : 0;
@@ -706,6 +822,13 @@ void CameraView::paint(juce::Graphics& g)
 {
     g.fillAll(background);
     auto r = getLocalBounds().reduced(12, 10);
+    {
+        auto tabs = r.removeFromTop(28);
+        r.removeFromTop(8);
+        g.setColour(line);
+        g.drawHorizontalLine(tabs.getBottom() + 3, (float) tabs.getX(), (float) tabs.getRight());
+    }
+    if (tab == 1) return; // the editor paints itself
     g.setColour(textDim);
     g.setFont(Fonts::get().label(11.0f));
     g.drawText("CAMERA", r.removeFromTop(26).removeFromLeft(66), juce::Justification::centredLeft, false);
@@ -802,6 +925,7 @@ void CameraView::showNotice(const juce::String& text, double seconds, bool ok)
     notice = text;
     noticeOk = ok;
     noticeUntil = juce::Time::getMillisecondCounterHiRes() + seconds * 1000.0;
+    if (editor != nullptr) editor->showNotice(text, seconds, ok);
     repaint();
 }
 
@@ -810,6 +934,9 @@ void CameraView::refresh()
     using S = PlayerRecorder::State;
     const auto st = player.getState();
     const bool recording = st == S::recording || st == S::pausedRec;
+    if (tab == 1 && camera.isRecording()) setTab(0); // a take / RE-FILM films: the camera's picture
+    editTab.setEnabled(!camera.isRecording());
+    if (tab == 1 && editor != nullptr) editor->refresh();
     const juce::String recText = player.isCountingIn() ? "COUNT-IN " + juce::String(player.getCountInBeatsLeft())
                                : recording ? juce::String::charToString((juce::juce_wchar) 0x25A0) + " STOP"
                                            : juce::String::charToString((juce::juce_wchar) 0x25CF) + " REC";
@@ -844,7 +971,7 @@ void CameraView::refresh()
             if (auto* w = dynamic_cast<juce::DocumentWindow*>(getTopLevelComponent()))
                 w->setName(rec ? juce::String(blink ? juce::String::charToString((juce::juce_wchar) 0x25CF) : juce::String("  ")) + " RECORDING "
                                      + juce::String(sec / 60) + ":" + juce::String(sec % 60).paddedLeft('0', 2) + " - AMPSURD - Camera"
-                               : juce::String("AMPSURD - Camera"));
+                               : windowTitle());
         }
     }
     // playback ends with the video, or when the player was stopped elsewhere
@@ -923,7 +1050,7 @@ void CameraView::refresh()
         // hidden while a video plays here, when the window is minimised / hidden; on macOS it follows the window
         bool showing = isShowing();
         if (auto* peer = getPeer()) showing = showing && !peer->isMinimised();
-        const bool want = boxShown && !playingBack && showing;
+        const bool want = boxShown && !playingBack && showing && tab == 0;
         if (boxView->isVisible() != want) { boxView->setVisible(want); if (want) boxView->toFront(false); }
        #if JUCE_MAC
         if (want && !boxView->isMouseButtonDown()) placeBox();
@@ -1028,7 +1155,7 @@ void CameraView::updateAnglePlayback()
         if (anglePlayback != nullptr) removeChildComponent(anglePlayback.get());
         anglePlayback = std::make_unique<juce::VideoComponent>(false);
         addChildComponent(*anglePlayback);
-        anglePlayback->setBounds(previewArea);
+        anglePlayback->setBounds(playArea());
         if (anglePlayback->load(f).failed())
         {
             removeChildComponent(anglePlayback.get());
@@ -1095,6 +1222,7 @@ void CameraView::stopPlayback()
    #endif
     if (!wasFile && player.getState() == PlayerRecorder::State::playing) player.stop();
     layoutPictures();
+    if (tab == 1 && editor != nullptr) editor->setPosition(editor->getPlayhead()); // its picture there
     repaint();
 }
 
@@ -1159,6 +1287,7 @@ juce::File CameraView::selectedSavedVideo() const
 
 void CameraView::setStatus(const juce::String& s)
 {
+    if (editor != nullptr) editor->setStatus(s);
     if (s == status) return;
     status = s;
     repaint();
@@ -1176,11 +1305,11 @@ CameraWindow::CameraWindow(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p
     setLookAndFeel(&lnf);
     auto v = std::make_unique<CameraView>(c, sc, p);
     contentView = v.get();
-    v->setSize(600, 678);
+    v->setSize(600, 714); // (+ the RECORD / EDIT tabs; EDIT makes the window bigger)
     setContentOwned(v.release(), true);
     setUsingNativeTitleBar(true);
     setResizable(true, false);
-    setResizeLimits(480, 538, 16384, 16384); // maximised: the whole screen
+    setResizeLimits(480, 574, 16384, 16384); // maximised: the whole screen
     centreWithSize(getWidth(), getHeight());
     setAlwaysOnTop(true); // stays in front of AMPSURD's window while you play / save (owner, 2026-10-22)
     setVisible(true);

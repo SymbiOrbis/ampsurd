@@ -6,6 +6,34 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-05 — Release 0.9.36 + Session 6f: the video editor (camera window EDIT tab) - Claude (Opus 5.5)
+
+- Owner: "I'm missing user-friendly operation ... buttons instead of remembering keyboard shortcuts ... the video pop-up
+  window to become the main video editor, so that cuts are easily possible there and can be reviewed". Proposal
+  (RECORD / EDIT tabs, buttons for everything, guide line, EDIT VIDEO in the player) approved: "Yes, please do, and
+  publish it right away".
+- plugin/ui/VideoEditor.h/.cpp (new): picture at the playhead from StillFrames (VideoThumbs.h/.cpp: one large picture
+  on a background thread, the newest wish wins) with CUT / BLACK / the other picture's name shown on it; a timeline of
+  the whole take (ruler, pictures, blue other-picture blocks, hatched CUT / black BLACK, the marked part, the
+  selected item, the playhead; click = go / select, drag = mark, drag the selected item's edges, wheel = zoom);
+  buttons: |<, -5 s, < FRAME, PLAY / STOP, FRAME >, +5 s, >|; MARK START, MARK END, CLEAR MARK, ZOOM - / + / FIT; CUT,
+  BLACK, RE-FILM, RE-FILM + SOUND, SHOW (list of the take's other pictures + my camera), ADD VIDEO; for the selected
+  cut / picture: START < / >, END < / > (1/30 s), MAKE IT BLACK / MAKE IT A CUT or SYNC < / >, PREVIEW (3 s before to 3 s
+  after, stops by itself), REMOVE / MY CAMERA; UNDO, REDO, SAVE MP4; the guide line + the last message.
+- CameraWindow: RECORD / EDIT tabs (EDIT disabled while a take or RE-FILM films; the window grows to 880 x 800 at most
+  within the screen when EDIT opens); the take's video player plays in the editor's picture area; a RE-FILM started in
+  EDIT shows RECORD while it films and returns to EDIT (refilmDone). macOS FrameGrabber: exact picture for large
+  pictures (tolerance 0 above 200 px wide), the lane's small pictures stay near.
+- Player: EDIT VIDEO button (opens the camera window at EDIT, at the playhead); the VIDEO lane's strip says so; an X
+  button on every correction removes it (UNDO brings it back).
+- Tests (Linux): ui_snapshot VIDEO EDITOR PASS twice (tabs, MARK START / FRAME > x6 / MARK END by the buttons, CUT,
+  END > x3 = +0.1 s, MAKE IT BLACK, REMOVE, SHOW CAM 2, SYNC > = +1/30 s, MY CAMERA, UNDO x9 back to the start; shot
+  20e); the other failures are the known capture-dependent ones (AMPSURD AMP x3, PACK). recorder_test ALL PASS.
+  The picture and playing need Windows / macOS (CI builds only): not tested with a real camera file.
+- Owner asked for further suggestions: 13 proposed (see ROADMAP 3k6), waiting for his choice.
+
+---
+
 ## 2026-12-04 — Release 0.9.35 + Session 6e: VIDEO editing phases 2 + 3 - Claude (Opus 5.5)
 
 - Owner: "implement everything (phases 2 and 3), publish it, then we test; keep copies of earlier versions so that

@@ -89,6 +89,11 @@ Phase 1: a VIDEO lane with cuts (picture + sound or picture only), undo, PLAY sk
 SCREEN REC switch for the camera window. Phase 2: RE-FILM (video punch-in: picture only or picture + sound). Phase 3:
 pictures on the lane, CAMERA 2 (two cameras at once, the picture chosen afterwards), a phone video lined up by its
 sound. Possible later: moving a camera-switch point, transitions (fades) between pictures, cuts in audio exports.
+2026-12-05: the camera window's EDIT tab = a video editor with buttons for everything (owner: buttons instead of
+keys / right-click menus); EDIT VIDEO in the player; released in 0.9.36. Proposed to the owner (waiting for his
+choice): split at the playhead, fades at cuts, automatic camera switching, cuts on the beat, find silences /
+corrections, title / end card, picture adjustments, amp name on screen, social formats (9:16 / square), a clip of
+the marked part, edits kept with the take across sessions, the waveform under the timeline, full-screen preview.
 
 ## 3k5. ENHANCE (owner 2026-12-02) — IMPLEMENTED 2026-12-02, awaiting a listening test
 Quick help for a dull tone, a button next to DOUBLER: SPARKLE (exciter + air), PICK (attack), MUD (dynamic low-mid cut),
