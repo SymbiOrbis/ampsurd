@@ -158,6 +158,13 @@ private:
     VideoCapture& camera;
     PlayerRecorder& player;
     juce::ComboBox cameraBox, soundBox, watchBox; // WATCH: the last take, or one of the saved videos
+    // SIZE (owner 2026-12-07): 1 = AUTO, 2 + i = sizeChoices[i]; remembered per camera (also the sizes it offered, so
+    // a size can be chosen when the camera did not start)
+    juce::ComboBox sizeBox;
+    juce::StringArray sizeChoices;
+    int lastCameraIndex = -1;                     // the camera tried last (SIZE opens it again)
+    void refreshSizeBox(const juce::String& cameraName);
+    static juce::String preferredSizeFor(const juce::String& cameraName);
     juce::Array<juce::File> savedVideos;          // watchBox item i + 2 = savedVideos[i] (newest first)
     juce::String videoListKey;                    // changes when the Recordings folder's videos change
     int listCheck = 0;

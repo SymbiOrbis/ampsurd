@@ -21,6 +21,18 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.38 (beta)
+
+- Cameras work more reliably, especially phone and virtual cameras (DroidCam, OBS Virtual Camera, Camo ...):
+  - Windows: AMPSURD first tries the camera's own setting (what most apps use), then other sizes.
+  - Windows and Mac: a camera that sends only a plain picture (all green or all black - no video in it) is detected.
+    On Windows the next size is tried; if nothing helps, the camera window says what to check (lens cover, the phone
+    app's size, another app using the camera).
+  - New SIZE menu next to the camera: AUTO, or a fixed size (Windows) / SMALLER (Mac). It is remembered per camera and
+    can be chosen even when a camera did not start.
+  - Clearer messages in the camera window when a camera gives no picture.
+- Not tested with real cameras yet.
+
 ## AMPSURD 0.9.37 (beta)
 
 - Fixed (Windows): phone cameras such as DroidCam showed only a green picture. They send empty pictures at the sizes

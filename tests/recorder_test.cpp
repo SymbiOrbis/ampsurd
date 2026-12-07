@@ -9,6 +9,7 @@
 #include "../plugin/PluginEditor.h"
 #include "../plugin/PluginProcessor.h"
 #include "../plugin/player/ScreenOverlay.h"
+#include "../plugin/player/PictureCheck.h"
 
 static int failures = 0;
 static void check(bool ok, const juce::String& msg)
@@ -1344,6 +1345,31 @@ int main()
 
     proc.reset();
     tmp.deleteRecursively();
+    // CAMERA PICTURE CHECK (owner 2026-12-07): one flat colour = no video (DroidCam green, covered lens black); a real
+    // scene - even a dark room or a green backdrop - has noise and is not flat
+    {
+        juce::Random rnd(7);
+        auto make = [&](juce::Colour base, int noise) {
+            juce::Image im(juce::Image::ARGB, 640, 480, false, juce::SoftwareImageType());
+            juce::Image::BitmapData bd(im, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < 480; ++y)
+                for (int x = 0; x < 640; ++x)
+                {
+                    auto v = [&](juce::uint8 c) { return (juce::uint8) juce::jlimit(0, 255, (int) c + (noise > 0 ? rnd.nextInt(2 * noise + 1) - noise : 0)); };
+                    bd.setPixelColour(x, y, juce::Colour(v(base.getRed()), v(base.getGreen()), v(base.getBlue())));
+                }
+            return im;
+        };
+        juce::Colour c;
+        const bool green = ampsurd::video::isFlatPicture(make(juce::Colour(0, 135, 0), 0), c) && ampsurd::video::flatColourName(c) == "green";
+        const bool black = ampsurd::video::isFlatPicture(make(juce::Colour(16, 16, 16), 1), c) && ampsurd::video::flatColourName(c) == "black";
+        const bool dark = !ampsurd::video::isFlatPicture(make(juce::Colour(20, 18, 22), 12), c);
+        const bool backdrop = !ampsurd::video::isFlatPicture(make(juce::Colour(40, 170, 60), 10), c);
+        check(green && black && dark && backdrop, "CAMERA PICTURE CHECK: flat green " + juce::String((int) green) + ", flat black "
+              + juce::String((int) black) + ", dark noisy room not flat " + juce::String((int) dark) + ", green backdrop not flat "
+              + juce::String((int) backdrop));
+    }
+
     std::cout << (failures == 0 ? "\nALL PASS\n" : "\n" + juce::String(failures) + " FAILURE(S)\n");
     return failures == 0 ? 0 : 1;
 }

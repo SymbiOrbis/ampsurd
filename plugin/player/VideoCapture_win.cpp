@@ -23,6 +23,7 @@
 //     any), the camera's DirectShow formats are written to the log, and it counts as open only with a picture.
 #include "VideoCapture.h"
 #include "ScreenOverlay.h"
+#include "PictureCheck.h"
 
 #include <juce_video/juce_video.h>
 
@@ -42,6 +43,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <tuple>
 #include <vector>
 
 #pragma comment(lib, "mf.lib")
@@ -115,7 +117,8 @@ juce::String messageFor(Cause c)
         case Cause::none:
         case Cause::other:
         default:
-            return "The camera could not be started (the log has the details).";
+            return "The camera could not be started. Check: no other app is using it; a phone or virtual camera app "
+                   "(DroidCam, OBS ...) is running; or choose another SIZE next to the camera. (The log has the details.)";
     }
 }
 
@@ -290,25 +293,33 @@ struct Format
         return formatName(subtype) + " " + juce::String((int) w) + "x" + juce::String((int) h) + " "
              + juce::String(fps(), fps() == std::floor(fps()) ? 0 : 2) + " fps";
     }
+    // what SIZE shows (the encoding is chosen by AMPSURD)
+    juce::String key() const
+    {
+        return juce::String((int) w) + "x" + juce::String((int) h)
+             + (fpsN > 0 ? " " + juce::String(fps(), fps() == std::floor(fps()) ? 0 : 2) + " fps" : juce::String());
+    }
 };
 
-// A picture with no video data in it: zero YUV turns into one flat green (R, B ~0, G ~135). A sample grid is enough.
-bool isEmptyPicture(const juce::Image& img)
+// "1280x720 30 fps" / "1280x720" -> width, height (0 = not a size)
+void parseSize(const juce::String& s, int& w, int& h)
 {
-    if (!img.isValid()) return false;
-    const juce::Image::BitmapData bd(img, juce::Image::BitmapData::readOnly);
-    const auto first = bd.getPixelColour(img.getWidth() / 2, img.getHeight() / 2);
-    if (!(first.getGreen() > 60 && first.getRed() < 40 && first.getBlue() < 40)) return false;
-    for (int gy = 1; gy < 12; ++gy)
-        for (int gx = 1; gx < 16; ++gx)
-        {
-            // one flat colour (a real green backdrop has light and noise in it)
-            const auto c = bd.getPixelColour(gx * (img.getWidth() - 1) / 16, gy * (img.getHeight() - 1) / 12);
-            if (std::abs(c.getRed() - first.getRed()) > 3 || std::abs(c.getGreen() - first.getGreen()) > 3
-                || std::abs(c.getBlue() - first.getBlue()) > 3)
-                return false;
-        }
-    return true;
+    w = s.upToFirstOccurrenceOf("x", false, false).trim().getIntValue();
+    h = s.fromFirstOccurrenceOf("x", false, false).trim().getIntValue();
+    if (w <= 0 || h <= 0) w = h = 0;
+}
+
+// sizes for the SIZE menu: unique, largest first, smoother first
+juce::StringArray sizeList(std::vector<std::tuple<int, int, double, juce::String>> v)
+{
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+        const double aa = (double) std::get<0>(a) * std::get<1>(a), ab = (double) std::get<0>(b) * std::get<1>(b);
+        if (aa != ab) return aa > ab;
+        return std::get<2>(a) > std::get<2>(b);
+    });
+    juce::StringArray out;
+    for (const auto& x : v) out.addIfNotAlreadyThere(std::get<3>(x));
+    return out;
 }
 
 int subtypeRank(const GUID& g)
@@ -348,8 +359,9 @@ class MfCamera final : public juce::Thread
 public:
     struct Result { bool ok = false; Cause cause = Cause::other; juce::String message; };
 
-    MfCamera(VideoCapture& o, juce::String deviceLink, juce::String deviceName)
-        : juce::Thread("AMPSURD camera"), owner(o), link(std::move(deviceLink)), name(std::move(deviceName)) {}
+    MfCamera(VideoCapture& o, juce::String deviceLink, juce::String deviceName, juce::String preferredSize)
+        : juce::Thread("AMPSURD camera"), owner(o), link(std::move(deviceLink)), name(std::move(deviceName)),
+          preferred(std::move(preferredSize)) {}
 
     ~MfCamera() override { stop(); }
 
@@ -363,7 +375,8 @@ public:
         {
             info("no picture after " + juce::String(timeoutMs / 1000) + " s - given up");
             Result r;
-            r.message = "The camera could not be started: it sent no picture.";
+            r.message = "The camera sent no picture. Check: no other app is using it; a phone or virtual camera app "
+                        "(DroidCam, OBS ...) is running and sending; or choose another SIZE next to the camera.";
             return r;
         }
         std::lock_guard<std::mutex> l(resultLock);
@@ -410,6 +423,18 @@ public:
         return recError;
     }
 
+    // SIZE: what the camera offers / what is in use (set before start() returns)
+    juce::StringArray sizeChoices()
+    {
+        std::lock_guard<std::mutex> l(resultLock);
+        return offered;
+    }
+    juce::String sizeInUse()
+    {
+        std::lock_guard<std::mutex> l(resultLock);
+        return inUse;
+    }
+
     juce::int64 endRecording(juce::File& out)
     {
         recStopped.reset();
@@ -425,6 +450,12 @@ public:
 
 private:
     void info(const juce::String& s) { if (owner.onInfo) owner.onInfo("Camera \"" + name + "\": " + s); }
+
+    void setInUse(const Format* f)
+    {
+        std::lock_guard<std::mutex> l(resultLock);
+        inUse = f != nullptr ? f->key() : juce::String(width) + "x" + juce::String(height);
+    }
 
     void finishStart(const Result& r)
     {
@@ -759,73 +790,138 @@ private:
             if (FAILED(hr)) finishStart(fail(hr, lastStep));
             else
             {
+                // the camera's own current setting, before anything is chosen: what most apps start with (owner
+                // 2026-12-07: virtual / phone cameras such as DroidCam often send a real picture only there)
+                Format own;
+                bool haveOwn = false;
+                {
+                    ComPtr<IMFMediaType> cur;
+                    if (SUCCEEDED(reader->GetCurrentMediaType(kVideo, &cur)) && cur != nullptr)
+                    {
+                        own.type = cur;
+                        cur->GetGUID(MF_MT_SUBTYPE, &own.subtype);
+                        MFGetAttributeSize(cur.Get(), MF_MT_FRAME_SIZE, &own.w, &own.h);
+                        if (FAILED(MFGetAttributeRatio(cur.Get(), MF_MT_FRAME_RATE, &own.fpsN, &own.fpsD)) || own.fpsD == 0) { own.fpsN = 0; own.fpsD = 1; }
+                        haveOwn = own.w > 0 && own.h > 0;
+                    }
+                }
                 auto formats = nativeFormats();
                 {
                     juce::String s;
                     for (size_t i = 0; i < formats.size(); ++i) s << (i > 0 ? ", " : "") << formats[i].describe();
                     info("advertised formats (" + juce::String((int) formats.size()) + "): " + (s.isEmpty() ? juce::String("none") : s));
+                    if (haveOwn) info("its own current setting: " + own.describe());
                 }
                 rankFormats(formats);
-                const size_t attempts = formats.empty() ? 1 : juce::jmin<size_t>(formats.size(), 6);
+                {
+                    std::vector<std::tuple<int, int, double, juce::String>> v;
+                    for (const auto& f : formats) v.emplace_back((int) f.w, (int) f.h, f.fps(), f.key());
+                    std::lock_guard<std::mutex> l(resultLock);
+                    offered = sizeList(v);
+                }
+
+                // the order: the SIZE chosen by the user, the camera's own setting, then AMPSURD's ranking
+                std::vector<const Format*> order;
+                auto add = [&order](const Format* f) { if (std::find(order.begin(), order.end(), f) == order.end()) order.push_back(f); };
+                if (preferred.isNotEmpty())
+                {
+                    int pw = 0, ph = 0;
+                    parseSize(preferred, pw, ph);
+                    const Format* p = nullptr;
+                    for (const auto& f : formats) if (f.key() == preferred) { p = &f; break; } // the best encoding first (ranked)
+                    if (p == nullptr)
+                        for (const auto& f : formats) if ((int) f.w == pw && (int) f.h == ph) { p = &f; break; }
+                    if (p != nullptr) add(p);
+                    else info("SIZE " + preferred + " is not offered - AUTO");
+                }
+                if (haveOwn)
+                {
+                    const Format* o = &own;
+                    for (const auto& f : formats)
+                        if (f.subtype == own.subtype && f.w == own.w && f.h == own.h && std::abs(f.fps() - own.fps()) < 0.5) { o = &f; break; }
+                    // not when it is choppy or very large (more than 1920 x 1080 costs CPU next to the amps)
+                    if (o->fpsN > 0 && o->fps() < 23.5) info("its own setting is not tried first: below 24 fps");
+                    else if ((double) o->w * o->h > 1920.0 * 1080.0) info("its own setting is not tried first: larger than 1920x1080");
+                    else add(o);
+                }
+                for (const auto& f : formats) add(&f);
+                if (order.empty()) order.push_back(nullptr);
+
                 Result r;
                 r.message = messageFor(Cause::other);
-                // sizes that sent only empty (green) pictures - e.g. DroidCam at a size its phone app is not set to
-                std::vector<std::pair<UINT32, UINT32>> emptySizes;
-                const Format* lastEmpty = nullptr;
-                auto isEmptySize = [&](const Format& x) {
-                    return std::find(emptySizes.begin(), emptySizes.end(), std::make_pair(x.w, x.h)) != emptySizes.end();
-                };
-                size_t tried = 0;
-                for (size_t k = 0; (formats.empty() ? k < 1 : k < formats.size()) && tried < attempts + emptySizes.size()
-                                   && !threadShouldExit(); ++k)
+                // sizes that sent only one flat colour (no video in it): e.g. DroidCam at a size its phone app is not
+                // set to (green), a covered lens (black)
+                std::vector<std::pair<UINT32, UINT32>> flatSizes;
+                const Format* firstFlat = nullptr;
+                bool anyFlat = false;
+                juce::Colour flatColour;
+                int failures = 0, flats = 0;
+                bool firstTry = true;
+                for (const Format* f : order)
                 {
-                    const Format* f = formats.empty() ? nullptr : &formats[k];
-                    if (f != nullptr && isEmptySize(*f)) continue;
-                    ++tried;
-                    if (k > 0)
+                    if (threadShouldExit()) break;
+                    if (f != nullptr && std::find(flatSizes.begin(), flatSizes.end(), std::make_pair(f->w, f->h)) != flatSizes.end()) continue;
+                    if (failures >= 6 || flats >= 4) break;
+                    if (!firstTry)
                     {
                         hr = createReader(); // a fresh start for the next format
                         if (FAILED(hr)) { r = fail(hr, lastStep); break; }
                     }
+                    firstTry = false;
                     hr = select(f);
-                    if (FAILED(hr)) { r = fail(hr, lastStep); continue; }
-                    info("trying " + (f != nullptr ? f->describe() : juce::String("the camera's current format")) + " -> RGB32 "
-                         + juce::String(width) + "x" + juce::String(height));
+                    if (FAILED(hr)) { r = fail(hr, lastStep); ++failures; continue; }
+                    const auto what = f != nullptr ? f->describe() : juce::String("the camera's current format");
+                    info("trying " + what + " -> RGB32 " + juce::String(width) + "x" + juce::String(height));
                     if (readOne(hr, ts))
                     {
-                        // an empty picture (all green: zero video data) for ~1.2 s = this size gives nothing; another may
-                        bool empty = isEmptyPicture(current);
-                        const auto until = juce::Time::getMillisecondCounter() + 1200;
-                        while (empty && !threadShouldExit() && juce::Time::getMillisecondCounter() < until && readOne(hr, ts))
-                            empty = isEmptyPicture(current);
-                        if (empty && f != nullptr && !threadShouldExit())
+                        // a camera that is starting may send a few black / empty pictures: up to 2 s for a real one
+                        juce::Colour c;
+                        bool flat = ampsurd::video::isFlatPicture(current, c), readOk = true;
+                        const auto until = juce::Time::getMillisecondCounter() + 2000;
+                        while (flat && !threadShouldExit() && juce::Time::getMillisecondCounter() < until)
                         {
-                            info("only empty (green) pictures from " + f->describe() + " - trying another size");
-                            emptySizes.push_back({ f->w, f->h });
-                            lastEmpty = f;
-                            r = Result { false, Cause::other,
-                                         "The camera sends only empty (green) pictures. If it is a phone app (e.g. DroidCam), "
-                                         "set its video size to 640x480 or 1280x720 and choose the camera again." };
+                            if (!readOne(hr, ts)) { readOk = false; break; }
+                            flat = ampsurd::video::isFlatPicture(current, c);
+                        }
+                        if (threadShouldExit()) break;
+                        if (!readOk)
+                        {
+                            r = fail(hr, "reading pictures");
+                            ++failures;
+                            if (r.cause == Cause::permission || r.cause == Cause::inUse || r.cause == Cause::gone) break;
                             continue;
                         }
-                        info("live: first picture " + juce::String(width) + "x" + juce::String(height)
-                             + (f != nullptr ? " from " + f->describe() : juce::String()));
+                        if (flat)
+                        {
+                            info("only a plain " + ampsurd::video::flatColourName(c) + " picture from " + what + " - trying another size");
+                            if (!anyFlat) { anyFlat = true; firstFlat = f; flatColour = c; }
+                            ++flats;
+                            if (f == nullptr) break;
+                            flatSizes.push_back({ f->w, f->h });
+                            continue;
+                        }
+                        info("live: first picture " + juce::String(width) + "x" + juce::String(height) + " from " + what);
+                        setInUse(f);
                         r = Result { true, Cause::none, {} };
                         running = true;
                         break;
                     }
                     r = fail(hr, "the first picture");
+                    ++failures;
                     if (r.cause == Cause::permission || r.cause == Cause::inUse || r.cause == Cause::gone) break; // another format would not help
                 }
-                if (!running && lastEmpty != nullptr && !threadShouldExit())
+                if (!running && anyFlat && !threadShouldExit())
                 {
-                    // every size was empty: show the first one anyway (the phone app may start sending later)
+                    // every size tried was flat: show the first one anyway (a phone app may start sending later) and say
+                    // what to check
                     hr = createReader();
-                    if (SUCCEEDED(hr)) hr = select(&formats.front());
+                    if (SUCCEEDED(hr)) hr = select(firstFlat);
                     if (SUCCEEDED(hr) && readOne(hr, ts))
                     {
-                        info("every size sent empty pictures - using " + formats.front().describe() + " anyway");
-                        if (owner.onError) owner.onError(r.message);
+                        info("every size tried sent a plain picture - using "
+                             + (firstFlat != nullptr ? firstFlat->describe() : juce::String("the current format")) + " anyway");
+                        setInUse(firstFlat);
+                        if (owner.onError) owner.onError(ampsurd::video::flatPictureMessage(flatColour, true));
                         r = Result { true, Cause::none, {} };
                         running = true;
                     }
@@ -870,7 +966,9 @@ private:
     }
 
     VideoCapture& owner;
-    const juce::String link, name;
+    const juce::String link, name, preferred;
+    juce::StringArray offered;
+    juce::String inUse;
 
     juce::WaitableEvent started;
     std::mutex resultLock;
@@ -901,8 +999,9 @@ private:
 
 //==============================================================================
 // DirectShow: what the camera offers (for the log - JUCE does not say why it could not open a camera)
-juce::String probeDirectShow(const juce::String& name, int occurrence)
+juce::String probeDirectShow(const juce::String& name, int occurrence, juce::StringArray& sizes)
 {
+    std::vector<std::tuple<int, int, double, juce::String>> found;
     ComPtr<ICreateDevEnum> de;
     HRESULT hr = CoCreateInstance(CLSID_SystemDeviceEnum, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&de));
     if (FAILED(hr)) return "DirectShow device list failed (" + hex(hr) + ")";
@@ -952,11 +1051,13 @@ juce::String probeDirectShow(const juce::String& name, int occurrence)
                 w = vih->bmiHeader.biWidth; h = std::abs(vih->bmiHeader.biHeight); frame = vih->AvgTimePerFrame;
             }
             s << (s.isEmpty() ? "" : ", ") << formatName(mt->subtype) << " " << (int) w << "x" << (int) h;
+            if (w > 0 && h > 0) found.emplace_back((int) w, (int) h, 0.0, juce::String((int) w) + "x" + juce::String((int) h));
             if (frame > 0) s << " " << juce::String(1.0e7 / (double) frame, 0) << " fps";
             if (mt->cbFormat != 0) CoTaskMemFree(mt->pbFormat);
             if (mt->pUnk != nullptr) mt->pUnk->Release();
             CoTaskMemFree(mt);
         }
+        sizes = sizeList(found);
         return "DirectShow formats (" + juce::String(count) + "): " + (s.isEmpty() ? juce::String("none") : s);
     }
     return "not found in the DirectShow list";
@@ -965,11 +1066,20 @@ juce::String probeDirectShow(const juce::String& name, int occurrence)
 // counts JUCE's pictures (JUCE does not tell whether its graph delivers anything)
 struct FrameWatch final : juce::CameraDevice::Listener
 {
-    void imageReceived(const juce::Image&) override
+    void imageReceived(const juce::Image& img) override
     {
-        if (frames.fetch_add(1) == 0) first.signal();
+        const int n = frames.fetch_add(1);
+        if (n < 200 && !real.load())
+        {
+            juce::Colour c;
+            if (!ampsurd::video::isFlatPicture(img, c)) real = true;
+            else flatArgb = c.getARGB();
+        }
+        if (n == 0) first.signal();
     }
     std::atomic<int> frames { 0 };
+    std::atomic<bool> real { false };         // a picture with video in it arrived
+    std::atomic<juce::uint32> flatArgb { 0 }; // the colour of the flat pictures
     juce::WaitableEvent first;
 };
 } // namespace
@@ -981,6 +1091,8 @@ struct VideoCapture::Impl
     std::unique_ptr<juce::CameraDevice> ds;
     std::unique_ptr<FrameWatch> dsWatch;
     juce::File dsFile;
+    juce::StringArray dsSizes;
+    juce::String dsInUse;
 };
 
 bool VideoCapture::isSupported() { return true; }
@@ -1009,8 +1121,8 @@ juce::String VideoCapture::openInto(Impl& im, int index)
     if (d.link.isNotEmpty())
     {
         info("Camera \"" + d.shown + "\": opening with Media Foundation, device path " + d.link);
-        im.mf = std::make_unique<MfCamera>(*this, d.link, d.shown);
-        const auto r = im.mf->start(15000); // empty (green) sizes are skipped: ~1.5 s each
+        im.mf = std::make_unique<MfCamera>(*this, d.link, d.shown, preferredSize);
+        const auto r = im.mf->start(20000); // flat sizes are skipped: ~2.5 s each, at most 4
         if (r.ok) return {};
         im.mf.reset(); // releases the camera: it can be chosen again
         mfCause = r.cause;
@@ -1022,16 +1134,29 @@ juce::String VideoCapture::openInto(Impl& im, int index)
     }
 
     // DirectShow (JUCE)
-    info("Camera \"" + d.shown + "\": " + probeDirectShow(d.dsName, d.dsOccurrence));
+    im.dsSizes.clear();
+    im.dsInUse.clear();
+    info("Camera \"" + d.shown + "\": " + probeDirectShow(d.dsName, d.dsOccurrence, im.dsSizes));
     const auto dsNames = juce::CameraDevice::getAvailableDevices();
     int dsIndex = -1;
     for (int i = 0, seen = 0; i < dsNames.size(); ++i)
         if (dsNames[i] == d.dsName && seen++ == d.dsOccurrence) { dsIndex = i; break; }
     if (dsIndex < 0) return mfMessage.isNotEmpty() ? mfMessage : messageFor(Cause::gone);
     // up to 1280 x 720 first (as before); a camera without such a size at its own size
+    // the SIZE chosen by the user first (exactly that size)
+    int pw = 0, ph = 0;
+    parseSize(preferredSize, pw, ph);
+    if (pw > 0)
+    {
+        im.ds.reset(juce::CameraDevice::openDevice(dsIndex, pw, ph, pw, ph, true));
+        info("Camera \"" + d.shown + "\": DirectShow at SIZE " + juce::String(pw) + "x" + juce::String(ph)
+             + (im.ds != nullptr ? juce::String(": graph built") : juce::String(": failed - AUTO")));
+        if (im.ds != nullptr) im.dsInUse = juce::String(pw) + "x" + juce::String(ph);
+    }
     const int maxSizes[][2] = { { 1280, 720 }, { 1920, 1080 }, { 8192, 8192 } };
     for (const auto& m : maxSizes)
     {
+        if (im.ds != nullptr) break;
         im.ds.reset(juce::CameraDevice::openDevice(dsIndex, 1, 1, m[0], m[1], true));
         if (im.ds != nullptr)
         {
@@ -1049,7 +1174,16 @@ juce::String VideoCapture::openInto(Impl& im, int index)
         im.ds->removeListener(im.dsWatch.get());
         im.ds.reset();
         im.dsWatch.reset();
-        return "The camera could not be started: it sent no picture.";
+        return "The camera sent no picture. Check: no other app is using it; a phone or virtual camera app "
+               "(DroidCam, OBS ...) is running and sending; or choose another SIZE next to the camera.";
+    }
+    // a picture with video in it within 2 s (a camera that is starting may send black first)
+    for (int i = 0; i < 20 && !im.dsWatch->real.load(); ++i) juce::Thread::sleep(100);
+    if (!im.dsWatch->real.load())
+    {
+        const juce::Colour c(im.dsWatch->flatArgb.load());
+        info("Camera \"" + d.shown + "\": DirectShow sends only a plain " + ampsurd::video::flatColourName(c) + " picture");
+        if (onError) onError(ampsurd::video::flatPictureMessage(c, im.dsSizes.size() > 1));
     }
     im.ds->onErrorOccurred = [this](const juce::String& e) {
         if (onInfo) onInfo("Camera error: " + e);
@@ -1057,6 +1191,20 @@ juce::String VideoCapture::openInto(Impl& im, int index)
     };
     info("Camera \"" + d.shown + "\": live through DirectShow");
     juce::ignoreUnused(mfCause);
+    return {};
+}
+
+juce::StringArray VideoCapture::getSizeChoices() const
+{
+    if (impl->mf != nullptr) return impl->mf->sizeChoices();
+    if (impl->ds != nullptr) return impl->dsSizes;
+    return {};
+}
+
+juce::String VideoCapture::getSizeInUse() const
+{
+    if (impl->mf != nullptr) return impl->mf->sizeInUse();
+    if (impl->ds != nullptr) return impl->dsInUse;
     return {};
 }
 

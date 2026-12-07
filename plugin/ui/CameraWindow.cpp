@@ -192,6 +192,23 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
         if (i >= 0 && (i != camera.getOpenIndex() || !camera.isOpen())) message = openCamera(i);
         repaint();
     };
+    addAndMakeVisible(sizeBox);
+    sizeBox.setTextWhenNothingSelected("SIZE: AUTO");
+    sizeBox.onChange = [this] {
+        const int id = sizeBox.getSelectedId();
+        if (id <= 0 || lastCameraIndex < 0 || camera.isRecording()) return;
+        const auto name = cameraBox.getItemText(lastCameraIndex);
+        const auto size = id >= 2 ? sizeChoices[id - 2] : juce::String();
+        if (size == preferredSizeFor(name) && camera.isOpen()) return;
+        {
+            juce::PropertiesFile pf(settingsOptions());
+            pf.setValue("videoCameraSize_" + name, size);
+            pf.saveIfNeeded();
+        }
+        if (camera.onInfo) camera.onInfo("Camera \"" + name + "\": SIZE " + (size.isEmpty() ? juce::String("AUTO") : size) + " chosen");
+        message = openCamera(lastCameraIndex); // opens it again with that size
+        repaint();
+    };
     camera2Box.setTooltip("CAMERA 2: a second camera that films with the first one during a VIDEO take. Afterwards drag across the VIDEO "
                           "lane in the player and choose \"Show CAM 2 here\" where you want its picture.");
     camera2Box.setTextWhenNothingSelected("CAMERA 2: off");
@@ -331,7 +348,7 @@ void CameraView::setTab(int t)
     recordTab.setToggleState(tab == 0, juce::dontSendNotification);
     editTab.setToggleState(tab == 1, juce::dontSendNotification);
     const bool rec = tab == 0;
-    for (juce::Component* c : { (juce::Component*) &cameraBox, (juce::Component*) &inRecButton, (juce::Component*) &screenBox,
+    for (juce::Component* c : { (juce::Component*) &cameraBox, (juce::Component*) &sizeBox, (juce::Component*) &inRecButton, (juce::Component*) &screenBox,
                                 (juce::Component*) &boxButton, (juce::Component*) &swapButton, (juce::Component*) &seekBar,
                                 (juce::Component*) &offsetSlider, (juce::Component*) &recButton, (juce::Component*) &armButtons[0],
                                 (juce::Component*) &armButtons[1], (juce::Component*) &listenButton, (juce::Component*) &playButton,
@@ -660,6 +677,7 @@ void CameraView::openCamera2(int index)
         }
         else
         {
+            camera2->setPreferredSize(preferredSizeFor(cameraBox.getItemText(index)));
             const auto err = camera2->open(index);
             if (err.isNotEmpty())
             {
@@ -678,8 +696,41 @@ void CameraView::openCamera2(int index)
     repaint();
 }
 
+juce::String CameraView::preferredSizeFor(const juce::String& cameraName)
+{
+    juce::PropertiesFile pf(settingsOptions());
+    return pf.getValue("videoCameraSize_" + cameraName);
+}
+
+void CameraView::refreshSizeBox(const juce::String& cameraName)
+{
+    juce::PropertiesFile pf(settingsOptions());
+    // what the open camera offers (kept for when it does not start), else what it offered last time
+    auto choices = camera.isOpen() ? camera.getSizeChoices() : juce::StringArray();
+    if (camera.isOpen()) pf.setValue("videoCameraSizes_" + cameraName, choices.joinIntoString("|"));
+    else choices = juce::StringArray::fromTokens(pf.getValue("videoCameraSizes_" + cameraName), "|", "");
+    choices.removeEmptyStrings();
+    pf.saveIfNeeded();
+    const auto pref = pf.getValue("videoCameraSize_" + cameraName);
+    if (pref.isNotEmpty()) choices.addIfNotAlreadyThere(pref);
+    sizeChoices = choices;
+    sizeBox.clear(juce::dontSendNotification);
+    sizeBox.addItem("SIZE: AUTO", 1);
+    for (int i = 0; i < choices.size(); ++i) sizeBox.addItem("SIZE: " + choices[i], i + 2);
+    const int sel = choices.indexOf(pref);
+    sizeBox.setSelectedId(pref.isEmpty() || sel < 0 ? 1 : sel + 2, juce::dontSendNotification);
+    const auto inUse = camera.isOpen() ? camera.getSizeInUse() : juce::String();
+    sizeBox.setTooltip("SIZE of the camera's picture. AUTO: AMPSURD chooses (the camera's own setting first, a size that gives "
+                       "no picture is skipped). Choose a size if a camera shows no picture or a wrong one - it is remembered "
+                       "for this camera."
+                       + (inUse.isNotEmpty() ? "\nNow: " + inUse : juce::String()));
+}
+
 juce::String CameraView::openCamera(int index)
 {
+    lastCameraIndex = index;
+    const auto pref = preferredSizeFor(cameraBox.getItemText(index));
+    camera.setPreferredSize(pref);
     if (camera.isRecording())
     {
         // during a take (owner 2026-12-02): the new camera takes over once it records, the old one records until then
@@ -700,6 +751,7 @@ juce::String CameraView::openCamera(int index)
         pf.setValue("videoCamera", name);
         pf.saveIfNeeded();
         resized();
+        refreshSizeBox(name);
         showNotice("CAMERA: " + name, 3.0);
         return {};
     }
@@ -708,15 +760,22 @@ juce::String CameraView::openCamera(int index)
     if (err.isNotEmpty())
     {
         if (camera.onInfo) camera.onInfo("Camera \"" + cameraBox.getItemText(index) + "\": shown to the user: " + err);
-        // nothing chosen any more: choosing the camera again tries again
+        // nothing chosen any more: choosing the camera again tries again (SIZE stays usable for it)
         cameraBox.setSelectedId(0, juce::dontSendNotification);
+        refreshSizeBox(cameraBox.getItemText(index));
         return "\"" + cameraBox.getItemText(index) + "\": " + err;
     }
     preview = camera.createPreview();
     if (preview != nullptr) addAndMakeVisible(*preview);
+    cameraBox.setSelectedItemIndex(index, juce::dontSendNotification); // (also when SIZE opened it again)
     juce::PropertiesFile pf(settingsOptions());
     pf.setValue("videoCamera", cameraBox.getItemText(index));
     pf.saveIfNeeded();
+    refreshSizeBox(cameraBox.getItemText(index));
+    // the chosen SIZE gave no picture: AUTO took over - said, not hidden
+    const auto inUse = camera.getSizeInUse();
+    if (pref.isNotEmpty() && inUse.upToFirstOccurrenceOf(" ", false, false) != pref.upToFirstOccurrenceOf(" ", false, false))
+        setStatus("SIZE " + pref + " gave no picture - AUTO is used" + (inUse.isNotEmpty() ? " (" + inUse + ")." : juce::String(".")));
     resized();
     return {};
 }
@@ -743,8 +802,11 @@ void CameraView::resized()
     }
     auto top = r.removeFromTop(26);
     top.removeFromLeft(70);
-    const int cam2W = camera2 != nullptr ? juce::jmin(240, juce::jmax(0, top.getWidth() - 138 - 128)) : 0;
-    cameraBox.setBounds(top.removeFromLeft(juce::jmin(320, juce::jmax(120, top.getWidth() - 138 - (cam2W > 0 ? cam2W + 8 : 0)))));
+    const int sizeW = juce::jmin(150, juce::jmax(90, top.getWidth() - 138 - 128 - 8));
+    const int cam2W = camera2 != nullptr ? juce::jmin(240, juce::jmax(0, top.getWidth() - 138 - 128 - sizeW - 8)) : 0;
+    cameraBox.setBounds(top.removeFromLeft(juce::jmin(320, juce::jmax(120, top.getWidth() - 138 - sizeW - 8 - (cam2W > 0 ? cam2W + 8 : 0)))));
+    top.removeFromLeft(8);
+    sizeBox.setBounds(top.removeFromLeft(juce::jmin(sizeW, top.getWidth())));
     top.removeFromLeft(8);
     inRecButton.setBounds(top.removeFromLeft(juce::jmin(130, top.getWidth())));
     if (camera2 != nullptr)
@@ -760,7 +822,7 @@ void CameraView::resized()
     boxButton.setBounds(scr.removeFromLeft(juce::jmin(110, scr.getWidth())));
     scr.removeFromLeft(6);
     swapButton.setBounds(scr.removeFromLeft(juce::jmin(64, scr.getWidth())));
-    r.removeFromBottom(22); // status line
+    r.removeFromBottom(34); // status line (2 lines: camera problems say what to check)
     auto bottom = r.removeFromBottom(26);
     bottom.removeFromLeft(110);
     offsetSlider.setBounds(bottom.removeFromLeft(juce::jmin(300, bottom.getWidth())));
@@ -835,10 +897,10 @@ void CameraView::paint(juce::Graphics& g)
     r.removeFromTop(6);
     g.drawText("SCREEN", r.removeFromTop(26).removeFromLeft(66), juce::Justification::centredLeft, false);
     {
-        auto st = r.removeFromBottom(22);
+        auto st = r.removeFromBottom(34);
         g.setFont(Fonts::get().regular(12.0f));
         g.setColour(text);
-        g.drawFittedText(status, st, juce::Justification::centredLeft, 1, 0.85f);
+        g.drawFittedText(status, st, juce::Justification::centredLeft, 2, 0.85f);
         g.setFont(Fonts::get().label(11.0f));
         g.setColour(textDim);
     }
@@ -1013,6 +1075,7 @@ void CameraView::refresh()
         cameraBox.setSelectedId(0, juce::dontSendNotification);
     screenBox.setEnabled(ScreenCapture::isSupported() && !screen.isRecording());
     camera2Box.setEnabled(camera2 != nullptr && !camera2->isRecording());
+    sizeBox.setEnabled(VideoCapture::isSupported() && !camera.isRecording() && lastCameraIndex >= 0);
     applyScreenRecVisibility();
     boxButton.setEnabled(screen.isOpen());
     swapButton.setEnabled(screen.isOpen());

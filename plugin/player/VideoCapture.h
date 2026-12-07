@@ -7,7 +7,11 @@
 //     preview), the first live picture is waited for, the take is written as WMV. Cameras that only exist for
 //     DirectShow (virtual cameras such as OBS Virtual Camera) and cameras Media Foundation cannot start go through
 //     JUCE's DirectShow camera instead, with the size range widened until one of the camera's sizes fits.
-//   macOS (VideoCapture.cpp): AVFoundation via JUCE.
+//     Order (owner 2026-12-07, every new camera had its own problem): the SIZE the user chose, then the camera's own
+//     current setting (what most apps use - virtual / phone cameras often work only there), then AMPSURD's ranking.
+//     A size that sends only one flat colour (no video in it) is skipped (PictureCheck.h).
+//   macOS (VideoCapture.cpp): AVFoundation via JUCE (the system chooses the format; SIZE: AUTO or SMALLER); the first
+//     pictures are checked and a flat one is reported.
 // The public calls are message-thread only. onError / onInfo may be called from any thread.
 // Switching the camera during a take (owner 2026-12-02): the new camera is opened and starts recording while the old
 // one goes on; once the new one records, the old one stops (a second later). A take is then several camera files
@@ -53,6 +57,14 @@ public:
     struct Part { juce::File file; juce::int64 firstFrameMs = 0; };
     const std::vector<Part>& getRecordedParts() const { return parts; }
 
+    // SIZE (owner 2026-12-07: a way out for cameras AMPSURD cannot foresee). Set before open / a switch: "" = AUTO,
+    // else one of getSizeChoices() ("1280x720 30 fps" on Windows, "SMALLER" on macOS). A size that gives no picture
+    // falls back to AUTO.
+    void setPreferredSize(const juce::String& s) { preferredSize = s; }
+    // the sizes the open camera offers (largest first; empty = only AUTO), and the one in use ("" = not known)
+    juce::StringArray getSizeChoices() const;
+    juce::String getSizeInUse() const;
+
     std::function<void(const juce::String&)> onError; // shown to the user (any thread)
     std::function<void(const juce::String&)> onInfo;  // for the log: devices, formats, what was chosen, codes (any thread)
 
@@ -70,6 +82,7 @@ private:
 
     std::unique_ptr<Impl> impl, retiring;
     std::vector<Part> parts;
+    juce::String preferredSize;
     int openIndex = -1;
     bool recording = false;
 };

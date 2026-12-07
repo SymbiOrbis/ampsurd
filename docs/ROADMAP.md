@@ -84,6 +84,13 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k7. Cameras in general (owner 2026-12-07) — IMPLEMENTED 2026-12-07, released in 0.9.38, awaiting test
+"Every new source of video creates a problem" (Canon R50, OBS Virtual Camera, DroidCam): AMPSURD chose the camera's
+format itself; virtual / phone cameras often work only at their own setting. Now (Windows): the SIZE chosen by the
+user, then the camera's own setting, then AMPSURD's ranking; flat pictures (green / black) skipped; SIZE menu per
+camera; clearer messages. Mac: flat-picture check + SIZE AUTO / SMALLER (the system picks the format). Owner test list:
+built-in webcam, USB webcam, DroidCam, OBS Virtual Camera, Continuity Camera (Mac), a capture card.
+
 ## 3k6. VIDEO editing in the player (owner 2026-12-04) — PHASES 1-3 IMPLEMENTED 2026-12-04, released in 0.9.35, awaiting test on Windows / Mac
 Phase 1: a VIDEO lane with cuts (picture + sound or picture only), undo, PLAY skips them, MP4 export with them; IN
 SCREEN REC switch for the camera window. Phase 2: RE-FILM (video punch-in: picture only or picture + sound). Phase 3:

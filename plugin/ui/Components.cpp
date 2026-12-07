@@ -3353,7 +3353,12 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
         juce::MessageManager::callAsync([sp, e] {
             if (sp == nullptr) return;
             sp->setStatus("Camera: " + e);
-            if (sp->cameraWindow != nullptr) sp->cameraWindow->view().setStatus("Camera: " + e);
+            if (sp->cameraWindow != nullptr)
+            {
+                sp->cameraWindow->view().setStatus("Camera: " + e);
+                // over the picture too (owner 2026-12-07: say clearly when a camera gives no real picture)
+                sp->cameraWindow->view().showNotice("CAMERA PROBLEM - see the message below", 10.0, false);
+            }
         });
     };
     // which camera, its formats, what was chosen, error codes (owner 2026-11-26: the Canon R50 could not be opened)

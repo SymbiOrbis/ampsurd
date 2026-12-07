@@ -6,6 +6,32 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-07 — Release 0.9.38: cameras in general (Windows + macOS) - Claude (Opus 5.5)
+
+- Owner: "Why is it that every new source of video creates a problem? ... check the issue in general". Cause: AMPSURD
+  (Windows) always chose the camera's format itself and ignored the camera's own setting; real webcams cope, virtual /
+  phone cameras often send a real picture only at their own setting (R50 1080p only, OBS not a Media Foundation
+  device, DroidCam empty frames at other sizes). Proposed 1-4 + a test list; owner: "Yes".
+- Windows (VideoCapture_win.cpp): the order is SIZE (user) > the camera's own current media type (read before
+  anything is set; not when < 24 fps or > 1920x1080) > the ranking as before. Flat pictures of any colour (new
+  player/PictureCheck.h: a 16x12 sample grid within +-4) are waited out for 2 s (cameras starting send black), then
+  that size is skipped (at most 4 flat sizes, 6 failures); all flat = the first one shown anyway + a message naming
+  what to check. DirectShow: SIZE as exact min = max size first; the first 2 s are checked too (message only).
+  Messages for "could not be started" / "sent no picture" name what to check. Start timeout 20 s.
+- macOS (VideoCapture.cpp): JUCE gives AVFoundation no size (only the High / Medium preset), so SIZE = AUTO / SMALLER
+  (Medium). After the preview starts, a listener checks the pictures for 3 s (then removed: JUCE's pictures come from a
+  still-picture output); only flat ones = the message. The "could not be started" message names the privacy setting.
+- Camera window: SIZE menu next to the camera (AUTO + the sizes the camera offers, largest first; remembered per
+  camera in videoCameraSize_<name>, the offered sizes in videoCameraSizes_<name> so a size can be chosen when the
+  camera did not start); choosing one opens the camera again; disabled during a take; a SIZE that gave no picture says
+  "AUTO is used". CAMERA 2 uses the same per-camera SIZE. Camera problems: a red notice over the picture + the status
+  line (now 2 lines).
+- Not done: a frozen-picture check (OBS showing a still scene sends identical pictures legitimately).
+- Files: plugin/player/PictureCheck.h (new), VideoCapture.h/.cpp, VideoCapture_win.cpp, ui/CameraWindow.h/.cpp,
+  ui/Components.cpp, tests/recorder_test.cpp.
+- Tested: Linux - recorder_test ALL PASS (new CAMERA PICTURE CHECK: flat green / black found, a dark noisy room and a
+  green backdrop not); ui_snapshot builds (camera window). Windows / macOS: CI builds only. NOT tested with cameras.
+
 ## 2026-12-07 — Release 0.9.37: DroidCam green picture (Windows) - Claude (Opus 5.5)
 
 - Owner: "with droid cam i get a green background, no image in ampsurd. in the PC app i see the picture".
