@@ -292,6 +292,25 @@ struct Format
     }
 };
 
+// A picture with no video data in it: zero YUV turns into one flat green (R, B ~0, G ~135). A sample grid is enough.
+bool isEmptyPicture(const juce::Image& img)
+{
+    if (!img.isValid()) return false;
+    const juce::Image::BitmapData bd(img, juce::Image::BitmapData::readOnly);
+    const auto first = bd.getPixelColour(img.getWidth() / 2, img.getHeight() / 2);
+    if (!(first.getGreen() > 60 && first.getRed() < 40 && first.getBlue() < 40)) return false;
+    for (int gy = 1; gy < 12; ++gy)
+        for (int gx = 1; gx < 16; ++gx)
+        {
+            // one flat colour (a real green backdrop has light and noise in it)
+            const auto c = bd.getPixelColour(gx * (img.getWidth() - 1) / 16, gy * (img.getHeight() - 1) / 12);
+            if (std::abs(c.getRed() - first.getRed()) > 3 || std::abs(c.getGreen() - first.getGreen()) > 3
+                || std::abs(c.getBlue() - first.getBlue()) > 3)
+                return false;
+        }
+    return true;
+}
+
 int subtypeRank(const GUID& g)
 {
     if (g == MFVideoFormat_NV12) return 0; // no decoding, cheap conversion
@@ -750,9 +769,19 @@ private:
                 const size_t attempts = formats.empty() ? 1 : juce::jmin<size_t>(formats.size(), 6);
                 Result r;
                 r.message = messageFor(Cause::other);
-                for (size_t k = 0; k < attempts && !threadShouldExit(); ++k)
+                // sizes that sent only empty (green) pictures - e.g. DroidCam at a size its phone app is not set to
+                std::vector<std::pair<UINT32, UINT32>> emptySizes;
+                const Format* lastEmpty = nullptr;
+                auto isEmptySize = [&](const Format& x) {
+                    return std::find(emptySizes.begin(), emptySizes.end(), std::make_pair(x.w, x.h)) != emptySizes.end();
+                };
+                size_t tried = 0;
+                for (size_t k = 0; (formats.empty() ? k < 1 : k < formats.size()) && tried < attempts + emptySizes.size()
+                                   && !threadShouldExit(); ++k)
                 {
                     const Format* f = formats.empty() ? nullptr : &formats[k];
+                    if (f != nullptr && isEmptySize(*f)) continue;
+                    ++tried;
                     if (k > 0)
                     {
                         hr = createReader(); // a fresh start for the next format
@@ -764,6 +793,21 @@ private:
                          + juce::String(width) + "x" + juce::String(height));
                     if (readOne(hr, ts))
                     {
+                        // an empty picture (all green: zero video data) for ~1.2 s = this size gives nothing; another may
+                        bool empty = isEmptyPicture(current);
+                        const auto until = juce::Time::getMillisecondCounter() + 1200;
+                        while (empty && !threadShouldExit() && juce::Time::getMillisecondCounter() < until && readOne(hr, ts))
+                            empty = isEmptyPicture(current);
+                        if (empty && f != nullptr && !threadShouldExit())
+                        {
+                            info("only empty (green) pictures from " + f->describe() + " - trying another size");
+                            emptySizes.push_back({ f->w, f->h });
+                            lastEmpty = f;
+                            r = Result { false, Cause::other,
+                                         "The camera sends only empty (green) pictures. If it is a phone app (e.g. DroidCam), "
+                                         "set its video size to 640x480 or 1280x720 and choose the camera again." };
+                            continue;
+                        }
                         info("live: first picture " + juce::String(width) + "x" + juce::String(height)
                              + (f != nullptr ? " from " + f->describe() : juce::String()));
                         r = Result { true, Cause::none, {} };
@@ -772,6 +816,19 @@ private:
                     }
                     r = fail(hr, "the first picture");
                     if (r.cause == Cause::permission || r.cause == Cause::inUse || r.cause == Cause::gone) break; // another format would not help
+                }
+                if (!running && lastEmpty != nullptr && !threadShouldExit())
+                {
+                    // every size was empty: show the first one anyway (the phone app may start sending later)
+                    hr = createReader();
+                    if (SUCCEEDED(hr)) hr = select(&formats.front());
+                    if (SUCCEEDED(hr) && readOne(hr, ts))
+                    {
+                        info("every size sent empty pictures - using " + formats.front().describe() + " anyway");
+                        if (owner.onError) owner.onError(r.message);
+                        r = Result { true, Cause::none, {} };
+                        running = true;
+                    }
                 }
                 finishStart(r);
             }
@@ -953,7 +1010,7 @@ juce::String VideoCapture::openInto(Impl& im, int index)
     {
         info("Camera \"" + d.shown + "\": opening with Media Foundation, device path " + d.link);
         im.mf = std::make_unique<MfCamera>(*this, d.link, d.shown);
-        const auto r = im.mf->start(8000);
+        const auto r = im.mf->start(15000); // empty (green) sizes are skipped: ~1.5 s each
         if (r.ok) return {};
         im.mf.reset(); // releases the camera: it can be chosen again
         mfCause = r.cause;

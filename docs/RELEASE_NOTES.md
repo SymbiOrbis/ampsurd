@@ -21,6 +21,12 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.37 (beta)
+
+- Fixed (Windows): phone cameras such as DroidCam showed only a green picture. They send empty pictures at the sizes
+  their phone app is not set to; AMPSURD now notices that and tries the next size by itself (it says so in the log). If every
+  size is empty, it tells you to set the size in the phone app.
+
 ## AMPSURD 0.9.36 (beta)
 
 **Windows 10 / 11 (64-bit):** AMPSURD-Windows-Setup.exe installs the VST3 plugin and the standalone app.

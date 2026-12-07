@@ -6,6 +6,19 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-07 — Release 0.9.37: DroidCam green picture (Windows) - Claude (Opus 5.5)
+
+- Owner: "with droid cam i get a green background, no image in ampsurd. in the PC app i see the picture".
+- Log: DroidCam Video opened with Media Foundation at YUY2 1280x720 30 fps, "live: first picture" - so the pictures came,
+  but empty (zero YUV = flat green). DroidCam sends a picture only at the size its app is set to (free: 640x480).
+- Fix (plugin/player/VideoCapture_win.cpp): isEmptyPicture() (one flat green over a 15x11 sample grid; a real green
+  backdrop has noise). After the first picture the camera is watched ~1.2 s; empty only = that size is skipped (all its
+  frame rates) and the next size is tried. All sizes empty = the first format is used anyway with a message to set the
+  size in the phone app. Start timeout 8 -> 15 s.
+- Tested: Windows / macOS CI build only. Not tested with DroidCam (owner).
+
+---
+
 ## 2026-12-05 — Release 0.9.36 + Session 6f: the video editor (camera window EDIT tab) - Claude (Opus 5.5)
 
 - Owner: "I'm missing user-friendly operation ... buttons instead of remembering keyboard shortcuts ... the video pop-up
