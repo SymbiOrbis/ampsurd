@@ -183,6 +183,7 @@ private:
     juce::File angleLoaded, angleFailed;
     bool angleShowing = false;
     juce::File loadedVideo;
+    double probedDuration = 0.0;                    // its length, read without a video player
     juce::File preloadTried;                        // loaded in the background once (for the bar under the video)
    #endif
     bool playingBack = false;

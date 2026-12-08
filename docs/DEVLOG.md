@@ -6,6 +6,20 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-08 — Release 0.9.39: a docking-station screen dark at STOP - Claude (Opus 5.5)
+
+- Owner (0.9.37): main screen recorded, the camera window on the second screen; that screen goes dark right when STOP
+  is pressed and stays dark until unplugged / restarted; the screen is on his docking station. His log: at 21:28:49 the
+  LifeCam (also on the dock) dropped out (0xC00D3EA2) and desktop duplication lost the screen at the same second - the
+  dock itself reset. Earlier (2026-11-13) the same dock's screen went dark with full screen (kiosk) mode.
+- What AMPSURD did at STOP on that screen: 1-2 s later the camera window opened the system's video player
+  (juce::VideoComponent = DirectShow with the EVR / VMR-7 renderer, a native Direct3D / DirectDraw video window) on the
+  finished camera file, only to know its length for the bar under the video. Most likely trigger (not proven).
+- Change (plugin/ui/CameraWindow.*): the length is read with ampsurd::video::probe (Media Foundation source reader /
+  AVAsset, no window, no renderer); the video player is created only at PLAY (it already loaded itself there). The bar
+  works before PLAY as before. The log says "Video player opened for <file>" each time one is created.
+- Not tested with the dock (CI builds only). If it still happens: the log shows whether a player was opened.
+
 ## 2026-12-07 — Release 0.9.38: cameras in general (Windows + macOS) - Claude (Opus 5.5)
 
 - Owner: "Why is it that every new source of video creates a problem? ... check the issue in general". Cause: AMPSURD

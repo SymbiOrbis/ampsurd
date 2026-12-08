@@ -68,6 +68,8 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.31 released 2026-12-01:** AMPSURD IRs from 0 mm (21 boxes per row, 0 - 100 mm; old presets keep their sound). Windows files to be signed by the owner.
 
+**Public beta v0.9.39 released 2026-12-08:** camera window: the video player opens at PLAY, not at STOP (a docking-station screen went dark at STOP - likely cause, not confirmed). Windows files to be signed by the owner.
+
 **Public beta v0.9.38 released 2026-12-07:** cameras in general (owner: "every new source of video creates a problem"): Windows tries the camera's own setting first, flat green / black pictures are detected (Windows and Mac), SIZE menu per camera, clearer messages. Not tested with real cameras yet.
 
 **Public beta v0.9.37 released 2026-12-07:** Windows: phone cameras (DroidCam) that sent only a green picture - AMPSURD now skips sizes with empty pictures and tries the next one. Not tested with DroidCam yet.

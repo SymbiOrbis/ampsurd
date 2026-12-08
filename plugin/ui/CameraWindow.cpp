@@ -1,6 +1,7 @@
 #include "CameraWindow.h"
 
 #include "Theme.h"
+#include "../player/VideoTools.h"
 
 #include <algorithm>
 #include <utility>
@@ -1085,11 +1086,13 @@ void CameraView::refresh()
     {
         const auto chosenFile = selectedSavedVideo();
         const auto want = chosenFile != juce::File() ? chosenFile : (player.takeHasVideo() && !player.isBusy() ? player.getTakeVideo() : juce::File());
+        // only its length is read now (no video player): opening the system's video player right at STOP blanked
+        // a screen on a docking station until it was unplugged (owner 2026-12-08). The player opens at PLAY.
         if (want != juce::File() && want != loadedVideo && want != preloadTried && want.existsAsFile())
         {
             preloadTried = want;
             seekStart = -1.0;
-            if (loadPlayback(want).failed()) loadedVideo = juce::File();
+            probedDuration = ampsurd::video::toolsSupported() ? juce::jmax(0.0, ampsurd::video::probe(want).duration) : 0.0;
         }
     }
    #endif
@@ -1195,6 +1198,7 @@ juce::Result CameraView::loadPlayback(const juce::File& f)
         return r;
     }
     loadedVideo = f;
+    if (camera.onInfo) camera.onInfo("Video player opened for " + f.getFileName()); // (when a screen misbehaves: when it happened)
     return r;
 }
 #endif
@@ -1297,6 +1301,11 @@ double CameraView::videoDuration() const
         const auto chosenFile = selectedSavedVideo();
         const auto want = chosenFile != juce::File() ? chosenFile : player.getTakeVideo();
         if (want == loadedVideo) return playback->getVideoDuration();
+    }
+    {
+        const auto chosenFile = selectedSavedVideo();
+        const auto want = chosenFile != juce::File() ? chosenFile : player.getTakeVideo();
+        if (want == preloadTried) return probedDuration; // read without opening the video player
     }
    #endif
     return 0.0;

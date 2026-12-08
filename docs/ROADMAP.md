@@ -84,6 +84,9 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k8. Docking-station screen dark at STOP (owner 2026-12-08) — FIX ATTEMPT released in 0.9.39, awaiting test
+The camera window no longer opens the system video player at STOP (only at PLAY). Cause not proven.
+
 ## 3k7. Cameras in general (owner 2026-12-07) — IMPLEMENTED 2026-12-07, released in 0.9.38, awaiting test
 "Every new source of video creates a problem" (Canon R50, OBS Virtual Camera, DroidCam): AMPSURD chose the camera's
 format itself; virtual / phone cameras often work only at their own setting. Now (Windows): the SIZE chosen by the

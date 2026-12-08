@@ -21,6 +21,12 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.39 (beta)
+
+- Camera window: the video player is no longer opened the moment a video take stops (only when you press PLAY).
+  A second screen on a docking station could go dark at STOP and stay dark until unplugged; this is the most
+  likely cause. Not confirmed yet - please report if it still happens.
+
 ## AMPSURD 0.9.38 (beta)
 
 - Cameras work more reliably, especially phone and virtual cameras (DroidCam, OBS Virtual Camera, Camo ...):
