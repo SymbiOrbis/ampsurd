@@ -49,6 +49,7 @@ target_sources(Ampsurd PRIVATE
   ui/CameraWindow.cpp
   ui/VideoThumbs.cpp
   ui/VideoEditor.cpp
+  ui/VideoView.cpp
   ui/CabIrMatrix.cpp
   ui/LogPanel.cpp
   AmpProfileFile.cpp

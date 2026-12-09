@@ -17,6 +17,7 @@
 #include "../player/VideoCapture.h"
 #include "Theme.h"
 #include "VideoEditor.h"
+#include "VideoView.h"
 
 namespace ampsurd::ui
 {
@@ -123,7 +124,6 @@ private:
     std::unique_ptr<juce::Component> preview2;
     juce::Rectangle<int> preview2Area;
     void openCamera2(int index);         // -1 = off
-    void updateAnglePlayback();          // while the take plays: the other pictures (CAM 2, RE-FILM, phone) where they are shown
     void listCameras();
     void listScreens();
     void chooseScreen(int index);      // -1 = none
@@ -176,16 +176,17 @@ private:
     juce::String notice;
     double noticeUntil = 0.0;
     bool noticeOk = true;
-   #if JUCE_WINDOWS || JUCE_MAC
-    juce::Result loadPlayback(const juce::File& f); // creates the player in the window, then loads (Windows needs both)
-    std::unique_ptr<juce::VideoComponent> playback; // the recorded take (muted; the sound comes from the player)
-    std::unique_ptr<juce::VideoComponent> anglePlayback; // another picture of the take where it is shown (muted)
-    juce::File angleLoaded, angleFailed;
-    bool angleShowing = false;
-    juce::File loadedVideo;
-    double probedDuration = 0.0;                    // its length, read without a video player
-    juce::File preloadTried;                        // loaded in the background once (for the bar under the video)
-   #endif
+    // the video plays in AMPSURD's own player (owner 2026-12-09: the system's player blanked a screen on a dock)
+    std::unique_ptr<VideoView> playback;
+    void makePlayback();                            // the player picture, in the window (made at the first PLAY)
+    std::vector<VideoView::Segment> takeSegments() const; // which file is shown when (camera switch, other pictures, cuts)
+    double videoNow() const;                        // the video time playing now
+    double takeDuration() const;                    // the take's length in video time (all its cameras)
+    double fileDuration = 0.0;                      // the saved video playing: its length
+    double fileClockMs = 0.0, fileClockFrom = 0.0;  // a saved video without sound: time runs from here
+    bool fileWithSound = false;
+    double probedDuration = 0.0;                    // the chosen saved video's length (read without a video player)
+    juce::File preloadTried;                        // its length was read once (for the bar under the video)
     bool playingBack = false;
     // the bar under the video (owner 2026-11-12): where the video is, drag / click to go anywhere in it
     juce::Slider seekBar;

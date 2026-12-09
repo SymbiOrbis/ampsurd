@@ -1,6 +1,7 @@
 // Windows: VideoTools with Media Foundation (part of Windows). HEVC (newer phones) needs Microsoft's free
 // "HEVC Video Extensions"; without them such a file cannot be read and the error says so.
 #include "VideoTools.h"
+#include "VideoSound.h"
 
 #ifndef NOMINMAX
   #define NOMINMAX
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -59,6 +61,38 @@ ComPtr<IMFSourceReader> openReader(const juce::File& f, bool videoProcessing, HR
     ComPtr<IMFSourceReader> r;
     hr = MFCreateSourceReaderFromURL(f.getFullPathName().toWideCharPointer(), ra.Get(), &r);
     return SUCCEEDED(hr) ? r : nullptr;
+}
+
+// a decoded RGB32 picture as a juce image (full size, opaque)
+juce::Image pictureOf(IMFSample* sample, int w, int h)
+{
+    ComPtr<IMFMediaBuffer> b;
+    if (sample == nullptr || FAILED(sample->ConvertToContiguousBuffer(&b))) return {};
+    BYTE* base = nullptr;
+    LONG pitch = 0;
+    ComPtr<IMF2DBuffer> b2;
+    bool locked2d = false;
+    DWORD len = 0;
+    if (SUCCEEDED(b.As(&b2)) && SUCCEEDED(b2->Lock2D(&base, &pitch))) locked2d = true;
+    else
+    {
+        if (FAILED(b->Lock(&base, nullptr, &len))) return {};
+        pitch = w * 4;
+        if (len < (DWORD) (w * 4 * h)) { b->Unlock(); return {}; }
+    }
+    juce::Image full(juce::Image::ARGB, w, h, false, juce::SoftwareImageType());
+    {
+        juce::Image::BitmapData bd(full, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < h; ++y)
+        {
+            const BYTE* src = base + (ptrdiff_t) y * pitch;
+            auto* dst = bd.getLinePointer(y);
+            std::memcpy(dst, src, (size_t) w * 4);
+            for (int x = 0; x < w; ++x) dst[x * 4 + 3] = 255;
+        }
+    }
+    if (locked2d) b2->Unlock2D(); else b->Unlock();
+    return full;
 }
 } // namespace
 
@@ -211,36 +245,8 @@ juce::Image FrameGrabber::grab(double t, int maxW, int maxH)
         if (ts >= target - 200000) break; // within 20 ms
     }
     if (best == nullptr) return {};
-    ComPtr<IMFMediaBuffer> b;
-    if (FAILED(best->ConvertToContiguousBuffer(&b))) return {};
-    BYTE* base = nullptr;
-    LONG pitch = 0;
-    ComPtr<IMF2DBuffer> b2;
-    bool locked2d = false;
-    DWORD len = 0;
-    if (SUCCEEDED(b.As(&b2)) && SUCCEEDED(b2->Lock2D(&base, &pitch))) locked2d = true;
-    else
-    {
-        if (FAILED(b->Lock(&base, nullptr, &len))) return {};
-        pitch = impl->w * 4;
-    }
-    juce::Image full(juce::Image::ARGB, impl->w, impl->h, false);
-    {
-        juce::Image::BitmapData bd(full, juce::Image::BitmapData::writeOnly);
-        for (int y = 0; y < impl->h; ++y)
-        {
-            const BYTE* src = base + (ptrdiff_t) y * pitch;
-            auto* dst = bd.getLinePointer(y);
-            for (int x = 0; x < impl->w; ++x)
-            {
-                dst[x * 4] = src[x * 4];
-                dst[x * 4 + 1] = src[x * 4 + 1];
-                dst[x * 4 + 2] = src[x * 4 + 2];
-                dst[x * 4 + 3] = 255;
-            }
-        }
-    }
-    if (locked2d) b2->Unlock2D(); else b->Unlock();
+    juce::Image full = pictureOf(best.Get(), impl->w, impl->h);
+    if (!full.isValid()) return {};
     // upright and small
     const int rot = ((impl->rotation % 360) + 360) % 360;
     const bool turn = rot == 90 || rot == 270;
@@ -256,5 +262,176 @@ juce::Image FrameGrabber::grab(double t, int maxW, int maxH)
     else if (rot == 270) tr = juce::AffineTransform::rotation(-juce::MathConstants<float>::halfPi).translated(0.0f, (float) impl->w).scaled(scale);
     g.drawImageTransformed(full, tr, false);
     return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+struct FrameReader::Impl
+{
+    MfUser mf;
+    ComPtr<IMFSourceReader> reader;
+    int w = 0, h = 0, rotation = 0;
+    LONGLONG first = -1;
+    bool ok = false;
+};
+
+FrameReader::FrameReader(const juce::File& f) : file(f), impl(std::make_unique<Impl>())
+{
+    HRESULT hr = S_OK;
+    impl->reader = openReader(f, true, hr);
+    if (impl->reader == nullptr) return;
+    auto& r = *impl->reader.Get();
+    r.SetStreamSelection((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    r.SetStreamSelection(kVideo, TRUE);
+    ComPtr<IMFMediaType> nt;
+    if (FAILED(r.GetNativeMediaType(kVideo, 0, &nt))) return;
+    UINT32 w = 0, h = 0;
+    MFGetAttributeSize(nt.Get(), MF_MT_FRAME_SIZE, &w, &h);
+    impl->rotation = (int) MFGetAttributeUINT32(nt.Get(), MF_MT_VIDEO_ROTATION, 0);
+    ComPtr<IMFMediaType> t;
+    MFCreateMediaType(&t);
+    t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    t->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+    MFSetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, w, h);
+    if (FAILED(r.SetCurrentMediaType(kVideo, nullptr, t.Get()))) return;
+    impl->w = (int) w;
+    impl->h = (int) h;
+    // the first picture's time (as FrameGrabber: the files' times do not always start at 0)
+    DWORD flags = 0;
+    LONGLONG ts = 0;
+    ComPtr<IMFSample> s;
+    for (int i = 0; i < 10 && SUCCEEDED(r.ReadSample(kVideo, 0, nullptr, &flags, &ts, &s)) && (flags & MF_SOURCE_READERF_ENDOFSTREAM) == 0; ++i)
+        if (s != nullptr) { impl->first = ts; break; }
+    impl->ok = impl->first >= 0 && w > 0 && h > 0;
+    if (impl->ok) seek(0.0);
+}
+
+FrameReader::~FrameReader() = default;
+bool FrameReader::isOk() const { return impl->ok; }
+int FrameReader::getRotation() const { return impl->rotation; }
+
+bool FrameReader::seek(double t)
+{
+    if (!impl->ok) return false;
+    PROPVARIANT pos;
+    InitPropVariantFromInt64(impl->first + (LONGLONG) (std::max(0.0, t) * 1.0e7), &pos);
+    const HRESULT hr = impl->reader->SetCurrentPosition(GUID_NULL, pos);
+    PropVariantClear(&pos);
+    return SUCCEEDED(hr);
+}
+
+juce::Image FrameReader::next(double& t)
+{
+    if (!impl->ok) return {};
+    for (int i = 0; i < 8; ++i)
+    {
+        DWORD flags = 0;
+        LONGLONG ts = 0;
+        ComPtr<IMFSample> s;
+        if (FAILED(impl->reader->ReadSample(kVideo, 0, nullptr, &flags, &ts, &s)) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) return {};
+        if (s == nullptr) continue; // (a gap in the stream)
+        t = (double) (ts - impl->first) / 1.0e7;
+        return pictureOf(s.Get(), impl->w, impl->h);
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+namespace
+{
+class MfSoundReader final : public StreamedSoundReader
+{
+public:
+    MfSoundReader(const juce::File& f, double rate, int ch, double seconds) : StreamedSoundReader(rate, ch, seconds), file(f) {}
+
+protected:
+    bool jumpTo(double t) override
+    {
+        if (!open()) return false;
+        PROPVARIANT pos;
+        InitPropVariantFromInt64((LONGLONG) (std::max(0.0, t) * 1.0e7), &pos);
+        const HRESULT hr = reader->SetCurrentPosition(GUID_NULL, pos);
+        PropVariantClear(&pos);
+        return SUCCEEDED(hr);
+    }
+    bool decodeMore(std::vector<float>& out, double& t) override
+    {
+        if (!open()) return false;
+        for (int i = 0; i < 16; ++i)
+        {
+            DWORD flags = 0;
+            LONGLONG ts = 0;
+            ComPtr<IMFSample> s;
+            if (FAILED(reader->ReadSample(kAudio, 0, nullptr, &flags, &ts, &s)) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) return false;
+            if (s == nullptr) continue;
+            ComPtr<IMFMediaBuffer> b;
+            if (FAILED(s->ConvertToContiguousBuffer(&b))) continue;
+            BYTE* data = nullptr;
+            DWORD len = 0;
+            if (FAILED(b->Lock(&data, nullptr, &len))) continue;
+            const auto* x = reinterpret_cast<const float*>(data);
+            out.assign(x, x + len / sizeof(float));
+            b->Unlock();
+            t = (double) ts / 1.0e7;
+            return true;
+        }
+        return false;
+    }
+
+private:
+    // made on the reading thread (the player's read-ahead thread), which gets COM there
+    bool open()
+    {
+        if (reader != nullptr) return true;
+        if (failed) return false;
+        static thread_local HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        juce::ignoreUnused(com);
+        HRESULT hr = S_OK;
+        reader = openReader(file, false, hr);
+        if (reader != nullptr)
+        {
+            reader->SetStreamSelection((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE);
+            ComPtr<IMFMediaType> mt;
+            MFCreateMediaType(&mt);
+            mt->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            mt->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+            if (FAILED(reader->SetStreamSelection(kAudio, TRUE)) || FAILED(reader->SetCurrentMediaType(kAudio, nullptr, mt.Get())))
+                reader = nullptr;
+        }
+        failed = reader == nullptr;
+        return !failed;
+    }
+    MfUser mf;
+    juce::File file;
+    ComPtr<IMFSourceReader> reader;
+    bool failed = false;
+};
+} // namespace
+
+std::unique_ptr<juce::AudioFormatReader> openSoundReader(const juce::File& f, juce::String& error)
+{
+    // what the sound is (rate, channels, length), read once here
+    MfUser mf;
+    HRESULT hr = S_OK;
+    auto r = openReader(f, false, hr);
+    if (r == nullptr) { error = hrText("The video cannot be opened", hr); return nullptr; }
+    r->SetStreamSelection((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    if (FAILED(r->SetStreamSelection(kAudio, TRUE))) { error = "The video has no sound."; return nullptr; }
+    ComPtr<IMFMediaType> t;
+    MFCreateMediaType(&t);
+    t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    t->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+    hr = r->SetCurrentMediaType(kAudio, nullptr, t.Get());
+    if (FAILED(hr)) { error = hrText("The video's sound cannot be decoded", hr); return nullptr; }
+    ComPtr<IMFMediaType> cur;
+    if (FAILED(r->GetCurrentMediaType(kAudio, &cur))) { error = "The video's sound cannot be decoded."; return nullptr; }
+    const int ch = (int) std::max<UINT32>(1, MFGetAttributeUINT32(cur.Get(), MF_MT_AUDIO_NUM_CHANNELS, 2));
+    const double rate = (double) MFGetAttributeUINT32(cur.Get(), MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000);
+    double seconds = 0.0;
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    if (SUCCEEDED(r->GetPresentationAttribute((DWORD) MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &v))) seconds = (double) v.uhVal.QuadPart / 1.0e7;
+    PropVariantClear(&v);
+    if (seconds <= 0.0 || rate <= 0.0) { error = "The video has no sound."; return nullptr; }
+    return std::make_unique<MfSoundReader>(f, rate, ch, seconds);
 }
 } // namespace ampsurd::video

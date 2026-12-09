@@ -12,6 +12,8 @@
 #include <juce_core/juce_core.h>
 #include <juce_graphics/juce_graphics.h>
 
+namespace juce { class AudioFormatReader; }
+
 namespace ampsurd::video
 {
 bool toolsSupported();
@@ -46,4 +48,29 @@ private:
     juce::File file;
     std::unique_ptr<Impl> impl;
 };
+
+// PICTURES ONE AFTER ANOTHER, for playing a video in AMPSURD's own player (owner 2026-12-09: the system's video player
+// blanked a screen on a docking station). Keeps the file open; every call (also creating and deleting it) from ONE
+// thread.
+class FrameReader
+{
+public:
+    explicit FrameReader(const juce::File& f);
+    ~FrameReader();
+    bool isOk() const;
+    int getRotation() const;      // clockwise degrees to show the pictures upright (phones: 90)
+    bool seek(double t);          // the next picture is the one at (or a little before) t seconds
+    juce::Image next(double& t);  // the next picture (full size, as stored) and its time; invalid at the end
+    const juce::File& getFile() const { return file; }
+
+    struct Impl;
+
+private:
+    juce::File file;
+    std::unique_ptr<Impl> impl;
+};
+
+// a video file's own sound as an audio reader (its own rate; float samples; seeking works), for playing a saved
+// video with its sound through AMPSURD. nullptr (and the reason) when it has none / cannot be read.
+std::unique_ptr<juce::AudioFormatReader> openSoundReader(const juce::File& f, juce::String& error);
 } // namespace ampsurd::video

@@ -238,6 +238,14 @@ public:
 
     juce::File getRecordingsFolder() const;
 
+    // SAVED VIDEO SOUND (owner 2026-12-09): a saved video's own sound while it is watched in the camera window - played
+    // through AMPSURD (the song is stopped then), added before the safety limiter. Message thread.
+    juce::String playFileSound(std::unique_ptr<juce::AudioFormatReader> reader, double fromSeconds); // empty = ok
+    void seekFileSound(double seconds);
+    void stopFileSound();
+    bool isFileSoundPlaying() const { return fileSoundOn.load(); }
+    double getFileSoundSeconds() const { return (double) fileSoundPos.load() / sampleRate; } // where it is in the file
+
     // for tests: render what an export would contain, at the session rate (no file)
     juce::String renderMix(bool withBacking, juce::AudioBuffer<float>& out, int& startOffset);
 
@@ -284,6 +292,7 @@ private:
         juce::AudioSource& out() { return resampler ? (juce::AudioSource&) *resampler : (juce::AudioSource&) *buffering; }
     };
     std::unique_ptr<Track> makeTrack(const juce::File&, juce::String& error, juce::int64& sessionLength);
+    std::unique_ptr<Track> makeTrack(std::unique_ptr<juce::AudioFormatReader>, juce::String& error, juce::int64& sessionLength);
     void seek(Track&, juce::int64 sessionPos);           // message thread, takes trackLock
     void waitReady(Track&, int timeoutMs);
     void readTrack(Track&, juce::AudioBuffer<float>&, int n, bool offline) noexcept; // audio thread, trackLock held
@@ -294,6 +303,10 @@ private:
     std::unique_ptr<Track> backing;
     std::atomic<bool> backingReady { false };
     std::atomic<juce::int64> backingLength { 0 }; // session samples
+    std::unique_ptr<Track> fileSound;              // a saved video's sound (trackLock)
+    std::atomic<bool> fileSoundOn { false };
+    std::atomic<juce::int64> fileSoundPos { 0 }, fileSoundLength { 0 }; // session samples
+    juce::AudioBuffer<float> bufC;
 
     juce::CriticalSection writerLock; // guards every lane's writer
 

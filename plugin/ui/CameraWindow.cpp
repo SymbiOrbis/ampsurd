@@ -314,12 +314,7 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
     };
     ed.onStop = [this] { stopPlayback(); };
     ed.isPlaying = [this] { return playingBack && !playingFile; };
-    ed.playPosition = [this] {
-       #if JUCE_WINDOWS || JUCE_MAC
-        if (playback != nullptr) return playback->getPlayPosition();
-       #endif
-        return editor->getPlayhead();
-    };
+    ed.playPosition = [this] { return playingBack ? videoNow() : editor->getPlayhead(); };
     ed.onSeekWhilePlaying = [this](double v) { seekTo(v, true); };
     ed.onRefilm = [this](double a, double b, bool ws) {
         if (onEditRefilm && onEditRefilm(a, b, ws)) { setTab(0); returnToEdit = true; } // the camera's picture while it films
@@ -795,10 +790,7 @@ void CameraView::resized()
     {
         editor->setBounds(r);
         layoutPictures();
-       #if JUCE_WINDOWS || JUCE_MAC
         if (playback != nullptr) playback->setBounds(playArea());
-        if (anglePlayback != nullptr) anglePlayback->setBounds(playArea());
-       #endif
         return;
     }
     auto top = r.removeFromTop(26);
@@ -875,10 +867,7 @@ void CameraView::resized()
     placeBox();
     if (areaChanged && camera.isRecording()) pushKey(); // maximised / resized during a take: the box as it is now
     if (boxView != nullptr && boxView->isVisible()) boxView->toFront(false);
-   #if JUCE_WINDOWS || JUCE_MAC
     if (playback != nullptr) playback->setBounds(r);
-    if (anglePlayback != nullptr) anglePlayback->setBounds(r);
-   #endif
 }
 
 void CameraView::paint(juce::Graphics& g)
@@ -1038,28 +1027,21 @@ void CameraView::refresh()
         }
     }
     // playback ends with the video, or when the player was stopped elsewhere
-   #if JUCE_WINDOWS || JUCE_MAC
-    // (the video's own isPlaying() can lag behind on Windows: it ends at its last frame or when the player stops)
-    if (playingBack && (playback == nullptr || (!playingFile && st != S::playing)
-                        || (playback->getVideoDuration() > 0.0 && playback->getPlayPosition() >= playback->getVideoDuration() - 0.05)))
-        stopPlayback();
-   #endif
-   #if JUCE_WINDOWS || JUCE_MAC
-    // VIDEO cuts while the take plays here: a part cut with the sound is skipped (picture and sound), a part cut
-    // without it is black (the video is hidden there)
-    if (playingBack && !playingFile && playback != nullptr)
+    if (playingBack)
+    {
+        const double v = videoNow();
+        const bool ended = playingFile ? (fileDuration > 0.0 && v >= fileDuration - 0.05) || (fileWithSound && !player.isFileSoundPlaying())
+                                       : st != S::playing || v >= takeDuration() - 0.05;
+        if (ended) stopPlayback();
+    }
+    // VIDEO cuts while the take plays here: a part cut with the sound is skipped (picture and sound); a part cut
+    // without it is black (its segment has no picture)
+    if (playingBack && !playingFile)
     {
         const auto& cuts = player.getVideoCuts();
-        const double v = playback->getPlayPosition();
-        const int i = ampsurd::video::cutAt(cuts, v);
+        const int i = ampsurd::video::cutAt(cuts, videoNow());
         if (i >= 0 && cuts[(size_t) i].withSound) seekTo(cuts[(size_t) i].to, true);
-        const bool black = i >= 0 && !cuts[(size_t) i].withSound;
-        updateAnglePlayback();
-        const bool mainShown = !black && !angleShowing;
-        if (playback->isVisible() != mainShown) { playback->setVisible(mainShown); repaint(); }
-        if (anglePlayback != nullptr && anglePlayback->isVisible() != (angleShowing && !black)) anglePlayback->setVisible(angleShowing && !black);
     }
-   #endif
     const juce::String playText = playingBack ? juce::String::charToString((juce::juce_wchar) 0x25A0) + " STOP"
                                               : juce::String::charToString((juce::juce_wchar) 0x25B6) + " PLAY";
     if (playButton.getButtonText() != playText) playButton.setButtonText(playText);
@@ -1081,21 +1063,17 @@ void CameraView::refresh()
     boxButton.setEnabled(screen.isOpen());
     swapButton.setEnabled(screen.isOpen());
     // the bar under the video: the chosen video's length (loaded in the background when stopped)
-   #if JUCE_WINDOWS || JUCE_MAC
     if (!recording && !playingBack)
     {
-        const auto chosenFile = selectedSavedVideo();
-        const auto want = chosenFile != juce::File() ? chosenFile : (player.takeHasVideo() && !player.isBusy() ? player.getTakeVideo() : juce::File());
-        // only its length is read now (no video player): opening the system's video player right at STOP blanked
-        // a screen on a docking station until it was unplugged (owner 2026-12-08). The player opens at PLAY.
-        if (want != juce::File() && want != loadedVideo && want != preloadTried && want.existsAsFile())
+        // a saved video's length is read once it is chosen (the take's length comes from the player)
+        const auto want = selectedSavedVideo();
+        if (want != juce::File() && want != preloadTried && want.existsAsFile())
         {
             preloadTried = want;
             seekStart = -1.0;
             probedDuration = ampsurd::video::toolsSupported() ? juce::jmax(0.0, ampsurd::video::probe(want).duration) : 0.0;
         }
     }
-   #endif
     {
         const double dur = videoDuration();
         seekBar.setEnabled(dur > 0.0 && !recording);
@@ -1103,9 +1081,7 @@ void CameraView::refresh()
         if (!seekBar.isMouseButtonDown())
         {
             double pos = juce::jmax(0.0, seekStart);
-           #if JUCE_WINDOWS || JUCE_MAC
-            if (playingBack && playback != nullptr) pos = playback->getPlayPosition();
-           #endif
+            if (playingBack) pos = videoNow();
             if (dur <= 0.0) pos = 0.0;
             if (!juce::exactlyEqual(seekBar.getValue(), pos)) { seekBar.setValue(pos, juce::dontSendNotification); repaint(seekTimeArea); }
         }
@@ -1126,168 +1102,133 @@ void CameraView::refresh()
     // maximised camera window repainted 30 times a second kept the window thread busy during long takes)
 }
 
+void CameraView::makePlayback()
+{
+    if (playback != nullptr) return;
+    playback = std::make_unique<VideoView>();
+    playback->clock = [this] { return videoNow(); };
+    addChildComponent(*playback);
+    resized(); // its place: where the camera picture is
+}
+
+double CameraView::takeDuration() const
+{
+    if (!player.takeHasVideo()) return 0.0;
+    return juce::jmax(0.0, player.videoTimeOfSong(player.getLengthSeconds()));
+}
+
+double CameraView::videoNow() const
+{
+    if (!playingBack) return juce::jmax(0.0, seekStart);
+    if (playingFile)
+    {
+        if (fileWithSound) return player.getFileSoundSeconds();
+        return fileClockFrom + (juce::Time::getMillisecondCounterHiRes() - fileClockMs) / 1000.0;
+    }
+    return player.videoTimeOfSong(player.getPositionSeconds()); // the take: where AMPSURD's sound is
+}
+
+std::vector<VideoView::Segment> CameraView::takeSegments() const
+{
+    // the moments where what is shown can change; between two of them one source is shown
+    const auto& parts = player.getTakeScreen().cameraParts;
+    const auto& uses = player.getVideoUses();
+    const auto& angles = player.getVideoAngles();
+    const auto& cuts = player.getVideoCuts();
+    const double end = juce::jmax(takeDuration(), 1.0) + 3600.0;
+    std::vector<double> at { -3600.0, end };
+    for (const auto& p : parts) at.push_back(p.start);
+    for (const auto& u : uses) { at.push_back(u.from); at.push_back(u.to); }
+    for (const auto& c : cuts) { at.push_back(c.from); at.push_back(c.to); }
+    std::sort(at.begin(), at.end());
+    at.erase(std::unique(at.begin(), at.end(), [](double x, double y) { return std::abs(x - y) < 1.0e-6; }), at.end());
+    std::vector<VideoView::Segment> out;
+    for (size_t i = 0; i + 1 < at.size(); ++i)
+    {
+        const double from = at[i], to = at[i + 1], mid = 0.5 * (from + to);
+        VideoView::Segment sg { from, to, player.getTakeVideo(), 0.0 };
+        const int ci = ampsurd::video::cutAt(cuts, mid);
+        const int ai = ampsurd::video::angleAt(uses, mid);
+        if (ci >= 0 && !cuts[(size_t) ci].withSound) sg.file = juce::File(); // a picture-only cut: black
+        else if (ai >= 0 && ai < (int) angles.size()) { sg.file = angles[(size_t) ai].file; sg.start = angles[(size_t) ai].start; }
+        else if (const auto pi = ampsurd::screen::partAt(parts, mid); pi > 0) { sg.file = parts[pi - 1].file; sg.start = parts[pi - 1].start; }
+        if (!out.empty() && out.back().file == sg.file && juce::exactlyEqual(out.back().start, sg.start) && juce::exactlyEqual(out.back().to, from))
+            out.back().to = to;
+        else out.push_back(sg);
+    }
+    return out;
+}
+
 void CameraView::startPlayback()
 {
-   #if JUCE_WINDOWS || JUCE_MAC
+    if (!ampsurd::video::toolsSupported()) { setStatus("Video playback is not available on this system."); return; }
     const auto saved = selectedSavedVideo();
     if (saved != juce::File())
     {
-        // a saved video: it has its sound inside (AMPSURD's, as saved) - played as it is, the player stays out
+        // a saved video: it has its sound inside (AMPSURD's, as saved) - its sound plays through AMPSURD, the song stays
         if (!saved.existsAsFile()) { setStatus("This video is no longer there."); refreshVideoList(); return; }
-        const auto r = loadPlayback(saved);
-        if (r.failed()) { setStatus("The video cannot be played: " + r.getErrorMessage()); return; }
+        const auto info = ampsurd::video::probe(saved);
+        if (!info.ok) { setStatus("The video cannot be played: " + info.error); return; }
+        fileDuration = info.duration;
+        const double from = seekStart > 0.0 && (fileDuration <= 0.0 || seekStart < fileDuration - 0.2) ? seekStart : 0.0;
         player.stop();
-        playback->setAudioVolume(1.0f);
-        const double d = playback->getVideoDuration();
-        playback->setPlayPosition(seekStart > 0.0 && (d <= 0.0 || seekStart < d - 0.2) ? seekStart : 0.0);
+        juce::String soundError;
+        fileWithSound = false;
+        if (auto reader = ampsurd::video::openSoundReader(saved, soundError))
+            fileWithSound = player.playFileSound(std::move(reader), from).isEmpty();
+        fileClockFrom = from;
+        fileClockMs = juce::Time::getMillisecondCounterHiRes();
+        makePlayback();
+        playback->setSegments({ { -1.0, fileDuration + 3600.0, saved, 0.0 } });
+        playingBack = playingFile = true;
         if (preview != nullptr) preview->setVisible(false);
         bigScreen.setVisible(false);
         playback->setVisible(true);
-        playback->play();
-        playingBack = playingFile = true;
-        setStatus("Playing " + saved.getFileName() + ". STOP: the same button.");
+        playback->setPlaying(true);
+        setStatus("Playing " + saved.getFileName() + (fileWithSound ? juce::String() : juce::String(" (no sound in it)")) + ". STOP: the same button.");
+        if (camera.onInfo) camera.onInfo("Playing " + saved.getFileName() + " in AMPSURD's own player" + (fileWithSound ? "" : " - without sound: " + soundError));
         repaint();
         return;
     }
-    const auto file = player.getTakeVideo();
     if (!player.takeHasVideo()) { setStatus("No video take yet."); return; }
     if (player.isBusy()) { setStatus("Still saving - PLAY works again in a moment."); return; }
-    if (playback == nullptr || loadedVideo != file)
-    {
-        const auto r = loadPlayback(file);
-        if (r.failed()) { setStatus("The video cannot be played: " + r.getErrorMessage()); return; }
-    }
-    playback->setAudioVolume(0.0f); // the camera has no sound worth hearing: AMPSURD plays it
     // video time v belongs to song time v - lead (lead = how much earlier the song's start is than frame 0)
     const double lead = player.videoAudioLeadSeconds(0);
     double song0 = juce::jmax(0.0, -lead), video0 = song0 + lead;
-    // the bar under the video chose where to start
-    const double d = playback->getVideoDuration();
+    // the bar under the video (or the editor's playhead) chose where to start - anywhere in the take, also after a
+    // camera switch (owner 2026-12-09: PLAY always went back to the start after the camera was switched)
+    const double d = takeDuration();
     if (seekStart > video0 && (d <= 0.0 || seekStart < d - 0.2)) { video0 = seekStart; song0 = video0 - lead; }
     player.stop();
     player.setPositionSeconds(song0);
-    playback->setPlayPosition(juce::jmax(0.0, video0));
+    makePlayback();
+    playback->setSegments(takeSegments());
+    playingBack = true;
+    playingFile = false;
     if (preview != nullptr) preview->setVisible(false);
     bigScreen.setVisible(false);
     playback->setVisible(true);
-    playback->play();
     player.play();
-    playingBack = true;
+    playback->setPlaying(true);
     setStatus("Playing the video take with AMPSURD's sound. STOP: the same button.");
     repaint();
-   #else
-    setStatus("Video playback is not available on this system.");
-   #endif
-}
-
-#if JUCE_WINDOWS || JUCE_MAC
-juce::Result CameraView::loadPlayback(const juce::File& f)
-{
-    // The player component must be IN the window before load(): on Windows it opens its own native video window
-    // inside AMPSURD's, and without a window to put it in load() failed with "Can't create window" (owner 2026-10-29).
-    if (playback != nullptr) removeChildComponent(playback.get());
-    playback = std::make_unique<juce::VideoComponent>(false);
-    addChildComponent(*playback);
-    resized(); // its place: where the camera picture is
-    const auto r = playback->load(f);
-    if (r.failed())
-    {
-        removeChildComponent(playback.get());
-        playback.reset();
-        loadedVideo = juce::File();
-        return r;
-    }
-    loadedVideo = f;
-    if (camera.onInfo) camera.onInfo("Video player opened for " + f.getFileName()); // (when a screen misbehaves: when it happened)
-    return r;
-}
-#endif
-
-void CameraView::updateAnglePlayback()
-{
-   #if JUCE_WINDOWS || JUCE_MAC
-    // which picture is shown at video time v: another one (USE), a camera that took over (camera switched), the take's
-    auto sourceAt = [this](double v, juce::File& f, double& start) {
-        const auto& uses = player.getVideoUses();
-        const auto& angles = player.getVideoAngles();
-        const int ai = ampsurd::video::angleAt(uses, v);
-        if (ai >= 0 && ai < (int) angles.size()) { f = angles[(size_t) ai].file; start = angles[(size_t) ai].start; return true; }
-        const auto& parts = player.getTakeScreen().cameraParts;
-        if (const auto pi = ampsurd::screen::partAt(parts, v); pi > 0) { f = parts[pi - 1].file; start = parts[pi - 1].start; return true; }
-        return false;
-    };
-    auto ensureLoaded = [this](const juce::File& f) {
-        if (anglePlayback != nullptr && angleLoaded == f) return true;
-        if (f == angleFailed || !f.existsAsFile()) return false;
-        if (anglePlayback != nullptr) removeChildComponent(anglePlayback.get());
-        anglePlayback = std::make_unique<juce::VideoComponent>(false);
-        addChildComponent(*anglePlayback);
-        anglePlayback->setBounds(playArea());
-        if (anglePlayback->load(f).failed())
-        {
-            removeChildComponent(anglePlayback.get());
-            anglePlayback.reset();
-            angleFailed = f;
-            angleLoaded = juce::File();
-            return false;
-        }
-        anglePlayback->setAudioVolume(0.0f);
-        angleLoaded = f;
-        return true;
-    };
-    const double v = playback->getPlayPosition();
-    juce::File f;
-    double start = 0.0;
-    bool shown = false;
-    if (sourceAt(v, f, start) && v - start >= 0.0 && ensureLoaded(f))
-    {
-        const double local = v - start, d = anglePlayback->getVideoDuration();
-        if (d <= 0.0 || local < d - 0.05)
-        {
-            if (!angleShowing)
-            {
-                anglePlayback->setPlayPosition(local);
-                anglePlayback->play();
-                angleShowing = true;
-            }
-            else if (std::abs(anglePlayback->getPlayPosition() - local) > 0.25)
-                anglePlayback->setPlayPosition(local); // kept with the take
-            shown = true;
-        }
-    }
-    if (!shown && angleShowing)
-    {
-        anglePlayback->stop();
-        angleShowing = false;
-    }
-    if (!shown)
-    {
-        // the next other picture within 2 s: loaded now, so it is ready when it comes
-        juce::File nf;
-        double ns = 0.0;
-        if (sourceAt(v + 2.0, nf, ns) && nf != angleLoaded) ensureLoaded(nf);
-    }
-   #endif
 }
 
 void CameraView::stopPlayback()
 {
     if (!playingBack) return;
+    // the bar keeps the place: PLAY goes on from there (from the start when the video had ended)
+    const double at = videoNow(), d = playingFile ? fileDuration : takeDuration();
     playingBack = false;
     const bool wasFile = std::exchange(playingFile, false);
-   #if JUCE_WINDOWS || JUCE_MAC
+    seekStart = (d > 0.0 && at < d - 0.2) ? at : -1.0;
     if (playback != nullptr)
     {
-        // the bar keeps the place: PLAY goes on from there (from the start when the video had ended)
-        const double d = playback->getVideoDuration(), at = playback->getPlayPosition();
-        seekStart = (d > 0.0 && at < d - 0.2) ? at : -1.0;
-        playback->stop();
+        playback->setPlaying(false);
         playback->setVisible(false);
     }
-    if (anglePlayback != nullptr) { anglePlayback->stop(); anglePlayback->setVisible(false); }
-    angleShowing = false;
-   #endif
-    if (!wasFile && player.getState() == PlayerRecorder::State::playing) player.stop();
+    if (wasFile) player.stopFileSound();
+    else if (player.getState() == PlayerRecorder::State::playing) player.stop();
     layoutPictures();
     if (tab == 1 && editor != nullptr) editor->setPosition(editor->getPlayhead()); // its picture there
     repaint();
@@ -1295,37 +1236,31 @@ void CameraView::stopPlayback()
 
 double CameraView::videoDuration() const
 {
-   #if JUCE_WINDOWS || JUCE_MAC
-    if (playback != nullptr && loadedVideo != juce::File())
-    {
-        const auto chosenFile = selectedSavedVideo();
-        const auto want = chosenFile != juce::File() ? chosenFile : player.getTakeVideo();
-        if (want == loadedVideo) return playback->getVideoDuration();
-    }
-    {
-        const auto chosenFile = selectedSavedVideo();
-        const auto want = chosenFile != juce::File() ? chosenFile : player.getTakeVideo();
-        if (want == preloadTried) return probedDuration; // read without opening the video player
-    }
-   #endif
-    return 0.0;
+    if (playingBack) return playingFile ? fileDuration : takeDuration();
+    const auto chosenFile = selectedSavedVideo();
+    if (chosenFile != juce::File()) return chosenFile == preloadTried ? probedDuration : 0.0; // read without opening it
+    return takeDuration();
 }
 
 void CameraView::seekTo(double v, bool withSound)
 {
-   #if JUCE_WINDOWS || JUCE_MAC
-    if (playingBack && playback != nullptr)
+    if (playingBack)
     {
-        playback->setPlayPosition(juce::jmax(0.0, v));
-        if (!playingFile && withSound)
+        v = juce::jmax(0.0, v);
+        if (playingFile)
         {
-            // the take: AMPSURD's sound follows (video time v = song time v - lead)
+            if (fileWithSound) player.seekFileSound(v);
+            fileClockFrom = v;
+            fileClockMs = juce::Time::getMillisecondCounterHiRes();
+        }
+        else if (withSound)
+        {
+            // the take: AMPSURD's sound follows (video time v = song time v - lead), the picture follows the sound
             const double lead = player.videoAudioLeadSeconds(0);
             player.setPositionSeconds(juce::jmax(0.0, v - lead));
         }
         return;
     }
-   #endif
     juce::ignoreUnused(withSound);
     seekStart = v; // stopped: PLAY starts here
     repaint(seekTimeArea);

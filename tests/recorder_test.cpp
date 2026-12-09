@@ -10,6 +10,8 @@
 #include "../plugin/PluginProcessor.h"
 #include "../plugin/player/ScreenOverlay.h"
 #include "../plugin/player/PictureCheck.h"
+#include "../plugin/player/VideoSound.h"
+#include "../plugin/ui/VideoView.h"
 
 static int failures = 0;
 static void check(bool ok, const juce::String& msg)
@@ -1368,6 +1370,76 @@ int main()
         check(green && black && dark && backdrop, "CAMERA PICTURE CHECK: flat green " + juce::String((int) green) + ", flat black "
               + juce::String((int) black) + ", dark noisy room not flat " + juce::String((int) dark) + ", green backdrop not flat "
               + juce::String((int) backdrop));
+    }
+
+    // SAVED VIDEO SOUND (owner 2026-12-09): a video's sound read piece by piece (the decoder jumps only to whole
+    // pieces, like a real one to a key point) comes out sample-exact at any position, and plays through the player
+    {
+        struct Ramp final : ampsurd::video::StreamedSoundReader
+        {
+            Ramp() : StreamedSoundReader(48000.0, 2, 20.0) {}
+            juce::int64 pos = 0;
+            int jumps = 0;
+            bool jumpTo(double t) override { pos = (juce::int64) (t * 48000.0) / 1000 * 1000; ++jumps; return true; }
+            bool decodeMore(std::vector<float>& out, double& t) override
+            {
+                if (pos >= lengthInSamples) return false;
+                t = (double) pos / 48000.0;
+                out.resize(2000);
+                for (int i = 0; i < 1000; ++i) { out[(size_t) i * 2] = (float) (pos + i) * 1.0e-6f; out[(size_t) i * 2 + 1] = -(float) (pos + i) * 1.0e-6f; }
+                pos += 1000;
+                return true;
+            }
+        };
+        Ramp r;
+        juce::AudioBuffer<float> b(2, 512);
+        bool exact = true;
+        for (juce::int64 at : { (juce::int64) 0, (juce::int64) 512, (juce::int64) 100037, (juce::int64) 50, (juce::int64) 562 })
+        {
+            r.read(&b, 0, 512, at, true, true);
+            for (int i = 0; i < 512; ++i)
+                exact = exact && std::abs(b.getSample(0, i) - (float) (at + i) * 1.0e-6f) < 1e-9f && std::abs(b.getSample(1, i) + (float) (at + i) * 1.0e-6f) < 1e-9f;
+        }
+        PlayerRecorder pr;
+        pr.prepare(48000.0, 512);
+        const bool started = pr.playFileSound(std::make_unique<Ramp>(), 1.0).isEmpty() && pr.isFileSoundPlaying();
+        std::vector<double> L(512), R(512);
+        double worst = 0.0;
+        const int lat = pr.getLimiterLatency();
+        for (int blk = 0; blk < 20; ++blk)
+        {
+            std::fill(L.begin(), L.end(), 0.0);
+            std::fill(R.begin(), R.end(), 0.0);
+            pr.process(L.data(), R.data(), 512, 0);
+            for (int i = 0; i < 512; ++i)
+            {
+                const juce::int64 k = (juce::int64) blk * 512 + i - lat; // the limiter's look-ahead delays it
+                if (k < 0) continue;
+                worst = std::max(worst, std::abs(L[(size_t) i] - (48000.0 + (double) k) * 1.0e-6));
+            }
+        }
+        const double pos = pr.getFileSoundSeconds();
+        pr.stopFileSound();
+        double after = 0.0;
+        for (int blk = 0; blk < 4; ++blk)
+        {
+            std::fill(L.begin(), L.end(), 0.0);
+            std::fill(R.begin(), R.end(), 0.0);
+            pr.process(L.data(), R.data(), 512, 0);
+            if (blk >= 1) for (auto x : L) after = std::max(after, std::abs(x));
+        }
+        check(exact && started && worst < 1e-6 && std::abs(pos - (1.0 + 20.0 * 512.0 / 48000.0)) < 1e-6 && after < 1e-9,
+              "SAVED VIDEO SOUND: read exactly at 0 / 512 / 100037 / back to 50 (" + juce::String(r.jumps) + " jumps); played from 1 s through the player (largest difference "
+              + juce::String(worst, 9) + "), position " + juce::String(pos, 4) + " s, silent after STOP (" + juce::String(after, 9) + ")");
+    }
+    // OWN VIDEO PLAYER: which file is shown when
+    {
+        std::vector<ampsurd::ui::VideoView::Segment> segs { { 0.0, 9.18, juce::File("/a.wmv"), 0.0 }, { 9.18, 2100.0, juce::File("/b.wmv"), 9.18 } };
+        const auto* s1 = ampsurd::ui::VideoView::segmentAt(segs, 5.0);
+        const auto* s2 = ampsurd::ui::VideoView::segmentAt(segs, 600.0);
+        const auto* s3 = ampsurd::ui::VideoView::segmentAt(segs, 2200.0);
+        check(s1 != nullptr && s1->file.getFileName() == "a.wmv" && s2 != nullptr && s2->file.getFileName() == "b.wmv" && 600.0 - s2->start > 590.0 && s3 == nullptr,
+              "OWN VIDEO PLAYER: after a camera switch at 9.18 s, 10:00 shows the second camera at its 9:50.82");
     }
 
     std::cout << (failures == 0 ? "\nALL PASS\n" : "\n" + juce::String(failures) + " FAILURE(S)\n");

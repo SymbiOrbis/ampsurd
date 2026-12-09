@@ -124,6 +124,8 @@ juce::File PlayerRecorder::getRecordingsFolder() const
 
 void PlayerRecorder::prepare(double sr, int block)
 {
+    fileSoundOn.store(false);
+    fileSound.reset(); // (a saved video's sound: made for the old rate)
     const bool rateChanged = std::abs(sr - sampleRate) > 0.5;
     if (rateChanged)
     {
@@ -153,6 +155,7 @@ void PlayerRecorder::prepare(double sr, int block)
     bufA.setSize(2, maxBlock);
     bufB.setSize(2, maxBlock);
     recBuf.setSize(2, maxBlock);
+    bufC.setSize(2, maxBlock);
     limiter.prepare(sr);
     clickBlock.assign((size_t) maxBlock, 0.0);
     clickDelay.assign((size_t) limiter.getLatencySamples() + 1, 0.0);
@@ -176,6 +179,12 @@ std::unique_ptr<PlayerRecorder::Track> PlayerRecorder::makeTrack(const juce::Fil
 {
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(f));
     if (!reader) { error = "Could not read this file (WAV, FLAC, MP3, OGG, AIFF)."; return nullptr; }
+    return makeTrack(std::move(reader), error, sessionLength);
+}
+
+std::unique_ptr<PlayerRecorder::Track> PlayerRecorder::makeTrack(std::unique_ptr<juce::AudioFormatReader> reader, juce::String& error, juce::int64& sessionLength)
+{
+    if (!reader) { error = "Nothing to read."; return nullptr; }
     if (reader->lengthInSamples <= 0) { error = "The file contains no audio."; return nullptr; }
     auto t = std::make_unique<Track>();
     t->fileRate = reader->sampleRate;
@@ -233,6 +242,37 @@ void PlayerRecorder::readTrack(Track& t, juce::AudioBuffer<float>& buf, int n, b
     }
     juce::AudioSourceChannelInfo info(&buf, 0, n);
     t.out().getNextAudioBlock(info);
+}
+
+juce::String PlayerRecorder::playFileSound(std::unique_ptr<juce::AudioFormatReader> reader, double fromSeconds)
+{
+    stopFileSound();
+    juce::String error;
+    juce::int64 len = 0;
+    auto t = makeTrack(std::move(reader), error, len);
+    if (t == nullptr) return error.isNotEmpty() ? error : juce::String("The video's sound cannot be played.");
+    const auto pos = juce::jlimit<juce::int64>(0, std::max<juce::int64>(0, len - 1), (juce::int64) std::llround(fromSeconds * sampleRate));
+    fileSoundLength.store(len);
+    fileSoundPos.store(pos);
+    seek(*t, pos);
+    swapTrack(fileSound, std::move(t));
+    fileSoundOn.store(true, std::memory_order_release);
+    return {};
+}
+
+void PlayerRecorder::seekFileSound(double seconds)
+{
+    if (fileSound == nullptr) return;
+    const auto pos = juce::jlimit<juce::int64>(0, std::max<juce::int64>(0, fileSoundLength.load() - 1), (juce::int64) std::llround(seconds * sampleRate));
+    seek(*fileSound, pos);
+    fileSoundPos.store(pos);
+    fileSoundOn.store(true, std::memory_order_release);
+}
+
+void PlayerRecorder::stopFileSound()
+{
+    fileSoundOn.store(false, std::memory_order_release);
+    swapTrack(fileSound, nullptr);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -487,6 +527,26 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
         monitorInput2();
         currentBeat.store(-1, std::memory_order_relaxed);
         clickSource = -1;
+    }
+
+    // a saved video's own sound while it is watched (the song is stopped then)
+    if (fileSoundOn.load(std::memory_order_acquire))
+    {
+        const juce::ScopedLock tl(trackLock);
+        if (fileSound)
+        {
+            readTrack(*fileSound, bufC, n, offline);
+            const float* a = bufC.getReadPointer(0);
+            const float* b = bufC.getReadPointer(1);
+            for (int i = 0; i < n; ++i)
+            {
+                L[i] += a[i];
+                R[i] += b[i];
+            }
+            const auto p = fileSoundPos.load(std::memory_order_relaxed) + n;
+            fileSoundPos.store(p, std::memory_order_relaxed);
+            if (p >= fileSoundLength.load(std::memory_order_relaxed)) fileSoundOn.store(false, std::memory_order_release);
+        }
     }
 
     // 5. the sum never clips (always in the path, so the latency is constant); the click comes on top

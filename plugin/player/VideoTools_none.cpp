@@ -1,6 +1,8 @@
 // VideoTools on platforms without a video framework (Linux test builds): nothing can be read.
 #include "VideoTools.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 namespace ampsurd::video
 {
 bool toolsSupported() { return false; }
@@ -19,4 +21,16 @@ struct FrameGrabber::Impl {};
 FrameGrabber::FrameGrabber(const juce::File& f) : file(f) {}
 FrameGrabber::~FrameGrabber() = default;
 juce::Image FrameGrabber::grab(double, int, int) { return {}; }
+struct FrameReader::Impl {};
+FrameReader::FrameReader(const juce::File& f) : file(f) {}
+FrameReader::~FrameReader() = default;
+bool FrameReader::isOk() const { return false; }
+int FrameReader::getRotation() const { return 0; }
+bool FrameReader::seek(double) { return false; }
+juce::Image FrameReader::next(double&) { return {}; }
+std::unique_ptr<juce::AudioFormatReader> openSoundReader(const juce::File&, juce::String& error)
+{
+    error = "Reading videos is not available on this system.";
+    return nullptr;
+}
 } // namespace ampsurd::video

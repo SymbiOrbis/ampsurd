@@ -1,12 +1,15 @@
 // macOS: VideoTools with AVFoundation.
 #include "VideoTools.h"
+#include "VideoSound.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreVideo/CoreVideo.h>
 
 namespace ampsurd::video
 {
@@ -145,5 +148,197 @@ juce::Image FrameGrabber::grab(double t, int maxW, int maxH)
         CGImageRelease(img);
     }
     return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+struct FrameReader::Impl
+{
+    AVURLAsset* asset = nil;
+    AVAssetTrack* track = nil;
+    AVAssetReader* reader = nil;
+    AVAssetReaderTrackOutput* output = nil;
+    int rotation = 0;
+    bool ok = false;
+    void close()
+    {
+        if (reader != nil) { [reader cancelReading]; [reader release]; reader = nil; }
+        if (output != nil) { [output release]; output = nil; }
+    }
+};
+
+FrameReader::FrameReader(const juce::File& f) : file(f), impl(std::make_unique<Impl>())
+{
+    @autoreleasepool
+    {
+        impl->asset = [[AVURLAsset alloc] initWithURL: urlFor(f) options: nil];
+        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        NSArray<AVAssetTrack*>* vt = [impl->asset tracksWithMediaType: AVMediaTypeVideo];
+        JUCE_END_IGNORE_DEPRECATION_WARNINGS
+        if (vt.count == 0) return;
+        impl->track = [vt[0] retain];
+        impl->rotation = rotationOf(impl->track.preferredTransform);
+        impl->ok = true;
+    }
+    impl->ok = seek(0.0);
+}
+
+FrameReader::~FrameReader()
+{
+    impl->close();
+    if (impl->track != nil) [impl->track release];
+    if (impl->asset != nil) [impl->asset release];
+}
+
+bool FrameReader::isOk() const { return impl->ok; }
+int FrameReader::getRotation() const { return impl->rotation; }
+
+bool FrameReader::seek(double t)
+{
+    if (impl->track == nil) return false;
+    impl->close();
+    @autoreleasepool
+    {
+        NSError* e = nil;
+        impl->reader = [[AVAssetReader alloc] initWithAsset: impl->asset error: &e];
+        if (impl->reader == nil) return false;
+        impl->reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(std::max(0.0, t), 600), kCMTimePositiveInfinity);
+        NSDictionary* settings = @{ (id) kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA) };
+        impl->output = [[AVAssetReaderTrackOutput alloc] initWithTrack: impl->track outputSettings: settings];
+        impl->output.alwaysCopiesSampleData = NO;
+        if (![impl->reader canAddOutput: impl->output]) { impl->close(); return false; }
+        [impl->reader addOutput: impl->output];
+        if (![impl->reader startReading]) { impl->close(); return false; }
+    }
+    return true;
+}
+
+juce::Image FrameReader::next(double& t)
+{
+    if (impl->output == nil) return {};
+    juce::Image out;
+    @autoreleasepool
+    {
+        for (int i = 0; i < 8 && !out.isValid(); ++i)
+        {
+            CMSampleBufferRef s = [impl->output copyNextSampleBuffer];
+            if (s == nullptr) return {};
+            CVImageBufferRef px = CMSampleBufferGetImageBuffer(s);
+            if (px != nullptr)
+            {
+                t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
+                CVPixelBufferLockBaseAddress(px, kCVPixelBufferLock_ReadOnly);
+                const int w = (int) CVPixelBufferGetWidth(px), h = (int) CVPixelBufferGetHeight(px);
+                const size_t stride = CVPixelBufferGetBytesPerRow(px);
+                const auto* base = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(px));
+                if (base != nullptr && w > 0 && h > 0)
+                {
+                    out = juce::Image(juce::Image::ARGB, w, h, false, juce::SoftwareImageType());
+                    juce::Image::BitmapData bd(out, juce::Image::BitmapData::writeOnly);
+                    for (int y = 0; y < h; ++y)
+                    {
+                        auto* dst = bd.getLinePointer(y);
+                        std::memcpy(dst, base + (size_t) y * stride, (size_t) w * 4);
+                        for (int x = 0; x < w; ++x) dst[x * 4 + 3] = 255;
+                    }
+                }
+                CVPixelBufferUnlockBaseAddress(px, kCVPixelBufferLock_ReadOnly);
+            }
+            CFRelease(s);
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+namespace
+{
+constexpr double kSoundRate = 48000.0;
+
+class AvSoundReader final : public StreamedSoundReader
+{
+public:
+    AvSoundReader(const juce::File& f, double seconds) : StreamedSoundReader(kSoundRate, 2, seconds)
+    {
+        asset = [[AVURLAsset alloc] initWithURL: urlFor(f) options: nil];
+    }
+    ~AvSoundReader() override
+    {
+        close();
+        [asset release];
+    }
+
+protected:
+    bool jumpTo(double t) override
+    {
+        close();
+        @autoreleasepool
+        {
+            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+            NSArray<AVAssetTrack*>* at = [asset tracksWithMediaType: AVMediaTypeAudio];
+            JUCE_END_IGNORE_DEPRECATION_WARNINGS
+            if (at.count == 0) return false;
+            NSError* e = nil;
+            reader = [[AVAssetReader alloc] initWithAsset: asset error: &e];
+            if (reader == nil) return false;
+            reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(std::max(0.0, t), 48000), kCMTimePositiveInfinity);
+            NSDictionary* settings = @{ AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(kSoundRate), AVNumberOfChannelsKey: @2,
+                                        AVLinearPCMBitDepthKey: @32, AVLinearPCMIsFloatKey: @YES, AVLinearPCMIsNonInterleaved: @NO,
+                                        AVLinearPCMIsBigEndianKey: @NO };
+            output = [[AVAssetReaderAudioMixOutput alloc] initWithAudioTracks: @[ at[0] ] audioSettings: settings];
+            if (![reader canAddOutput: output]) { close(); return false; }
+            [reader addOutput: output];
+            if (![reader startReading]) { close(); return false; }
+        }
+        return true;
+    }
+    bool decodeMore(std::vector<float>& out, double& t) override
+    {
+        if (output == nil) return false;
+        bool got = false;
+        @autoreleasepool
+        {
+            CMSampleBufferRef s = [output copyNextSampleBuffer];
+            if (s != nullptr)
+            {
+                t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
+                if (CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(s))
+                {
+                    const size_t len = CMBlockBufferGetDataLength(bb) / sizeof(float);
+                    out.resize(len);
+                    CMBlockBufferCopyDataBytes(bb, 0, len * sizeof(float), out.data());
+                }
+                CFRelease(s);
+                got = true;
+            }
+        }
+        return got;
+    }
+
+private:
+    void close()
+    {
+        if (reader != nil) { [reader cancelReading]; [reader release]; reader = nil; }
+        if (output != nil) { [output release]; output = nil; }
+    }
+    AVURLAsset* asset = nil;
+    AVAssetReader* reader = nil;
+    AVAssetReaderAudioMixOutput* output = nil;
+};
+} // namespace
+
+std::unique_ptr<juce::AudioFormatReader> openSoundReader(const juce::File& f, juce::String& error)
+{
+    double seconds = 0.0;
+    bool has = false;
+    @autoreleasepool
+    {
+        AVURLAsset* a = [AVURLAsset URLAssetWithURL: urlFor(f) options: nil];
+        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        has = [a tracksWithMediaType: AVMediaTypeAudio].count > 0;
+        JUCE_END_IGNORE_DEPRECATION_WARNINGS
+        seconds = CMTimeGetSeconds(a.duration);
+    }
+    if (!has || !(seconds > 0.0)) { error = "The video has no sound."; return nullptr; }
+    return std::make_unique<AvSoundReader>(f, seconds);
 }
 } // namespace ampsurd::video
