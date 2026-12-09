@@ -143,6 +143,17 @@ public:
     void deleteBacking();                                // the X / REMOVE: an undoable step
     void clearTake(int track = -1);    // remove a whole track, -1 = both (files stay in Recordings/Takes)
 
+    // PROJECTS (owner 2026-12-09: come back to any recording, also after AMPSURD was closed): the player's whole state
+    // - backing, every track's clips, VOL / PAN, the video take with its screen box, camera switches, cuts and other
+    // pictures - as a tree that is saved to a file (Recordings/Projects). The recorded files stay where they are.
+    juce::ValueTree getProject() const;
+    // back to a saved state (an undo step). Empty = everything was there; otherwise which files are missing (what is
+    // there is opened)
+    juce::String openProject(const juce::ValueTree& project);
+    void newProject();                 // an empty player (an undo step)
+    bool isEmptyProject() const;       // no backing, no recording
+    static juce::StringArray projectFiles(const juce::ValueTree& project); // the files it uses
+
     // --- VIDEO takes (standalone; camera: VideoCapture). A video take is one continuous recording from
     //     STOP; its camera file is kept with the take. Sync: the audio thread notes the wall clock when the
     //     pass starts; with the camera's first-frame time this gives the timeline position of video frame 0.

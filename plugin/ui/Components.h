@@ -818,6 +818,16 @@ private:
     float backLevel = 0.0f, takeLevel = 0.0f, input2Level = 0.0f;
     juce::Rectangle<int> backMeter, takeMeter, input2Meter, statusArea, infoArea;
     int input2Check = 0;               // the INPUT 2 device input is checked about once a second
+    // PROJECTS (owner 2026-12-09): the player's state is saved by itself (Recordings/Projects) - PROJECTS opens any of
+    // them again, also after AMPSURD was closed
+    juce::TextButton projectsButton { "PROJECTS" };
+    juce::File projectFile;            // the project being saved to (none: a new one when something is recorded / loaded)
+    juce::String lastProjectXml;       // what was saved last (unchanged = not written again)
+    juce::StringArray lastProjectFiles;
+    int projectCheck = 0;
+    void autosaveProject();
+    void showProjects();
+    void openProjectFile(const juce::File& f);
     // VIDEO takes (camera in its own window)
     juce::TextButton videoButton { "VIDEO" };
     juce::TextButton editVideoButton { "EDIT VIDEO" }; // the video editor (camera window, EDIT tab)

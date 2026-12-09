@@ -1345,6 +1345,59 @@ int main()
                   + juce::String(drawn, 2) + " (16:9 = 1.78)");
     }
 
+    // PROJECTS (owner 2026-12-09): the player's whole state saved as a file and opened again - in a new player (as
+    // after a restart) and after NEW PROJECT the same backing, clips, levels and video edits come back; a missing file
+    // is named
+    {
+        const auto wav = writeWav(tmp.getChildFile("project_take.wav"), 48000, clicks(48000, 3.0));
+        juce::ValueTree t("AMPSURD_PROJECT");
+        t.setProperty("rate", 48000.0, nullptr);
+        t.setProperty("backing", wav.getFullPathName(), nullptr);
+        t.setProperty("backingGainDb", -3.0, nullptr);
+        t.setProperty("backingPan", 0.25, nullptr);
+        juce::ValueTree tr("TRACK");
+        tr.setProperty("index", 0, nullptr);
+        tr.setProperty("gainDb", -7.5, nullptr);
+        juce::ValueTree c("CLIP");
+        c.setProperty("file", wav.getFullPathName(), nullptr);
+        c.setProperty("fileStart", "24000", nullptr);
+        c.setProperty("fileLength", "144000", nullptr);
+        c.setProperty("in", "48000", nullptr);
+        c.setProperty("out", "120000", nullptr);
+        tr.appendChild(c, nullptr);
+        t.appendChild(tr, nullptr);
+        juce::ValueTree cut("CUT");
+        cut.setProperty("from", 1.0, nullptr);
+        cut.setProperty("to", 1.5, nullptr);
+        cut.setProperty("withSound", false, nullptr);
+        t.appendChild(cut, nullptr);
+        PlayerRecorder a;
+        a.prepare(96000.0, 512); // another rate than the project's: the positions are converted
+        const auto err = a.openProject(t);
+        a.renderNow();
+        const auto& cl = a.getClips(0);
+        const bool opened = err.isEmpty() && a.hasBacking() && cl.size() == 1 && cl[0].fileStart == 48000 && cl[0].in == 96000 && cl[0].out == 240000
+                            && std::abs(a.getTakeGainDb(0) + 7.5f) < 1e-4f && std::abs(a.getBackingPan() - 0.25f) < 1e-4f && a.hasTake();
+        const auto xml = a.getProject().toXmlString();
+        a.newProject();
+        const bool emptied = a.isEmptyProject();
+        auto parsed = juce::parseXML(xml);
+        const auto err2 = parsed != nullptr ? a.openProject(juce::ValueTree::fromXml(*parsed)) : juce::String("not parsed");
+        a.renderNow();
+        const bool same = err2.isEmpty() && a.getProject().toXmlString() == xml;
+        const bool undo = a.undo() && a.isEmptyProject();
+        auto broken = t.createCopy();
+        broken.getChildWithName("TRACK").getChild(0).setProperty("file", tmp.getChildFile("gone.wav").getFullPathName(), nullptr);
+        PlayerRecorder b;
+        b.prepare(48000.0, 512);
+        const auto err3 = b.openProject(broken);
+        b.renderNow();
+        const bool named = err3.contains("gone.wav") && b.getClips(0).empty() && b.hasBacking();
+        const auto files = PlayerRecorder::projectFiles(t);
+        check(opened && emptied && same && undo && named && files.size() == 1,
+              "PROJECTS: opened in a new player (48 kHz project at 96 kHz: clip at 1.0-2.5 s kept its times), VOL -7.5 dB, balance 25 %; "
+              "NEW PROJECT emptied it, opened again identical, Ctrl+Z goes back; a missing take is named (\"" + err3 + "\") and the rest opens");
+    }
     proc.reset();
     tmp.deleteRecursively();
     // CAMERA PICTURE CHECK (owner 2026-12-07): one flat colour = no video (DroidCam green, covered lens black); a real

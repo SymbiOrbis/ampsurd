@@ -1,5 +1,6 @@
 #include "PlayerRecorder.h"
 
+#include <algorithm>
 #include <tuple>
 
 #include <cmath>
@@ -1611,4 +1612,226 @@ juce::String PlayerRecorder::bounceNow()
     o.withBacking = true;
     const auto err = runExport(file, o);
     return err.isEmpty() ? adoptBounce(file) : err;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------------------------
+namespace
+{
+const juce::Identifier kProject("AMPSURD_PROJECT"), kTrack("TRACK"), kClip("CLIP"), kScreen("SCREEN"), kKey("KEY"), kPart("PART"),
+    kCut("CUT"), kAngle("ANGLE"), kUse("USE");
+juce::String path(const juce::File& f) { return f == juce::File() ? juce::String() : f.getFullPathName(); }
+juce::File fileOf(const juce::var& v)
+{
+    const auto s = v.toString();
+    return s.isNotEmpty() && juce::File::isAbsolutePath(s) ? juce::File(s) : juce::File();
+}
+juce::String i64(juce::int64 v) { return juce::String(v); }
+juce::int64 toI64(const juce::var& v) { return v.toString().getLargeIntValue(); }
+} // namespace
+
+bool PlayerRecorder::isEmptyProject() const
+{
+    if (backingReady.load()) return false;
+    for (const auto& l : lanes)
+        if (!l.clips.empty()) return false;
+    return true;
+}
+
+juce::ValueTree PlayerRecorder::getProject() const
+{
+    juce::ValueTree p(kProject);
+    p.setProperty("version", 1, nullptr);
+    p.setProperty("rate", sampleRate, nullptr);
+    p.setProperty("backing", path(backingReady.load() ? backingFile : juce::File()), nullptr);
+    p.setProperty("backingGainDb", backingGainDb.load(), nullptr);
+    p.setProperty("backingPan", backingPan.load(), nullptr);
+    p.setProperty("video", path(takeVideo), nullptr);
+    p.setProperty("videoFrame0", videoFrame0Timeline, nullptr);
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto& l = lanes[(size_t) t];
+        juce::ValueTree tr(kTrack);
+        tr.setProperty("index", t, nullptr);
+        tr.setProperty("gainDb", l.gainDb.load(), nullptr);
+        tr.setProperty("pan", l.pan.load(), nullptr);
+        for (const auto& c : l.clips)
+        {
+            juce::ValueTree ct(kClip);
+            ct.setProperty("file", path(c.file), nullptr);
+            ct.setProperty("fileStart", i64(c.fileStart), nullptr);
+            ct.setProperty("fileLength", i64(c.fileLength), nullptr);
+            ct.setProperty("in", i64(c.in), nullptr);
+            ct.setProperty("out", i64(c.out), nullptr);
+            tr.appendChild(ct, nullptr);
+        }
+        p.appendChild(tr, nullptr);
+    }
+    juce::ValueTree sc(kScreen);
+    sc.setProperty("file", path(takeScreen.file), nullptr);
+    sc.setProperty("offset", takeScreen.offsetSeconds, nullptr);
+    sc.setProperty("aspect", takeScreen.previewAspect, nullptr);
+    for (const auto& k : takeScreen.keys)
+    {
+        juce::ValueTree kt(kKey);
+        kt.setProperty("t", k.t, nullptr);
+        kt.setProperty("visible", k.visible, nullptr);
+        kt.setProperty("x", k.rect.getX(), nullptr);
+        kt.setProperty("y", k.rect.getY(), nullptr);
+        kt.setProperty("w", k.rect.getWidth(), nullptr);
+        kt.setProperty("h", k.rect.getHeight(), nullptr);
+        kt.setProperty("swapped", k.swapped, nullptr);
+        kt.setProperty("aspect", k.aspect, nullptr);
+        sc.appendChild(kt, nullptr);
+    }
+    for (const auto& c : takeScreen.cameraParts)
+    {
+        juce::ValueTree pt(kPart);
+        pt.setProperty("file", path(c.file), nullptr);
+        pt.setProperty("start", c.start, nullptr);
+        sc.appendChild(pt, nullptr);
+    }
+    p.appendChild(sc, nullptr);
+    for (const auto& c : videoCuts)
+    {
+        juce::ValueTree ct(kCut);
+        ct.setProperty("from", c.from, nullptr);
+        ct.setProperty("to", c.to, nullptr);
+        ct.setProperty("withSound", c.withSound, nullptr);
+        p.appendChild(ct, nullptr);
+    }
+    for (const auto& a : videoAngles)
+    {
+        juce::ValueTree at(kAngle);
+        at.setProperty("file", path(a.file), nullptr);
+        at.setProperty("start", a.start, nullptr);
+        at.setProperty("kind", a.kind, nullptr);
+        at.setProperty("name", a.name, nullptr);
+        p.appendChild(at, nullptr);
+    }
+    for (const auto& u : videoUses)
+    {
+        juce::ValueTree ut(kUse);
+        ut.setProperty("from", u.from, nullptr);
+        ut.setProperty("to", u.to, nullptr);
+        ut.setProperty("angle", u.angle, nullptr);
+        p.appendChild(ut, nullptr);
+    }
+    return p;
+}
+
+juce::StringArray PlayerRecorder::projectFiles(const juce::ValueTree& p)
+{
+    juce::StringArray out;
+    auto add = [&out](const juce::var& v) { if (const auto f = fileOf(v); f != juce::File()) out.addIfNotAlreadyThere(f.getFullPathName()); };
+    add(p["backing"]);
+    add(p["video"]);
+    for (const auto& c : p)
+    {
+        if (c.hasType(kTrack)) for (const auto& cl : c) add(cl["file"]);
+        if (c.hasType(kScreen)) { add(c["file"]); for (const auto& pt : c) if (pt.hasType(kPart)) add(pt["file"]); }
+        if (c.hasType(kAngle)) add(c["file"]);
+    }
+    return out;
+}
+
+juce::String PlayerRecorder::openProject(const juce::ValueTree& p)
+{
+    if (!p.hasType(kProject)) return "This is not an AMPSURD project.";
+    const auto st = getState();
+    if (st == State::recording || st == State::pausedRec) return "Not while recording.";
+    const double k = sampleRate / juce::jmax(1.0, (double) p.getProperty("rate", sampleRate)); // its samples -> this rate
+    auto scaled = [k](const juce::var& v) { return (juce::int64) std::llround((double) toI64(v) * k); };
+    juce::StringArray missing;
+    auto existing = [&missing](const juce::File& f) {
+        if (f == juce::File() || f.existsAsFile()) return f;
+        missing.addIfNotAlreadyThere(f.getFileName());
+        return juce::File();
+    };
+    Snapshot s;
+    s.backing = existing(fileOf(p["backing"]));
+    s.backingGainDb = (float) p.getProperty("backingGainDb", 0.0f);
+    s.video = existing(fileOf(p["video"]));
+    s.videoFrame0 = (double) p.getProperty("videoFrame0", 0.0) * k;
+    std::array<float, kTracks> gains {}, pans {};
+    for (const auto& c : p)
+    {
+        if (c.hasType(kTrack))
+        {
+            const int t = (int) c.getProperty("index", -1);
+            if (!validTrack(t)) continue;
+            gains[(size_t) t] = (float) c.getProperty("gainDb", 0.0f);
+            pans[(size_t) t] = (float) c.getProperty("pan", 0.0f);
+            for (const auto& cl : c)
+            {
+                Clip clip;
+                clip.file = existing(fileOf(cl["file"]));
+                if (clip.file == juce::File()) continue;
+                clip.fileStart = scaled(cl["fileStart"]);
+                clip.fileLength = scaled(cl["fileLength"]);
+                clip.in = scaled(cl["in"]);
+                clip.out = scaled(cl["out"]);
+                if (clip.out > clip.in && clip.fileLength > 0) s.clips[(size_t) t].push_back(clip);
+            }
+        }
+        else if (c.hasType(kScreen))
+        {
+            s.screen.file = existing(fileOf(c["file"]));
+            s.screen.offsetSeconds = (double) c.getProperty("offset", 0.0);
+            s.screen.previewAspect = (double) c.getProperty("aspect", 16.0 / 9.0);
+            for (const auto& x : c)
+            {
+                if (x.hasType(kKey))
+                {
+                    ampsurd::screen::BoxKey key;
+                    key.t = (double) x["t"];
+                    key.visible = (bool) x["visible"];
+                    key.rect = { (float) x["x"], (float) x["y"], (float) x["w"], (float) x["h"] };
+                    key.swapped = (bool) x["swapped"];
+                    key.aspect = (double) x["aspect"];
+                    s.screen.keys.push_back(key);
+                }
+                else if (x.hasType(kPart))
+                {
+                    if (const auto f = existing(fileOf(x["file"])); f != juce::File()) s.screen.cameraParts.push_back({ f, (double) x["start"] });
+                }
+            }
+        }
+        else if (c.hasType(kCut)) s.cuts.push_back({ (double) c["from"], (double) c["to"], (bool) c["withSound"] });
+        else if (c.hasType(kAngle))
+        {
+            ampsurd::video::Angle a;
+            a.file = existing(fileOf(c["file"]));
+            a.start = (double) c["start"];
+            a.kind = (int) c["kind"];
+            a.name = c["name"].toString();
+            s.angles.push_back(a); // (kept when its file is missing: the uses point to it by number)
+        }
+        else if (c.hasType(kUse)) s.uses.push_back({ (double) c["from"], (double) c["to"], (int) c["angle"] });
+    }
+    if (s.video == juce::File()) { s.screen = {}; s.cuts.clear(); s.angles.clear(); s.uses.clear(); }
+    s.uses.erase(std::remove_if(s.uses.begin(), s.uses.end(), [&s](const ampsurd::video::Use& u) {
+                     return u.angle < 0 || u.angle >= (int) s.angles.size() || s.angles[(size_t) u.angle].file == juce::File();
+                 }), s.uses.end());
+    pushStep();
+    restore(s);
+    if (s.backing != juce::File() && !backingReady.load()) missing.addIfNotAlreadyThere(s.backing.getFileName()); // could not be read
+    backingPan.store(juce::jlimit(-1.0f, 1.0f, (float) p.getProperty("backingPan", 0.0f)));
+    for (int t = 0; t < kTracks; ++t)
+    {
+        lanes[(size_t) t].gainDb.store(gains[(size_t) t]);
+        lanes[(size_t) t].pan.store(juce::jlimit(-1.0f, 1.0f, pans[(size_t) t]));
+    }
+    setPositionSeconds(0.0);
+    return missing.isEmpty() ? juce::String() : "Missing: " + missing.joinIntoString(", ");
+}
+
+void PlayerRecorder::newProject()
+{
+    const auto st = getState();
+    if (st == State::recording || st == State::pausedRec || isEmptyProject()) return;
+    pushStep();
+    restore(Snapshot {});
+    setPositionSeconds(0.0);
 }

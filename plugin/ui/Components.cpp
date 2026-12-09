@@ -3413,6 +3413,11 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     };
     closeButton.onClick = [this] { if (onClose) onClose(); };
     closeButton.getProperties().set("redAlways", true); // owner 2026-11-10: CLOSE is red
+    addAndMakeVisible(projectsButton);
+    projectsButton.setWantsKeyboardFocus(false);
+    projectsButton.setTooltip("PROJECTS: every recording is kept as a project by itself (backing, tracks, video, edits). Open any of them "
+                              "again here - also after AMPSURD was closed - or start a NEW PROJECT");
+    projectsButton.onClick = [this] { showProjects(); };
     removeButton.setVisible(false); // the X next to the backing track removes it (room for INPUT 2 VOL)
     startButton.setTooltip("Back to the start");
     recButton.setTooltip("Records the armed tracks (GUITAR, INPUT 2). No take yet: record it. With a take: punch in a correction here "
@@ -3646,6 +3651,8 @@ void PlayerPanel::resized()
         saveButton.setBounds(row.removeFromLeft(100));
         row.removeFromLeft(6);
         bounceButton.setBounds(row.removeFromLeft(84));
+        row.removeFromLeft(6);
+        projectsButton.setBounds(row.removeFromLeft(92));
         row.removeFromLeft(12);
         offset.setBounds(row.removeFromRight(180).withTrimmedLeft(52));
         row.removeFromRight(10);
@@ -3769,9 +3776,15 @@ void PlayerPanel::refresh()
         b->setEnabled(!busy && !rec && player.hasAnyTake() && !player.isRendering());
     loadButton.setEnabled(!rec && !busy);
     removeButton.setEnabled(!rec && !busy && player.hasBacking());
-    // VOL of the backing can change by UNDO / REDO (the history restores it)
+    // VOL of the backing can change by UNDO / REDO (the history restores it), the tracks' VOL by opening a project
     if (!backVol.isMouseButtonDown() && std::abs(backVol.getValue() - player.getBackingGainDb()) > 0.05)
         backVol.setValue(player.getBackingGainDb(), juce::dontSendNotification);
+    if (!takeVol.isMouseButtonDown() && std::abs(takeVol.getValue() - player.getTakeGainDb(0)) > 0.05)
+        takeVol.setValue(player.getTakeGainDb(0), juce::dontSendNotification);
+    if (!input2Vol.isMouseButtonDown() && std::abs(input2Vol.getValue() - player.getTakeGainDb(1)) > 0.05)
+        input2Vol.setValue(player.getTakeGainDb(1), juce::dontSendNotification);
+    projectsButton.setEnabled(!rec && !busy && !videoRecording && !refilm.active);
+    if (++projectCheck >= 60 && !rec && !videoRecording) { projectCheck = 0; autosaveProject(); } // ~every 2 s
     timeline.refreshDeleteBoxes(rec);
     timeline.updateVideoLane();
     // VIDEO cuts while playing: a part cut with the sound is skipped (the camera window does it itself while it plays the take)
@@ -3801,6 +3814,90 @@ void PlayerPanel::refresh()
     repaint();
 }
 
+void PlayerPanel::autosaveProject()
+{
+    const auto st = player.getState();
+    if (st == PlayerRecorder::State::recording || st == PlayerRecorder::State::pausedRec || player.isEmptyProject()) return;
+    auto tree = player.getProject();
+    const auto xml = tree.toXmlString();
+    if (xml == lastProjectXml && projectFile.existsAsFile()) return;
+    const auto files = PlayerRecorder::projectFiles(tree);
+    // the same project as long as it shares a recorded file with the one saved last; otherwise a new one
+    bool same = false;
+    for (const auto& f : files) same = same || lastProjectFiles.contains(f);
+    if (projectFile == juce::File() || !same)
+    {
+        const auto folder = player.getRecordingsFolder().getChildFile("Projects");
+        folder.createDirectory();
+        projectFile = folder.getNonexistentChildFile("AMPSURD project " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S"), ".ampsurdproject");
+    }
+    // what the PROJECTS list shows
+    juce::StringArray what;
+    if (player.hasBacking()) what.add(player.getBackingName());
+    what.add(clock(player.getLengthSeconds()));
+    if (player.takeHasVideo()) what.add("VIDEO");
+    tree.setProperty("title", what.joinIntoString("  -  "), nullptr);
+    if (projectFile.replaceWithText(tree.toXmlString()))
+    {
+        lastProjectXml = xml;
+        lastProjectFiles = files;
+    }
+}
+
+void PlayerPanel::showProjects()
+{
+    autosaveProject(); // the current state first (it is in the list then)
+    auto files = player.getRecordingsFolder().getChildFile("Projects").findChildFiles(juce::File::findFiles, false, "*.ampsurdproject");
+    std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+    juce::PopupMenu m;
+    m.addItem(1, "NEW PROJECT (an empty player; Ctrl+Z goes back)", !player.isEmptyProject());
+    m.addSeparator();
+    if (files.isEmpty()) m.addItem(-1, "No projects yet: they are saved by themselves when you record", false, false);
+    else m.addSectionHeader("OPEN A PROJECT (newest first)");
+    const int shown = juce::jmin(40, files.size());
+    for (int i = 0; i < shown; ++i)
+    {
+        juce::String title;
+        if (auto xml = juce::parseXML(files[i])) title = xml->getStringAttribute("title");
+        const auto when = files[i].getLastModificationTime().formatted("%d %b %Y  %H:%M");
+        m.addItem(100 + i, when + (title.isNotEmpty() ? "   " + title : juce::String()), true, files[i] == projectFile);
+    }
+    if (files.size() > shown) m.addItem(-1, juce::String(files.size() - shown) + " older projects: Documents / AMPSURD / Recordings / Projects", false, false);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&projectsButton),
+                    [sp = juce::Component::SafePointer<PlayerPanel>(this), files](int r) {
+                        if (sp == nullptr || r <= 0) return;
+                        if (r == 1)
+                        {
+                            if (sp->cameraWindow != nullptr) sp->cameraWindow->view().stopPlayback();
+                            sp->autosaveProject();
+                            sp->player.newProject(); // (the next recording shares no file with it: a new project file)
+                            sp->savedTakeVideo = juce::File();
+                            sp->setStatus("New project: the player is empty (the last one is kept in PROJECTS; Ctrl+Z goes back).");
+                            return;
+                        }
+                        if (r >= 100 && r - 100 < files.size()) sp->openProjectFile(files[r - 100]);
+                    });
+}
+
+void PlayerPanel::openProjectFile(const juce::File& f)
+{
+    auto xml = juce::parseXML(f);
+    const auto tree = xml != nullptr ? juce::ValueTree::fromXml(*xml) : juce::ValueTree();
+    if (!tree.isValid()) { setStatus("This project cannot be read: " + f.getFileName()); return; }
+    if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
+    autosaveProject(); // the one open now stays as it is
+    const auto err = player.openProject(tree);
+    if (err == "This is not an AMPSURD project." || err == "Not while recording.") { setStatus(err); return; }
+    projectFile = f;
+    lastProjectFiles = PlayerRecorder::projectFiles(tree);
+    lastProjectXml.clear(); // saved again in its current form
+    savedTakeVideo = juce::File();
+    timeline.fit();
+    const auto title = tree.getProperty("title").toString();
+    setStatus("Project opened" + (title.isNotEmpty() ? " (" + title + ")" : juce::String()) + (err.isNotEmpty() ? ". " + err : juce::String(".")) + " Ctrl+Z goes back.");
+    proc.getEventLog().add("Player", "Project opened: " + f.getFileName() + (err.isNotEmpty() ? " - " + err : juce::String()));
+}
+
 void PlayerPanel::loadBacking()
 {
     chooser = std::make_unique<juce::FileChooser>("Load a backing track", juce::File::getSpecialLocation(juce::File::userMusicDirectory),
@@ -3817,6 +3914,7 @@ PlayerPanel::~PlayerPanel()
 {
     if (videoRecording) finishVideoTake();
     if (refilm.active) finishRefilm();
+    autosaveProject(); // (the latest state, when AMPSURD closes)
     cameraWindow.reset();
     camera.close();
     camera2.close();
