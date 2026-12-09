@@ -21,6 +21,18 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.40 (beta)
+
+- Video: AMPSURD now plays videos with its own player instead of the system's video player. A second screen on a
+  docking station went dark when a video started playing (0.9.39 only moved this from STOP to PLAY); the system
+  player is not used any more.
+- Video: after switching cameras during a take, PLAY (camera window and EDIT) plays the whole take from where you
+  put it - before it played only the first camera's seconds and jumped back to the start.
+- Video: saved videos play with their sound in the camera window (the sound comes through AMPSURD).
+- Player: PROJECTS. Every recording is kept as a project by itself (backing track, tracks, levels, video take, cuts,
+  camera switches, other pictures) in Documents / AMPSURD / Recordings / Projects. PROJECTS (next to BOUNCE) opens
+  any of them again - also after AMPSURD was closed - or starts a NEW PROJECT. Ctrl+Z goes back.
+
 ## AMPSURD 0.9.39 (beta)
 
 - Camera window: the video player is no longer opened the moment a video take stops (only when you press PLAY).

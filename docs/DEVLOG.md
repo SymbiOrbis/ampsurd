@@ -6,6 +6,37 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-09 — Release 0.9.40: AMPSURD's own video player; PROJECTS - Claude (Opus 5.5)
+
+- Owner (0.9.39): the docked screen went dark when he pressed PLAY in the camera window (so the system video player
+  itself - juce::VideoComponent, DirectShow's video window - is the trigger, not STOP). A 34:41 take with a camera
+  switch at 0:09 played only 9 s (the player opened only the first camera file; its length stopped playback and
+  PLAY at a later position fell back to 0:00). Saved videos played without sound in the camera window. He wants to
+  come back to any recording project, also after AMPSURD was switched off.
+- Own player: VideoTools FrameReader (Windows: Media Foundation source reader, RGB32; macOS: AVAssetReader BGRA),
+  ui/VideoView (a plain component; a decoding thread shows the picture whose time has come by a clock: the song
+  position for the take, the saved video's sound position for a saved video). Segments = which file when: camera
+  parts, other pictures (USE), picture-only cuts (black). CameraView: no juce::VideoComponent any more (also for the
+  other pictures); the take's length = the song's length in video time (all cameras).
+- Saved video sound: VideoTools openSoundReader (an AudioFormatReader over Media Foundation / AVFoundation, decoding
+  piece by piece, jumps on seek: player/VideoSound.h) -> PlayerRecorder::playFileSound (read-ahead track mixed before
+  the safety limiter while the song is stopped).
+- PROJECTS: PlayerRecorder getProject / openProject (an undo step; positions converted to the current rate; missing
+  files named, the rest opens) / newProject. PlayerPanel saves about every 2 s when something changed
+  (Recordings/Projects/AMPSURD project <date>.ampsurdproject); a new file when the state shares no recorded file with
+  the last one. PROJECTS button: NEW PROJECT + the last 40 projects.
+- Files: player/VideoTools.h, VideoTools_win.cpp, VideoTools_mac.mm, VideoTools_none.cpp, VideoSound.h (new),
+  PlayerRecorder.h/.cpp, ui/VideoView.h/.cpp (new), CameraWindow.h/.cpp, Components.h/.cpp, tests/recorder_test.cpp.
+- Tested (Linux): recorder_test ALL PASS incl. new SAVED VIDEO SOUND (sample-exact reads after jumps, played through
+  the player, silent after STOP), OWN VIDEO PLAYER (segments after a camera switch), PROJECTS (opened at another
+  rate, NEW + open identical, undo, missing file named). ui_snapshot: PROJECTS button in the save row. CI: Windows +
+  macOS builds and tests. NOT tested: the real picture decoding / playback (needs Windows / macOS with a video), the
+  dock screen with the new player.
+- Next: owner test - the long take with the camera switch, PLAY anywhere, a saved video with sound, the docked screen,
+  PROJECTS after a restart.
+
+---
+
 ## 2026-12-08 — Release 0.9.39: a docking-station screen dark at STOP - Claude (Opus 5.5)
 
 - Owner (0.9.37): main screen recorded, the camera window on the second screen; that screen goes dark right when STOP

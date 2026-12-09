@@ -84,8 +84,14 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
-## 3k8. Docking-station screen dark at STOP (owner 2026-12-08) — FIX ATTEMPT released in 0.9.39, awaiting test
-The camera window no longer opens the system video player at STOP (only at PLAY). Cause not proven.
+## 3k9. Recorder PROJECTS (owner 2026-12-09) — IMPLEMENTED 2026-12-09, released in 0.9.40, awaiting test
+Every recording is saved as a project by itself (Recordings/Projects); PROJECTS reopens any of them (also after a
+restart) or starts a NEW PROJECT. Possible later: names for projects, delete from the list, open at start.
+
+## 3k8. Docking-station screen dark (owner 2026-12-08/09) — FIXED in 0.9.40 (own video player), awaiting test
+0.9.39 moved the system video player from STOP to PLAY; the screen then went dark at PLAY, so the system player was the
+trigger. 0.9.40: AMPSURD's own player (Media Foundation / AVFoundation pictures drawn by AMPSURD); also plays the whole
+take after a camera switch and saved videos with their sound.
 
 ## 3k7. Cameras in general (owner 2026-12-07) — IMPLEMENTED 2026-12-07, released in 0.9.38, awaiting test
 "Every new source of video creates a problem" (Canon R50, OBS Virtual Camera, DroidCam): AMPSURD chose the camera's
