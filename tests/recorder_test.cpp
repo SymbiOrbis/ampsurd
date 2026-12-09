@@ -1451,7 +1451,7 @@ int main()
         {
             r.read(&b, 0, 512, at, true, true);
             for (int i = 0; i < 512; ++i)
-                exact = exact && std::abs(b.getSample(0, i) - (float) (at + i) * 1.0e-6f) < 1e-9f && std::abs(b.getSample(1, i) + (float) (at + i) * 1.0e-6f) < 1e-9f;
+                exact = exact && std::abs(b.getSample(0, i) - (float) (at + i) * 1.0e-6f) < 1e-7f && std::abs(b.getSample(1, i) + (float) (at + i) * 1.0e-6f) < 1e-7f; // a sample off is 1e-6
         }
         PlayerRecorder pr;
         pr.prepare(48000.0, 512);
@@ -1483,7 +1483,8 @@ int main()
         }
         check(exact && started && worst < 1e-6 && std::abs(pos - (1.0 + 20.0 * 512.0 / 48000.0)) < 1e-6 && after < 1e-9,
               "SAVED VIDEO SOUND: read exactly at 0 / 512 / 100037 / back to 50 (" + juce::String(r.jumps) + " jumps); played from 1 s through the player (largest difference "
-              + juce::String(worst, 9) + "), position " + juce::String(pos, 4) + " s, silent after STOP (" + juce::String(after, 9) + ")");
+              + juce::String(worst, 9) + "), position " + juce::String(pos, 4) + " s, silent after STOP (" + juce::String(after, 9) + ")"
+              + (exact ? "" : " [read not exact]") + (started ? "" : " [did not start]"));
     }
     // OWN VIDEO PLAYER: which file is shown when
     {
