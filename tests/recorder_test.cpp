@@ -14,6 +14,8 @@
 #include "../plugin/ui/VideoView.h"
 #include "../plugin/player/Arrange.h"
 #include "../plugin/player/ArrangeRender.h"
+#include "../plugin/player/VideoMux.h"
+#include "Mp4Keyframes.h"
 
 static int failures = 0;
 static void check(bool ok, const juce::String& msg)
@@ -1699,6 +1701,117 @@ int main()
         check(emptyBefore && inProject && undone && reopened, "CLIPS in the project: saved with it, UNDO takes a change back, reopened the same" + (reopenErr.isEmpty() ? juce::String() : " " + reopenErr));
         dir.deleteRecursively();
     }
+
+
+    // KEYFRAMES (owner 2026-12-10): saved videos had ONE keyframe for the whole video - editors froze. The MP4 reader
+    // first (a hand-made MP4), then on Windows / macOS real files from AMPSURD's writers: a keyframe at least every 2 s
+    {
+        auto box = [](const char* type, const juce::MemoryBlock& payload) {
+            juce::MemoryOutputStream o;
+            o.writeIntBigEndian((int) (8 + payload.getSize()));
+            o.write(type, 4);
+            o.write(payload.getData(), payload.getSize());
+            return o.getMemoryBlock();
+        };
+        auto bytes = [](std::initializer_list<int> v) {
+            juce::MemoryOutputStream o;
+            for (int x : v) o.writeIntBigEndian(x);
+            return o.getMemoryBlock();
+        };
+        auto cat = [](std::initializer_list<juce::MemoryBlock> parts) {
+            juce::MemoryBlock m;
+            for (const auto& x : parts) m.append(x.getData(), x.getSize());
+            return m;
+        };
+        juce::MemoryBlock hdlrV = bytes({ 0, 0 }), hdlrA = bytes({ 0, 0 });
+        hdlrV.append("vide", 4);
+        hdlrA.append("soun", 4);
+        const auto stbl = box("stbl", cat({ box("stsz", bytes({ 0, 0, 300 })), box("stss", bytes({ 0, 5, 1, 61, 121, 181, 241 })) }));
+        const auto vtrak = box("trak", box("mdia", cat({ box("hdlr", hdlrV), box("mdhd", bytes({ 0, 0, 0, 30, 300, 0 })), box("minf", stbl) })));
+        const auto atrak = box("trak", box("mdia", cat({ box("hdlr", hdlrA), box("minf", box("stbl", box("stsz", bytes({ 0, 0, 99 })))) })));
+        const auto file = cat({ box("ftyp", bytes({ 0 })), box("moov", cat({ atrak, vtrak })), box("mdat", bytes({ 1, 2, 3 })) });
+        const auto f = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_keyframes_test.mp4");
+        f.replaceWithData(file.getData(), file.getSize());
+        const auto info = readMp4Video(f);
+        f.deleteFile();
+        check(info.found && info.samples == 300 && info.keyframeCount() == 5 && info.longestGap() == 60 && std::abs(info.seconds - 10.0) < 1e-9,
+              "KEYFRAMES: the MP4 reader finds the video track (300 pictures, 5 keyframes, longest gap 60, 10 s)");
+    }
+#if JUCE_WINDOWS || JUCE_MAC
+    {
+        namespace ar = ampsurd::arrange;
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_keyframes");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        const auto src = dir.getChildFile("src.mp4"), clipsOut = dir.getChildFile("clips.mp4"), takeOut = dir.getChildFile("take.mp4");
+        src.replaceWithText("x");
+        struct Moving final : ar::Pictures
+        {
+            bool seek(double t) override { now = t; return true; }
+            juce::Image next(double& t) override
+            {
+                if (now > 30.0) return {};
+                juce::Image i(juce::Image::ARGB, 1280, 720, true, juce::SoftwareImageType());
+                juce::Graphics g(i);
+                g.fillAll(juce::Colour::fromHSV((float) std::fmod(now * 0.1, 1.0), 0.6f, 0.7f, 1.0f));
+                g.setColour(juce::Colours::white);
+                g.fillEllipse((float) std::fmod(now * 300.0, 1180.0), 300.0f, 100.0f, 100.0f);
+                t = now;
+                now += 1.0 / 30.0;
+                return i;
+            }
+            int rotation() const override { return 0; }
+            double now = 0.0;
+        };
+        struct Tone final : juce::AudioFormatReader
+        {
+            Tone() : juce::AudioFormatReader(nullptr, "tone")
+            {
+                sampleRate = 48000.0;
+                numChannels = 2;
+                bitsPerSample = 32;
+                usesFloatingPointData = true;
+                lengthInSamples = 48000 * 60;
+            }
+            bool readSamples(int* const* d, int nd, int off, juce::int64 start, int n) override
+            {
+                for (int c = 0; c < nd; ++c)
+                    if (d[c] != nullptr)
+                        for (int i = 0; i < n; ++i) reinterpret_cast<float*>(d[c])[off + i] = 0.2f * (float) std::sin(2.0 * 3.14159265 * 440.0 * (double) (start + i) / 48000.0);
+                return true;
+            }
+        };
+        ar::Arrangement a;
+        ar::addVideo(a, { src, 12.0, true, true }, 0.0);
+        auto io = ar::platformIO(clipsOut);
+        io.openPictures = [](const juce::File&) -> std::unique_ptr<ar::Pictures> { return std::make_unique<Moving>(); };
+        io.openSound = [](const juce::File&) -> std::unique_ptr<juce::AudioFormatReader> { return std::make_unique<Tone>(); };
+        io.pictureSize = [](const juce::File&) { return juce::Point<int>(1280, 720); };
+        const auto err1 = ar::render(a, io, {}, nullptr);
+        const auto ci = readMp4Video(clipsOut);
+        juce::AudioBuffer<float> mix(2, 48000 * 12);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < mix.getNumSamples(); ++i) mix.setSample(c, i, 0.2f * (float) std::sin(2.0 * 3.14159265 * 330.0 * i / 48000.0));
+        const auto err2 = err1.isEmpty() ? muxVideoToMp4(clipsOut, mix, 48000.0, 0.0, takeOut, {}, nullptr, nullptr) : juce::String("(not run)");
+        const auto ti = readMp4Video(takeOut);
+        auto ok = [](const Mp4VideoInfo& i) {
+            return i.found && i.seconds > 10.0 && (double) i.keyframeCount() >= i.seconds / 2.5 && (double) i.longestGap() <= 2.0 * 30.0 + 1.0;
+        };
+        auto describe = [](const Mp4VideoInfo& i) {
+            return juce::String((int) i.samples) + " pictures, " + juce::String(i.seconds, 1) + " s, " + juce::String((int) i.keyframeCount())
+                   + " keyframes, longest gap " + juce::String((int) i.longestGap()) + " pictures, profile " + juce::String(i.profile)
+                   + (i.profile == 100 ? " (High)" : i.profile == 77 ? " (Main)" : i.profile == 66 ? " (Baseline)" : "");
+        };
+        if (err1.isNotEmpty() && !clipsOut.existsAsFile())
+            std::cout << "[SKIP] KEYFRAMES: no H.264 encoder on this machine (" << err1 << ")\n";
+        else
+        {
+            check(err1.isEmpty() && ok(ci), "KEYFRAMES CLIPS SAVE MP4: " + describe(ci) + (err1.isEmpty() ? juce::String() : " - " + err1));
+            check(err2.isEmpty() && ok(ti), "KEYFRAMES TAKE SAVE MP4 (VideoMux): " + describe(ti) + (err2.isEmpty() ? juce::String() : " - " + err2));
+        }
+        dir.deleteRecursively();
+    }
+#endif
 
     std::cout << (failures == 0 ? "\nALL PASS\n" : "\n" + juce::String(failures) + " FAILURE(S)\n");
     return failures == 0 ? 0 : 1;

@@ -24,6 +24,7 @@
 #include "VideoCapture.h"
 #include "ScreenOverlay.h"
 #include "PictureCheck.h"
+#include "H264Win.h"
 
 #include <juce_video/juce_video.h>
 
@@ -628,7 +629,17 @@ private:
     //--------------------------------------------------------------------------- video takes
     HRESULT openWriter(const juce::File& f, bool wmv)
     {
+        // H.264: High profile + a keyframe every 2 s (H264Win.h), the encoder's default profile if it does not take High
+        if (wmv) return openWriter(f, true, 0);
+        HRESULT hr = openWriter(f, false, ampsurd::h264::kProfileHigh);
+        if (FAILED(hr)) hr = openWriter(f, false, 0);
+        return hr;
+    }
+
+    HRESULT openWriter(const juce::File& f, bool wmv, UINT32 profile)
+    {
         writer.Reset();
+        f.deleteFile();
         ComPtr<IMFAttributes> wa;
         MFCreateAttributes(&wa, 1);
         wa->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
@@ -644,6 +655,7 @@ private:
         MFSetAttributeSize(outT.Get(), MF_MT_FRAME_SIZE, (UINT32) recW, (UINT32) recH);
         MFSetAttributeRatio(outT.Get(), MF_MT_FRAME_RATE, n, d);
         MFSetAttributeRatio(outT.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+        ampsurd::h264::describe(outT.Get(), (double) n / (double) d, wmv ? 0u : profile); // (WMV: keyframe spacing only)
         hr = writer->AddStream(outT.Get(), &writerStream);
         if (FAILED(hr)) return hr;
         MFCreateMediaType(&inT);
@@ -655,6 +667,7 @@ private:
         MFSetAttributeRatio(inT.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         hr = writer->SetInputMediaType(writerStream, inT.Get(), nullptr);
         if (FAILED(hr)) return hr;
+        ampsurd::h264::setKeyframes(writer.Get(), writerStream, (double) n / (double) d);
         return writer->BeginWriting();
     }
 

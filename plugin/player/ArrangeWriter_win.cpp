@@ -2,6 +2,7 @@
 // (made into NV12 here), the sound as float (made into 16-bit PCM).
 #include "ArrangeRender.h"
 #include "ScreenOverlay.h"
+#include "H264Win.h"
 
 #include <windows.h>
 #include <mfapi.h>
@@ -38,33 +39,51 @@ public:
         com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         mf = MFStartup(MF_VERSION);
         if (FAILED(mf)) { err = failed("Starting Media Foundation", mf); return; }
-        file.deleteFile();
-        ComPtr<IMFAttributes> wa;
-        MFCreateAttributes(&wa, 1);
-        wa->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-        HRESULT hr = MFCreateSinkWriterFromURL(file.getFullPathName().toWideCharPointer(), nullptr, wa.Get(), &writer);
-        if (FAILED(hr)) { err = failed("Creating the MP4 file", hr); return; }
-
-        ComPtr<IMFMediaType> vOut, vIn;
-        MFCreateMediaType(&vOut);
-        vOut->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        vOut->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-        vOut->SetUINT32(MF_MT_AVG_BITRATE, std::max<UINT32>(2000000, (UINT32) (w * h * 6)));
-        vOut->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-        MFSetAttributeSize(vOut.Get(), MF_MT_FRAME_SIZE, (UINT32) w, (UINT32) h);
-        MFSetAttributeRatio(vOut.Get(), MF_MT_FRAME_RATE, (UINT32) kFps, 1);
-        MFSetAttributeRatio(vOut.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-        hr = writer->AddStream(vOut.Get(), &vStream);
-        if (FAILED(hr)) { err = failed("Setting up the H.264 picture", hr); return; }
-        MFCreateMediaType(&vIn);
-        vIn->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        vIn->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-        vIn->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-        MFSetAttributeSize(vIn.Get(), MF_MT_FRAME_SIZE, (UINT32) w, (UINT32) h);
-        MFSetAttributeRatio(vIn.Get(), MF_MT_FRAME_RATE, (UINT32) kFps, 1);
-        MFSetAttributeRatio(vIn.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-        hr = writer->SetInputMediaType(vStream, vIn.Get(), nullptr);
-        if (FAILED(hr)) { err = failed("Connecting the picture to H.264", hr); return; }
+        // High profile + a keyframe every 2 s (H264Win.h); the encoder's default profile if it does not take High
+        HRESULT hr = S_OK;
+        for (const UINT32 profile : { ampsurd::h264::kProfileHigh, 0u })
+        {
+            writer.Reset();
+            file.deleteFile();
+            ComPtr<IMFAttributes> wa;
+            MFCreateAttributes(&wa, 1);
+            wa->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+            hr = MFCreateSinkWriterFromURL(file.getFullPathName().toWideCharPointer(), nullptr, wa.Get(), &writer);
+            if (FAILED(hr)) { err = failed("Creating the MP4 file", hr); return; }
+            ComPtr<IMFMediaType> vOut, vIn;
+            MFCreateMediaType(&vOut);
+            vOut->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+            vOut->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+            vOut->SetUINT32(MF_MT_AVG_BITRATE, std::max<UINT32>(2000000, (UINT32) (w * h * 6)));
+            vOut->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+            MFSetAttributeSize(vOut.Get(), MF_MT_FRAME_SIZE, (UINT32) w, (UINT32) h);
+            MFSetAttributeRatio(vOut.Get(), MF_MT_FRAME_RATE, (UINT32) kFps, 1);
+            MFSetAttributeRatio(vOut.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+            ampsurd::h264::describe(vOut.Get(), kFps, profile);
+            hr = writer->AddStream(vOut.Get(), &vStream);
+            if (FAILED(hr))
+            {
+                if (profile != 0) continue;
+                err = failed("Setting up the H.264 picture", hr);
+                return;
+            }
+            MFCreateMediaType(&vIn);
+            vIn->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+            vIn->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+            vIn->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+            MFSetAttributeSize(vIn.Get(), MF_MT_FRAME_SIZE, (UINT32) w, (UINT32) h);
+            MFSetAttributeRatio(vIn.Get(), MF_MT_FRAME_RATE, (UINT32) kFps, 1);
+            MFSetAttributeRatio(vIn.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+            hr = writer->SetInputMediaType(vStream, vIn.Get(), nullptr);
+            if (FAILED(hr))
+            {
+                if (profile != 0) continue;
+                err = failed("Connecting the picture to H.264", hr);
+                return;
+            }
+            ampsurd::h264::setKeyframes(writer.Get(), vStream, kFps);
+            break;
+        }
 
         ComPtr<IMFMediaType> aOut, aIn;
         MFCreateMediaType(&aOut);

@@ -28,6 +28,9 @@ VIDEO in the player).
   on their own after UNLINK / with Alt), drag a clip's edge to shorten it, Delete removes it, FADE IN / FADE OUT in
   0.5 s steps (a fade over another clip blends into it). PLAY / Space plays the timeline, UNDO / REDO work, SAVE MP4
   makes a new video in Documents / AMPSURD / Recordings. The timeline is saved with the project (PROJECTS).
+- Saved videos are easy to edit in other programs (Resolve, Clipchamp): a keyframe at least every 2 seconds (before:
+  one keyframe for the whole video, so editors froze on longer takes), and High profile H.264 where the encoder
+  takes it (smaller files at the same quality). Applies to videos saved from now on.
 - Older takes: open their saved MP4 in CLIPS (ADD VIDEO lists your saved videos) - it has the picture, the screen
   box and the sound.
 

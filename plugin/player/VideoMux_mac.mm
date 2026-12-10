@@ -1,5 +1,6 @@
 // macOS: MP4 from the camera file (picture) and AMPSURD's mix (sound) with AVFoundation.
 #include "VideoMux.h"
+#include "H264Mac.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,78 +18,150 @@ namespace
 NSURL* urlFor(const juce::File& f) { return [NSURL fileURLWithPath: [NSString stringWithUTF8String: f.getFullPathName().toRawUTF8()]]; }
 }
 
+juce::String ampsurd::mac::writeMp4(const juce::File& picture, const juce::File& wav, const juce::File& out, const std::function<void(float)>& progress)
+{
+    juce::String error;
+    @autoreleasepool
+    {
+        NSError* e = nil;
+        AVURLAsset* va = [AVURLAsset URLAssetWithURL: urlFor(picture) options: nil];
+        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+        NSArray<AVAssetTrack*>* vt = [va tracksWithMediaType: AVMediaTypeVideo];
+        JUCE_END_IGNORE_DEPRECATION_WARNINGS
+        if (vt.count == 0) return "The picture file has no picture.";
+        AVAssetReader* vr = [AVAssetReader assetReaderWithAsset: va error: &e];
+        if (vr == nil) return "The picture cannot be read.";
+        AVAssetReaderTrackOutput* vo = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: vt[0] outputSettings: nil]; // as it is
+        [vr addOutput: vo];
+        AVAssetReader* ar = nil;
+        AVAssetReaderTrackOutput* ao = nil;
+        if (wav.existsAsFile())
+        {
+            AVURLAsset* aa = [AVURLAsset URLAssetWithURL: urlFor(wav) options: nil];
+            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+            NSArray<AVAssetTrack*>* at = [aa tracksWithMediaType: AVMediaTypeAudio];
+            JUCE_END_IGNORE_DEPRECATION_WARNINGS
+            if (at.count > 0 && (ar = [AVAssetReader assetReaderWithAsset: aa error: &e]) != nil)
+            {
+                ao = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: at[0]
+                                                                outputSettings: @{ AVFormatIDKey: @(kAudioFormatLinearPCM), AVLinearPCMBitDepthKey: @16,
+                                                                                   AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO,
+                                                                                   AVLinearPCMIsNonInterleaved: @NO }];
+                [ar addOutput: ao];
+            }
+        }
+        out.deleteFile();
+        AVAssetWriter* w = [AVAssetWriter assetWriterWithURL: urlFor(out) fileType: AVFileTypeMPEG4 error: &e];
+        if (w == nil) return "The MP4 file cannot be written.";
+        w.shouldOptimizeForNetworkUse = YES;
+        auto hint = (CMFormatDescriptionRef) vt[0].formatDescriptions.firstObject;
+        AVAssetWriterInput* vi = [AVAssetWriterInput assetWriterInputWithMediaType: AVMediaTypeVideo outputSettings: nil sourceFormatHint: hint];
+        vi.expectsMediaDataInRealTime = NO;
+        vi.transform = vt[0].preferredTransform;
+        [w addInput: vi];
+        AVAssetWriterInput* ai = nil;
+        if (ao != nil)
+        {
+            AudioChannelLayout layout {};
+            layout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
+            ai = [AVAssetWriterInput assetWriterInputWithMediaType: AVMediaTypeAudio
+                                                    outputSettings: @{ AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVSampleRateKey: @48000,
+                                                                       AVNumberOfChannelsKey: @2, AVEncoderBitRateKey: @192000,
+                                                                       AVChannelLayoutKey: [NSData dataWithBytes: &layout length: sizeof(layout)] }];
+            ai.expectsMediaDataInRealTime = NO;
+            [w addInput: ai];
+        }
+        if (![vr startReading] || (ar != nil && ![ar startReading])) return "The recordings cannot be read.";
+        if (![w startWriting]) return "The MP4 file cannot be written: " + juce::String([[w.error localizedDescription] UTF8String]);
+        [w startSessionAtSourceTime: kCMTimeZero];
+        const double dur = std::max(0.1, CMTimeGetSeconds(va.duration));
+        bool vDone = false, aDone = ai == nil;
+        while ((!vDone || !aDone) && w.status == AVAssetWriterStatusWriting)
+        {
+            bool did = false;
+            if (!vDone && [vi isReadyForMoreMediaData])
+            {
+                did = true;
+                if (CMSampleBufferRef sb = [vo copyNextSampleBuffer])
+                {
+                    const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb));
+                    if (![vi appendSampleBuffer: sb]) vDone = aDone = true;
+                    CFRelease(sb);
+                    if (progress && std::isfinite(t)) progress((float) juce::jlimit(0.0, 1.0, t / dur));
+                }
+                else { [vi markAsFinished]; vDone = true; }
+            }
+            if (!aDone && [ai isReadyForMoreMediaData])
+            {
+                did = true;
+                if (CMSampleBufferRef sb = [ao copyNextSampleBuffer])
+                {
+                    if (![ai appendSampleBuffer: sb]) vDone = aDone = true;
+                    CFRelease(sb);
+                }
+                else { [ai markAsFinished]; aDone = true; }
+            }
+            if (!did) juce::Thread::sleep(1);
+        }
+        [vr cancelReading];
+        if (ar != nil) [ar cancelReading];
+        if (w.status == AVAssetWriterStatusWriting)
+        {
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            [w finishWritingWithCompletionHandler: ^{ dispatch_semaphore_signal(done); }];
+            dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+            dispatch_release(done);
+        }
+        if (w.status != AVAssetWriterStatusCompleted)
+            error = "Saving the video failed" + (w.error != nil ? ": " + juce::String([[w.error localizedDescription] UTF8String]) : juce::String("."));
+    }
+    if (error.isEmpty() && progress) progress(1.0f);
+    return error;
+}
+
 static juce::String muxPlain(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
                              const juce::File& out, const std::function<void(float)>& progress)
 {
-    // the mix as a temporary 24-bit WAV (AVFoundation reads it, the export encodes AAC)
+    // the mix as a temporary 24-bit WAV at 48 kHz, already placed: audioLeadSeconds after frame 0 (negative: its
+    // beginning cut) and as long as the picture; then the picture as it is + the sound as AAC (writeMp4)
+    double vDur = 0.0;
+    @autoreleasepool
+    {
+        AVURLAsset* va = [AVURLAsset URLAssetWithURL: urlFor(video) options: nil];
+        vDur = CMTimeGetSeconds(va.duration);
+    }
+    if (!std::isfinite(vDur) || vDur <= 0.0) return "The camera file has no picture.";
+    constexpr double rate = 48000.0;
+    const double ratio = sampleRate / rate;
+    const int resampledLen = (int) std::floor((double) audio.getNumSamples() / ratio);
+    juce::AudioBuffer<float> rs(2, std::max(1, resampledLen));
+    rs.clear();
+    for (int c = 0; c < 2; ++c)
+    {
+        juce::LagrangeInterpolator li;
+        li.process(ratio, audio.getReadPointer(juce::jmin(c, audio.getNumChannels() - 1)), rs.getWritePointer(c), resampledLen);
+    }
+    const int total = (int) std::ceil(vDur * rate);
+    const int lead = (int) std::llround(audioLeadSeconds * rate);
+    juce::AudioBuffer<float> placed(2, std::max(1, total));
+    placed.clear();
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < total; ++i)
+        {
+            const int src = i - lead;
+            if (src >= 0 && src < resampledLen) placed.setSample(c, i, rs.getSample(c, src));
+        }
     const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AMPSURD video sound", ".wav");
     {
         std::unique_ptr<juce::OutputStream> os = tmp.createOutputStream();
         if (os == nullptr) return "Cannot write a temporary file.";
         juce::WavAudioFormat wav;
-        auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(sampleRate).withNumChannels(2).withBitsPerSample(24));
+        auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(rate).withNumChannels(2).withBitsPerSample(24));
         if (w == nullptr) return "Cannot write a temporary file.";
-        w->writeFromAudioSampleBuffer(audio, 0, audio.getNumSamples());
+        w->writeFromAudioSampleBuffer(placed, 0, total);
     }
-
-    juce::String error;
-    @autoreleasepool
-    {
-        AVURLAsset* vAsset = [AVURLAsset URLAssetWithURL: urlFor(video) options: nil];
-        AVURLAsset* aAsset = [AVURLAsset URLAssetWithURL: urlFor(tmp) options: nil];
-        JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
-        NSArray<AVAssetTrack*>* vTracks = [vAsset tracksWithMediaType: AVMediaTypeVideo];
-        NSArray<AVAssetTrack*>* aTracks = [aAsset tracksWithMediaType: AVMediaTypeAudio];
-        JUCE_END_IGNORE_DEPRECATION_WARNINGS
-        if (vTracks.count == 0) error = "The camera file has no picture.";
-        else
-        {
-            AVMutableComposition* comp = [AVMutableComposition composition];
-            AVMutableCompositionTrack* cv = [comp addMutableTrackWithMediaType: AVMediaTypeVideo preferredTrackID: kCMPersistentTrackID_Invalid];
-            NSError* e = nil;
-            const CMTime vDur = vAsset.duration;
-            [cv insertTimeRange: CMTimeRangeMake(kCMTimeZero, vDur) ofTrack: vTracks[0] atTime: kCMTimeZero error: &e];
-            cv.preferredTransform = vTracks[0].preferredTransform;
-            if (e != nil) error = "The picture cannot be used: " + juce::String([[e localizedDescription] UTF8String]);
-
-            if (error.isEmpty() && aTracks.count > 0)
-            {
-                // place the sound: audioLeadSeconds after frame 0 (negative: cut its beginning)
-                const double aStart = audioLeadSeconds < 0.0 ? -audioLeadSeconds : 0.0;
-                const double atTime = audioLeadSeconds > 0.0 ? audioLeadSeconds : 0.0;
-                const double len = std::min(CMTimeGetSeconds(aAsset.duration) - aStart, CMTimeGetSeconds(vDur) - atTime);
-                if (len > 0.0)
-                {
-                    AVMutableCompositionTrack* ca = [comp addMutableTrackWithMediaType: AVMediaTypeAudio preferredTrackID: kCMPersistentTrackID_Invalid];
-                    const int32_t scale = 48000;
-                    [ca insertTimeRange: CMTimeRangeMake(CMTimeMakeWithSeconds(aStart, scale), CMTimeMakeWithSeconds(len, scale))
-                                ofTrack: aTracks[0]
-                                 atTime: CMTimeMakeWithSeconds(atTime, scale)
-                                  error: &e];
-                    if (e != nil) error = "The sound cannot be used: " + juce::String([[e localizedDescription] UTF8String]);
-                }
-            }
-
-            if (error.isEmpty())
-            {
-                out.deleteFile();
-                AVAssetExportSession* ex = [[AVAssetExportSession alloc] initWithAsset: comp presetName: AVAssetExportPresetHighestQuality];
-                ex.outputURL = urlFor(out);
-                ex.outputFileType = AVFileTypeMPEG4;
-                ex.shouldOptimizeForNetworkUse = YES;
-                dispatch_semaphore_t done = dispatch_semaphore_create(0);
-                [ex exportAsynchronouslyWithCompletionHandler: ^{ dispatch_semaphore_signal(done); }];
-                while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 100 * (int64_t) NSEC_PER_MSEC)) != 0)
-                    if (progress) progress(ex.progress);
-                if (ex.status != AVAssetExportSessionStatusCompleted)
-                    error = "Saving the video failed" + (ex.error != nil ? ": " + juce::String([[ex.error localizedDescription] UTF8String]) : juce::String("."));
-                dispatch_release(done);
-                [ex release];
-            }
-        }
-    }
+    const auto error = ampsurd::mac::writeMp4(video, tmp, out, progress);
     tmp.deleteFile();
-    if (error.isEmpty() && progress) progress(1.0f);
     return error;
 }
 
@@ -259,8 +332,8 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
         result.deleteFile();
         AVAssetWriter* writer = [AVAssetWriter assetWriterWithURL: urlFor(result) fileType: AVFileTypeMPEG4 error: &e];
         if (writer == nil) return "Cannot write a temporary file.";
-        NSDictionary* settings = @{ AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(w), AVVideoHeightKey: @(h),
-                                    AVVideoCompressionPropertiesKey: @{ AVVideoAverageBitRateKey: @(std::max(2000000, w * h * 6)) } };
+        double camFps = ct[0].nominalFrameRate;
+        NSDictionary* settings = ampsurd::mac::h264Settings(writer, w, h, std::max(2000000, w * h * 6), camFps > 1.0f ? camFps : 30.0);
         AVAssetWriterInput* in = [AVAssetWriterInput assetWriterInputWithMediaType: AVMediaTypeVideo outputSettings: settings];
         in.expectsMediaDataInRealTime = NO;
         in.transform = ct[0].preferredTransform;
@@ -415,9 +488,9 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
     const bool withCameras = overlay != nullptr && !overlay->cameraParts.empty();
     const bool withCuts = edit != nullptr && !edit->cuts.empty();
     const bool withAngles = edit != nullptr && !edit->uses.empty();
-    if (!withScreen && !withCameras && !withCuts && !withAngles)
-        return muxPlain(video, audio, sampleRate, audioLeadSeconds, out, progress);
-    // 1. camera(s) + screen box + cuts -> a temporary picture file, 2. that picture + AMPSURD's sound -> the MP4
+    juce::ignoreUnused(withScreen, withCameras, withAngles);
+    // 1. camera(s) + screen box + cuts -> a temporary picture file (always: our H.264 with a keyframe every 2 s - the
+    // camera's own file may have few; owner 2026-12-10), 2. that picture as it is + AMPSURD's sound -> the MP4
     const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("AMPSURD video picture", ".mp4");
     const ampsurd::screen::Overlay none;
     auto err = composeScreenBox(video, overlay != nullptr ? *overlay : none, tmp, [&](float p) { if (progress) progress(p * 0.6f); },

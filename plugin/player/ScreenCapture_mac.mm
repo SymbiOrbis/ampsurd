@@ -5,6 +5,7 @@
 #include "ScreenCapture.h"
 #include <algorithm>
 #include "ScreenOverlay.h"
+#include "H264Mac.h"
 
 #include <mutex>
 #include <vector>
@@ -129,10 +130,8 @@ struct ScreenCapture::Impl
         NSError* e = nil;
         writer = [[AVAssetWriter alloc] initWithURL: urlFor(f) fileType: AVFileTypeMPEG4 error: &e];
         if (writer == nil) return "The screen recording file cannot be written.";
-        NSDictionary* settings = @{ AVVideoCodecKey: AVVideoCodecTypeH264,
-                                    AVVideoWidthKey: @(recW),
-                                    AVVideoHeightKey: @(recH),
-                                    AVVideoCompressionPropertiesKey: @{ AVVideoAverageBitRateKey: @(juce::jlimit(3000000, 8000000, recW * recH * 4)) } };
+        // a keyframe every 2 s, High profile when the encoder takes it (H264Mac.h)
+        NSDictionary* settings = ampsurd::mac::h264Settings(writer, recW, recH, juce::jlimit(3000000, 8000000, recW * recH * 4), 30.0);
         input = [[AVAssetWriterInput alloc] initWithMediaType: AVMediaTypeVideo outputSettings: settings];
         input.expectsMediaDataInRealTime = YES;
         NSDictionary* attrs = @{ (id) kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),

@@ -1,6 +1,7 @@
 // Windows: MP4 from the camera file (picture, re-encoded to H.264) and AMPSURD's mix (sound, AAC) with
 // Media Foundation (part of Windows: no extra libraries, no codec licences of our own).
 #include "VideoMux.h"
+#include "H264Win.h"
 
 #ifndef NOMINMAX
   #define NOMINMAX
@@ -334,33 +335,49 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             angles.push_back(std::move(ar));
         }
 
-    // 2. the MP4 writer: H.264 + AAC
-    out.deleteFile();
-    ComPtr<IMFAttributes> wa;
-    MFCreateAttributes(&wa, 1);
-    wa->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    // 2. the MP4 writer: H.264 + AAC. High profile and a keyframe every 2 s (owner 2026-12-10: one keyframe for the
+    // whole video made editors freeze); the encoder's default profile if it does not take High
     ComPtr<IMFSinkWriter> writer;
-    hr = MFCreateSinkWriterFromURL(out.getFullPathName().toWideCharPointer(), nullptr, wa.Get(), &writer);
-    if (FAILED(hr)) return failed("Creating the MP4 file", hr);
-
-    ComPtr<IMFMediaType> vOut;
-    MFCreateMediaType(&vOut);
-    vOut->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    vOut->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-    vOut->SetUINT32(MF_MT_AVG_BITRATE, std::max<UINT32>(2000000, ow * oh * 6)); // ~5.5 Mbit/s at 720p, ~12 at 1080p
-    vOut->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    MFSetAttributeSize(vOut.Get(), MF_MT_FRAME_SIZE, ow, oh);
-    MFSetAttributeRatio(vOut.Get(), MF_MT_FRAME_RATE, fn, fd);
-    MFSetAttributeRatio(vOut.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     DWORD vStream = 0;
-    hr = writer->AddStream(vOut.Get(), &vStream);
-    if (FAILED(hr)) return failed("Setting up the H.264 picture", hr);
-    ComPtr<IMFMediaType> nv12In; // what the writer gets: the camera's size, or the bigger one
-    MFCreateMediaType(&nv12In);
-    nv12->CopyAllItems(nv12In.Get());
-    MFSetAttributeSize(nv12In.Get(), MF_MT_FRAME_SIZE, ow, oh);
-    hr = writer->SetInputMediaType(vStream, nv12In.Get(), nullptr);
-    if (FAILED(hr)) return failed("Connecting the picture to H.264", hr);
+    const double outFps = (double) fn / (double) fd;
+    for (const UINT32 profile : { ampsurd::h264::kProfileHigh, 0u })
+    {
+        writer.Reset();
+        out.deleteFile();
+        ComPtr<IMFAttributes> wa;
+        MFCreateAttributes(&wa, 1);
+        wa->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+        hr = MFCreateSinkWriterFromURL(out.getFullPathName().toWideCharPointer(), nullptr, wa.Get(), &writer);
+        if (FAILED(hr)) return failed("Creating the MP4 file", hr);
+        ComPtr<IMFMediaType> vOut;
+        MFCreateMediaType(&vOut);
+        vOut->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        vOut->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+        vOut->SetUINT32(MF_MT_AVG_BITRATE, std::max<UINT32>(2000000, ow * oh * 6)); // ~5.5 Mbit/s at 720p, ~12 at 1080p
+        vOut->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        MFSetAttributeSize(vOut.Get(), MF_MT_FRAME_SIZE, ow, oh);
+        MFSetAttributeRatio(vOut.Get(), MF_MT_FRAME_RATE, fn, fd);
+        MFSetAttributeRatio(vOut.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+        ampsurd::h264::describe(vOut.Get(), outFps, profile);
+        hr = writer->AddStream(vOut.Get(), &vStream);
+        if (FAILED(hr))
+        {
+            if (profile != 0) continue;
+            return failed("Setting up the H.264 picture", hr);
+        }
+        ComPtr<IMFMediaType> nv12In; // what the writer gets: the camera's size, or the bigger one
+        MFCreateMediaType(&nv12In);
+        nv12->CopyAllItems(nv12In.Get());
+        MFSetAttributeSize(nv12In.Get(), MF_MT_FRAME_SIZE, ow, oh);
+        hr = writer->SetInputMediaType(vStream, nv12In.Get(), nullptr);
+        if (FAILED(hr))
+        {
+            if (profile != 0) continue;
+            return failed("Connecting the picture to H.264", hr);
+        }
+        ampsurd::h264::setKeyframes(writer.Get(), vStream, outFps);
+        break;
+    }
 
     ComPtr<IMFMediaType> aOut, aIn;
     MFCreateMediaType(&aOut);

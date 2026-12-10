@@ -3,6 +3,7 @@
 // leaves it out). Windows marked with excludeWindow() are left out of the capture (Windows 10 2004 or newer).
 #include "ScreenCapture.h"
 #include "ScreenOverlay.h"
+#include "H264Win.h"
 
 #ifndef NOMINMAX
   #define NOMINMAX
@@ -278,7 +279,16 @@ struct ScreenCapture::Impl final : public juce::Thread
 
     HRESULT openWriterWith(const juce::File& f, bool hardware)
     {
+        // High profile + a keyframe every 2 s (H264Win.h); the encoder's default profile if it does not take High
+        HRESULT hr = openWriterWith(f, hardware, ampsurd::h264::kProfileHigh);
+        if (FAILED(hr)) hr = openWriterWith(f, hardware, 0);
+        return hr;
+    }
+
+    HRESULT openWriterWith(const juce::File& f, bool hardware, UINT32 profile)
+    {
         writer.Reset();
+        f.deleteFile();
         ComPtr<IMFAttributes> wa;
         MFCreateAttributes(&wa, 1);
         wa->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware ? TRUE : FALSE);
@@ -293,6 +303,7 @@ struct ScreenCapture::Impl final : public juce::Thread
         MFSetAttributeSize(outT.Get(), MF_MT_FRAME_SIZE, (UINT32) recW, (UINT32) recH);
         MFSetAttributeRatio(outT.Get(), MF_MT_FRAME_RATE, (UINT32) fps(), 1);
         MFSetAttributeRatio(outT.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+        ampsurd::h264::describe(outT.Get(), (double) fps(), profile);
         hr = writer->AddStream(outT.Get(), &stream);
         if (FAILED(hr)) return hr;
         MFCreateMediaType(&inT);
@@ -304,6 +315,7 @@ struct ScreenCapture::Impl final : public juce::Thread
         MFSetAttributeRatio(inT.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         hr = writer->SetInputMediaType(stream, inT.Get(), nullptr);
         if (FAILED(hr)) return hr;
+        ampsurd::h264::setKeyframes(writer.Get(), stream, (double) fps());
         if (!hardware)
         {
             // Windows' own encoder: few threads and its quicker settings - it shares the processor with the amps

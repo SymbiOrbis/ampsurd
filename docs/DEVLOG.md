@@ -28,6 +28,20 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
   SAVE MP4 composition with fake pictures: from black, blend, gap, 180 pictures, 6 s sound; project + undo).
   ui_snapshot: CLIPS tab picture checked, S splits the selected clip (ENHANCE / AMPSURD AMP fails are the old
   capture-dependent ones).
+- Keyframes (owner's bug report with the analysis of his take "AMPSURD video 2026-12-10 08-29-23.mp4": H.264 Baseline
+  1280x720, 30 fps CFR, 5.5 Mbit/s, ONE keyframe in 3254 frames; the 930 MB take the same - Resolve / Clipchamp froze):
+  new player/H264Win.h (MF_MT_MAX_KEYFRAME_SPACING on the output type + ICodecAPI AVEncMPVGOPSize = 2 x fps after
+  SetInputMediaType, MF_MT_MPEG2_PROFILE High with a fallback to the encoder's default when AddStream /
+  SetInputMediaType refuse it) used by VideoMux_win (the saved MP4), ScreenCapture_win, VideoCapture_win (H.264 path;
+  WMV gets the keyframe spacing only) and ArrangeWriter_win. macOS: player/H264Mac.h (AVVideoMaxKeyFrameIntervalKey
+  2 x fps, AVVideoMaxKeyFrameIntervalDurationKey 2.0, High profile when canApplyOutputSettings, no frame reordering)
+  in VideoMux_mac (compose pass), ScreenCapture_mac, ArrangeWriter_mac. The Mac's last step used to re-encode with
+  AVAssetExportSession (keyframes not ours): now ampsurd::mac::writeMp4 copies the H.264 as it is and encodes only the
+  sound (AAC 48 kHz, 192 kbit/s); every take goes through the compose pass (one encoding instead of two).
+  tests/Mp4Keyframes.h reads stsz / stss / mdhd / avcC; recorder_test: the reader on a hand-made MP4 (Linux PASS) and
+  on Windows / macOS CI a 12 s CLIPS SAVE MP4 + a take saved by VideoMux from it must have >= duration / 2.5 keyframes
+  and no gap over 61 pictures (prints the profile). Result on CI: see below. Camera / screen recording files cannot be
+  made on CI (no camera / screen) - not tested there.
 - NOT tested: real decoding / playing / saving on Windows and macOS (no such system here). Known: the player shows a
   cross-fade as a fade from black (the saved MP4 blends); sound clips have no waveform yet.
 

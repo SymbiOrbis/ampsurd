@@ -1,6 +1,7 @@
 // macOS: the CLIPS timeline's MP4 with AVFoundation. The pictures go into a temporary H.264 file (AVAssetWriter), the
 // sound into a temporary WAV; at the end both are put together and saved as the MP4 (AAC sound), as for a take.
 #include "ArrangeRender.h"
+#include "H264Mac.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,8 +32,7 @@ public:
             NSError* e = nil;
             writer = [[AVAssetWriter alloc] initWithURL: urlFor(picFile) fileType: AVFileTypeMPEG4 error: &e];
             if (writer == nil) { err = "Cannot write a temporary file. " + text(e); return; }
-            NSDictionary* settings = @{ AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(w), AVVideoHeightKey: @(h),
-                                        AVVideoCompressionPropertiesKey: @{ AVVideoAverageBitRateKey: @(std::max(2000000, w * h * 6)) } };
+            NSDictionary* settings = ampsurd::mac::h264Settings(writer, w, h, std::max(2000000, w * h * 6), kFps);
             input = [[AVAssetWriterInput alloc] initWithMediaType: AVMediaTypeVideo outputSettings: settings];
             input.expectsMediaDataInRealTime = NO;
             adaptor = [[AVAssetWriterInputPixelBufferAdaptor alloc]
@@ -112,42 +112,9 @@ public:
             dispatch_release(done);
             if (writer.status != AVAssetWriterStatusCompleted) return err = "Making the picture failed. " + text(writer.error);
 
-            AVURLAsset* vAsset = [AVURLAsset URLAssetWithURL: urlFor(picFile) options: nil];
-            AVURLAsset* aAsset = [AVURLAsset URLAssetWithURL: urlFor(wavFile) options: nil];
-            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
-            NSArray<AVAssetTrack*>* vTracks = [vAsset tracksWithMediaType: AVMediaTypeVideo];
-            NSArray<AVAssetTrack*>* aTracks = [aAsset tracksWithMediaType: AVMediaTypeAudio];
-            JUCE_END_IGNORE_DEPRECATION_WARNINGS
-            if (vTracks.count == 0) return err = "The picture was not made.";
-            AVMutableComposition* comp = [AVMutableComposition composition];
-            AVMutableCompositionTrack* cv = [comp addMutableTrackWithMediaType: AVMediaTypeVideo preferredTrackID: kCMPersistentTrackID_Invalid];
-            NSError* e = nil;
-            const CMTime vDur = vAsset.duration;
-            [cv insertTimeRange: CMTimeRangeMake(kCMTimeZero, vDur) ofTrack: vTracks[0] atTime: kCMTimeZero error: &e];
-            if (e != nil) return err = "The picture cannot be used: " + text(e);
-            if (aTracks.count > 0)
-            {
-                const double len = std::min(CMTimeGetSeconds(aAsset.duration), CMTimeGetSeconds(vDur));
-                if (len > 0.0)
-                {
-                    AVMutableCompositionTrack* ca = [comp addMutableTrackWithMediaType: AVMediaTypeAudio preferredTrackID: kCMPersistentTrackID_Invalid];
-                    [ca insertTimeRange: CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(len, 48000)) ofTrack: aTracks[0] atTime: kCMTimeZero error: &e];
-                    if (e != nil) return err = "The sound cannot be used: " + text(e);
-                }
-            }
-            file.deleteFile();
-            AVAssetExportSession* ex = [[AVAssetExportSession alloc] initWithAsset: comp presetName: AVAssetExportPresetHighestQuality];
-            ex.outputURL = urlFor(file);
-            ex.outputFileType = AVFileTypeMPEG4;
-            ex.shouldOptimizeForNetworkUse = YES;
-            dispatch_semaphore_t exported = dispatch_semaphore_create(0);
-            [ex exportAsynchronouslyWithCompletionHandler: ^{ dispatch_semaphore_signal(exported); }];
-            while (dispatch_semaphore_wait(exported, dispatch_time(DISPATCH_TIME_NOW, 100 * (int64_t) NSEC_PER_MSEC)) != 0)
-                if (progress) progress(ex.progress);
-            dispatch_release(exported);
-            if (ex.status != AVAssetExportSessionStatusCompleted) err = "Saving the video failed. " + text(ex.error);
-            [ex release];
         }
+        // the picture as it is (its keyframes stay) + the sound as AAC
+        err = ampsurd::mac::writeMp4(picFile, wavFile, file, progress);
         if (err.isEmpty() && progress) progress(1.0f);
         return err;
     }
