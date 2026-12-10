@@ -165,6 +165,12 @@ private:
     juce::ComboBox sizeBox;
     juce::StringArray sizeChoices;
     int lastCameraIndex = -1;                     // the camera tried last (SIZE opens it again)
+    // CAMERA LOST during a take (owner 2026-12-10: a camera switched itself off after ~10 minutes, nobody noticed):
+    // said over the picture until it is back; AMPSURD looks for it every 3 s and records with it again when it is there
+    void watchCamera();
+    bool cameraLost = false;
+    juce::String lostCameraName, lostClock;
+    double nextReconnectMs = 0.0;
     void refreshSizeBox(const juce::String& cameraName);
     static juce::String preferredSizeFor(const juce::String& cameraName);
     juce::Array<juce::File> savedVideos;          // watchBox item i + 2 = savedVideos[i] (newest first)

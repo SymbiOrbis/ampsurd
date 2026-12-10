@@ -42,6 +42,21 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
   on Windows / macOS CI a 12 s CLIPS SAVE MP4 + a take saved by VideoMux from it must have >= duration / 2.5 keyframes
   and no gap over 61 pictures (prints the profile). Result on CI: see below. Camera / screen recording files cannot be
   made on CI (no camera / screen) - not tested there.
+- Camera stopped mid-take (owner: take 2026-12-10 08-36-09, Canon "Digital Camera" = EOS R50 over USB; the camera
+  file ended after 597 s, screen + both WAVs ran 33:36, the saved MP4 was cut to the camera). His log: 08:46:07
+  "reading failed: 0xC00D3EA2" (MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED) + "The camera was disconnected." - the device
+  went away by itself after ~10 minutes (not an AMPSURD encoder error, size or time limit; most likely the camera's
+  own auto power off / power saving, or a USB drop). The 10 s "CAMERA PROBLEM" notice was the only sign; the take
+  went on. Fixes: (1) CameraView::watchCamera - a take whose camera is no longer open shows "CAMERA LOST AT hh:mm:ss"
+  until the camera is back or the take ends (status line says why and what to check, log line), looks for the
+  camera by name every 3 s and records with it again through the camera-switch path (a new camera part); (2) saving:
+  PlayerRecorder::videoTakeEndSeconds (end of the last recorded clip, video time) -> muxVideoToMp4(minVideoSeconds):
+  the video lasts as long as the sound; where no camera picture exists (after its end, or a gap > 0.5 s between
+  camera files) Windows / macOS write pictures of the screen recording full size (read also when its box was never
+  shown) or black, at the frame rate, with cuts respected; saveVideo probes the camera files and says "the camera
+  picture ends at m:ss of m:ss" in the log, the status and the camera window. (3) recorder_test: the take end of a
+  33:36 take = 2016 s (Linux PASS); on Windows / macOS CI a 4 s camera + 8 s screen + 10 s sound must give a >= 9.8 s
+  video showing the camera at 2 s and the screen at 6 s. Not tested: a real camera unplugged and plugged back in.
 - NOT tested: real decoding / playing / saving on Windows and macOS (no such system here). Known: the player shows a
   cross-fade as a fade from black (the saved MP4 blends); sound clips have no waveform yet.
 

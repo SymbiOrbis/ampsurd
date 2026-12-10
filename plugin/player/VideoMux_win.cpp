@@ -234,7 +234,7 @@ void fitNv12(const uint8_t* src, int sw, int sh, std::vector<uint8_t>& canvas, i
 
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
                            const juce::File& out, const std::function<void(float)>& progress, const ampsurd::screen::Overlay* overlay,
-                           const ampsurd::video::Edit* edit)
+                           const ampsurd::video::Edit* edit, double minVideoSeconds)
 {
     // CUTS (VIDEO TRACK): frames cut with the sound are left out (the rest moves up), picture-only cuts are black
     const std::vector<ampsurd::video::Cut> cuts = edit != nullptr ? edit->cuts : std::vector<ampsurd::video::Cut> {};
@@ -287,14 +287,15 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
     }
     // SCREEN BOX: the screen recording drawn into the camera picture (only when the box is shown at some moment)
     std::unique_ptr<ScreenReader> screen;
-    if (overlay != nullptr && overlay->isUsed() && overlay->file.existsAsFile())
+    // (also when the box was never shown: after the camera stopped early, the screen is shown full size)
+    if (overlay != nullptr && overlay->file.existsAsFile())
     {
         screen = std::make_unique<ScreenReader>();
         if (!screen->open(overlay->file)) screen.reset(); // without the box rather than no video
     }
     std::vector<uint8_t> composed, scratch, big;
     // SWAP somewhere: the saved picture bigger than the camera's (the screen keeps its detail), the camera scaled up
-    const auto os = ampsurd::screen::outputSize((int) w, (int) h, screen != nullptr ? overlay : nullptr, screen != nullptr ? screen->h : 0);
+    const auto os = ampsurd::screen::outputSize((int) w, (int) h, screen != nullptr && overlay->isUsed() ? overlay : nullptr, screen != nullptr ? screen->h : 0);
     const UINT32 ow = (UINT32) os.x, oh = (UINT32) os.y;
     const bool upscale = screen != nullptr && (ow != w || oh != h);
     if (upscale) big.assign((size_t) ow * oh * 3 / 2, 0);
@@ -318,7 +319,10 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             if (pr->duration > 0) duration = std::max(duration, (LONGLONG) (cp.start * 1.0e7) + pr->duration);
             later.push_back(std::move(pr));
         }
-    std::vector<uint8_t> partPic, canvas, blackPic, anglePic;
+    // the recorded sound may go on after the camera stopped (owner 2026-12-10): the video lasts as long as the sound
+    const LONGLONG cameraDuration = duration;
+    if (minVideoSeconds > 0.0) duration = std::max(duration, (LONGLONG) (minVideoSeconds * 1.0e7));
+    std::vector<uint8_t> partPic, canvas, blackPic, anglePic, fillPic;
     // the other pictures (second camera, re-filmed parts, phone videos) that are shown somewhere
     std::vector<std::unique_ptr<AngleReader>> angles;
     if (edit != nullptr)
@@ -452,6 +456,47 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
         return S_OK;
     };
 
+    // pictures where no camera has one (after the camera stopped early, between two camera files): the screen full size,
+    // or black - one every picture time, with the sound alongside
+    const LONGLONG frameDur = std::max<LONGLONG>(1, (LONGLONG) (10000000.0 * (double) fd / (double) fn));
+    auto fillUntil = [&](LONGLONG from, LONGLONG to) -> HRESULT {
+        for (LONGLONG ft = from; ft < to; ft += frameDur)
+        {
+            const double tc = (double) ft / 1.0e7;
+            const auto fate = ampsurd::video::fateAt(cuts, tc);
+            if (fate == ampsurd::video::Fate::drop) continue;
+            fillPic.assign((size_t) ow * oh, 16);
+            fillPic.resize((size_t) ow * oh * 3 / 2, 128);
+            if (fate == ampsurd::video::Fate::keep && screen != nullptr)
+            {
+                const LONGLONG st = (LONGLONG) ((tc - overlay->offsetSeconds) * 1.0e7);
+                if (st >= 0 && screen->at(st))
+                    ampsurd::screen::drawFullNv12(fillPic.data(), (int) ow, fillPic.data() + (size_t) ow * oh, (int) ow, (int) ow, (int) oh, screen->frame.data(),
+                                                  screen->w, screen->frame.data() + (size_t) screen->w * screen->h, screen->w, screen->w, screen->h);
+            }
+            ComPtr<IMFMediaBuffer> nb;
+            HRESULT r = MFCreateMemoryBuffer((DWORD) fillPic.size(), &nb);
+            if (FAILED(r)) return r;
+            BYTE* d = nullptr;
+            nb->Lock(&d, nullptr, nullptr);
+            memcpy(d, fillPic.data(), fillPic.size());
+            nb->Unlock();
+            nb->SetCurrentLength((DWORD) fillPic.size());
+            ComPtr<IMFSample> ns;
+            MFCreateSample(&ns);
+            ns->AddBuffer(nb.Get());
+            const LONGLONG outT = cuts.empty() ? ft : (LONGLONG) (ampsurd::video::outputTime(cuts, tc) * 1.0e7);
+            ns->SetSampleTime(outT);
+            ns->SetSampleDuration(frameDur);
+            r = writeAudioUntil(outT + 5000000LL);
+            if (FAILED(r)) return r;
+            r = writer->WriteSample(vStream, ns.Get());
+            if (FAILED(r)) return r;
+            if (progress && duration > 0) progress((float) juce::jlimit(0.0, 1.0, (double) ft / (double) duration));
+        }
+        return S_OK;
+    };
+
     // 4. picture frames (re-timed from 0) with the sound written alongside
     LONGLONG first = -1, lastT = -1;
     size_t part = 0; // 0 = the first camera file, n = later[n - 1]
@@ -517,6 +562,12 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
         // the next camera has taken over
         if (part < later.size() && t >= partStart(part + 1)) { part = part + 1; continue; }
         if (t <= lastT) continue;
+        // no camera picture for more than half a second (the camera was lost and came back): filled
+        if (lastT >= 0 && t - lastT > 5000000LL)
+        {
+            hr = fillUntil(lastT + frameDur, t);
+            if (FAILED(hr)) return failed("Writing a picture frame", hr);
+        }
         lastT = t;
         const auto fate = ampsurd::video::fateAt(cuts, (double) t / 1.0e7);
         if (fate == ampsurd::video::Fate::drop)
@@ -624,6 +675,12 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
         hr = writer->WriteSample(vStream, s.Get());
         if (FAILED(hr)) return failed("Writing a picture frame", hr);
         if (progress && duration > 0) progress((float) juce::jlimit(0.0, 1.0, (double) t / (double) duration));
+    }
+    // the camera stopped before the sound did: the rest of the video
+    if (duration > cameraDuration)
+    {
+        hr = fillUntil(lastT >= 0 ? lastT + frameDur : 0, duration);
+        if (FAILED(hr)) return failed("Writing a picture frame", hr);
     }
     hr = writeAudioUntil(LLONG_MAX);
     if (FAILED(hr)) return failed("Writing the sound", hr);

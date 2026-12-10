@@ -31,6 +31,11 @@ VIDEO in the player).
 - Saved videos are easy to edit in other programs (Resolve, Clipchamp): a keyframe at least every 2 seconds (before:
   one keyframe for the whole video, so editors froze on longer takes), and High profile H.264 where the encoder
   takes it (smaller files at the same quality). Applies to videos saved from now on.
+- A camera that stops during a video take (unplugged, or switched off by its own power saving) no longer cuts the
+  saved video: the video lasts as long as the recorded sound, and where the camera has no picture it shows the screen
+  recording full size (or black). The camera window says CAMERA LOST at once (it stays until the camera is back or
+  the take ends); AMPSURD looks for the camera every 3 s and records with it again when it is back. Saving says
+  where the camera picture ends.
 - Older takes: open their saved MP4 in CLIPS (ADD VIDEO lists your saved videos) - it has the picture, the screen
   box and the sound.
 

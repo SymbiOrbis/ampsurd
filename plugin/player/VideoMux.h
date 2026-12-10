@@ -11,6 +11,9 @@
 // moves up; picture only = those frames are black. The sound must already be cut (ampsurd::video::cutAudio, which
 // also gives the new audioLeadSeconds). USES: another picture (a second camera, a re-filmed part, a phone video) is
 // shown instead of the camera there, fitted into the picture (turned upright).
+// minVideoSeconds (camera video time, owner 2026-12-10): the saved video lasts at least this long (the end of the
+// recorded sound) - when the camera stopped early (a camera that switched itself off after ~10 minutes), the rest
+// shows the screen recording full size (or black), and a gap between camera files the same; never cut to the camera.
 // Runs on a background thread (blocking). Returns an empty string on success, otherwise the error.
 
 #include <functional>
@@ -23,5 +26,6 @@
 
 juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<float>& audio, double sampleRate, double audioLeadSeconds,
                            const juce::File& out, const std::function<void(float)>& progress,
-                           const ampsurd::screen::Overlay* overlay = nullptr, const ampsurd::video::Edit* edit = nullptr);
+                           const ampsurd::screen::Overlay* overlay = nullptr, const ampsurd::video::Edit* edit = nullptr,
+                           double minVideoSeconds = 0.0);
 bool isVideoExportSupported();

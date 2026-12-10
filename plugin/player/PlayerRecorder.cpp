@@ -1639,6 +1639,14 @@ juce::String i64(juce::int64 v) { return juce::String(v); }
 juce::int64 toI64(const juce::var& v) { return v.toString().getLargeIntValue(); }
 } // namespace
 
+double PlayerRecorder::videoTakeEndSeconds() const
+{
+    juce::int64 end = 0;
+    for (const auto& l : lanes)
+        for (const auto& c : l.clips) end = std::max(end, c.out);
+    return end > 0 ? videoTimeOfSong((double) end / sampleRate) : 0.0;
+}
+
 bool PlayerRecorder::isEmptyProject() const
 {
     if (backingReady.load() || !clipsTimeline.empty()) return false;

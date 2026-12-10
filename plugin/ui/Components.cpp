@@ -6,6 +6,7 @@
 #include "BinaryData.h"
 #include "../UpdateCheck.h"
 #include "../player/VideoMux.h"
+#include "../player/VideoTools.h"
 
 #include <cstring>
 #include <limits>
@@ -4654,6 +4655,22 @@ void PlayerPanel::saveVideo()
             list << (list.isEmpty() ? "" : ", ") << juce::String(c.from, 2) << "-" << juce::String(c.to, 2) << " s" << (c.withSound ? " (with sound)" : " (picture only)");
         log->add("Video", "Saving " + f.getFileName() + " with " + juce::String((int) cuts.size()) + " cut(s): " + list);
     }
+    // the camera may have stopped before the sound (owner 2026-12-10: a camera switched itself off after ~10 minutes and
+    // the saved video was cut there): the video lasts as long as the recorded sound, the rest shows the screen / black
+    const double takeEnd = player.videoTakeEndSeconds();
+    juce::String cameraShort;
+    if (ampsurd::video::toolsSupported() && takeEnd > 0.0)
+    {
+        double cameraEnd = ampsurd::video::probe(video).duration;
+        for (const auto& p : screen.cameraParts) cameraEnd = std::max(cameraEnd, p.start + ampsurd::video::probe(p.file).duration);
+        if (cameraEnd > 0.0 && takeEnd - cameraEnd > 1.0)
+        {
+            auto mmss = [](double t) { return juce::String((int) t / 60) + ":" + juce::String((int) t % 60).paddedLeft('0', 2); };
+            cameraShort = "the camera picture ends at " + mmss(cameraEnd) + " of " + mmss(takeEnd)
+                          + (screen.file.existsAsFile() ? " - from there the video shows the screen recording" : " - from there the video is black");
+            log->add("Video", "Saving " + f.getFileName() + ": " + cameraShort);
+        }
+    }
     if (!edit.uses.empty())
     {
         juce::String list;
@@ -4662,7 +4679,7 @@ void PlayerPanel::saveVideo()
                  << (juce::isPositiveAndBelow(u.angle, (int) edit.angles.size()) ? edit.angles[(size_t) u.angle].name + " (" + edit.angles[(size_t) u.angle].file.getFileName() + ")" : juce::String("?"));
         log->add("Video", "Saving " + f.getFileName() + " with other pictures: " + list);
     }
-    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, edit, sr, f, prog, log] {
+    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, edit, sr, f, prog, log, takeEnd, cameraShort] {
         const double t0 = juce::Time::getMillisecondCounterHiRes();
         juce::AudioBuffer<float> mix;
         int start = 0;
@@ -4682,13 +4699,13 @@ void PlayerPanel::saveVideo()
                 prog->store(p);
                 const int tenth = (int) (p * 10.0f);
                 if (tenth > lastLogged && tenth < 10) { lastLogged = tenth; log->add("Video", "Saving " + f.getFileName() + ": " + juce::String(tenth * 10) + " %"); }
-            }, &screen, &edit);
+            }, &screen, &edit, takeEnd);
         const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
         log->add("Video", e.isEmpty() && f.existsAsFile()
                               ? "Saved " + f.getFileName() + " (" + juce::String(f.getSize() / (1024 * 1024)) + " MB) in " + juce::String((int) took / 60) + ":"
                                     + juce::String((int) took % 60).paddedLeft('0', 2)
                               : "Saving " + f.getFileName() + " FAILED after " + juce::String((int) took) + " s: " + (e.isNotEmpty() ? e : juce::String("no file was written")));
-        juce::MessageManager::callAsync([sp, e, f, video] {
+        juce::MessageManager::callAsync([sp, e, f, video, cameraShort] {
             if (sp == nullptr) return;
             sp->videoSavesRunning = std::max(0, sp->videoSavesRunning - 1);
             sp->shownSaveProgress = -2;
@@ -4715,6 +4732,14 @@ void PlayerPanel::saveVideo()
                 {
                     sp->cameraWindow->view().refreshVideoList();
                     sp->cameraWindow->view().showNotice(juce::String::charToString((juce::juce_wchar) 0x2713) + "  VIDEO SAVED: " + f.getFileNameWithoutExtension(), 6.0);
+                    if (cameraShort.isNotEmpty())
+                        sp->cameraWindow->view().showNotice("VIDEO SAVED - but " + cameraShort.toUpperCase().upToFirstOccurrenceOf(" - ", false, false)
+                                                                + ". The status line says more.", 20.0, false);
+                }
+                if (cameraShort.isNotEmpty())
+                {
+                    sp->setStatus("Saved: " + f.getFileName() + " - but " + cameraShort + " (the camera stopped during the take).");
+                    return;
                 }
                 sp->setStatus("Saved: " + f.getFileName() + " (Documents / AMPSURD / Recordings)"
                               + (sp->screenProblem.isNotEmpty() ? " - WITHOUT the screen: " + sp->screenProblem : juce::String(". SHOW FILE opens the folder.")));

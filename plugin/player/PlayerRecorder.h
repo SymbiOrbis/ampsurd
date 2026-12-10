@@ -199,6 +199,9 @@ public:
     double cameraTimeOfWallClock(juce::int64 epochMs) const;
     // song time (seconds) <-> camera video time (seconds)
     double videoTimeOfSong(double songSeconds) const { return songSeconds + videoAudioLeadSeconds(0); }
+    // where the recorded sound ends, in video time (the end of the last clip on any track; 0 = nothing recorded).
+    // The saved video lasts at least this long, also when the camera stopped earlier (owner 2026-12-10).
+    double videoTakeEndSeconds() const;
     double songTimeOfVideo(double videoSeconds) const { return videoSeconds - videoAudioLeadSeconds(0); }
     // the song position where video frame 0 is (seconds; can be < 0)
     double videoStartSongSeconds() const { return songTimeOfVideo(0.0); }

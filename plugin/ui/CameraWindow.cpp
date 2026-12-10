@@ -639,6 +639,63 @@ void CameraView::pushKey()
     liveKeys.push_back({ juce::Time::currentTimeMillis(), k });
 }
 
+void CameraView::watchCamera()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (!camera.isRecording())
+    {
+        if (cameraLost && notice.startsWith("CAMERA LOST"))
+        {
+            notice = {};
+            noticeUntil = 0.0;
+            if (editor != nullptr) editor->showNotice({}, 0.0, true);
+            repaint();
+        }
+        cameraLost = false;
+        return;
+    }
+    if (camera.isOpen())
+    {
+        cameraLost = false;
+        return;
+    }
+    if (!cameraLost)
+    {
+        // the take goes on (screen, sound); the camera file ends here
+        cameraLost = true;
+        lostCameraName = camera.getOpenIndex() >= 0 && camera.getOpenIndex() < cameraBox.getNumItems() ? cameraBox.getItemText(camera.getOpenIndex())
+                                                                                                     : cameraBox.getText();
+        lostClock = juce::Time::getCurrentTime().formatted("%H:%M:%S");
+        nextReconnectMs = now + 3000.0;
+        if (preview != nullptr) preview->setVisible(false);
+        showNotice("CAMERA LOST AT " + lostClock + " - the screen and the sound go on recording. Connect / switch on the camera: AMPSURD picks it up again",
+                   24.0 * 3600.0, false);
+        setStatus("The camera "" + lostCameraName + "" stopped at " + lostClock + " (disconnected or switched off - many cameras switch "
+                  "themselves off after a while: check its power-saving / auto power off). The take goes on; the saved video shows the screen "
+                  "(or black) where the camera has no picture. AMPSURD records with the camera again as soon as it is back.");
+        if (camera.onInfo) camera.onInfo("Camera \"" + lostCameraName + "\" lost during the take at " + lostClock + " - the take goes on, looking for the camera every 3 s");
+        return;
+    }
+    if (now < nextReconnectMs || lostCameraName.isEmpty()) return;
+    nextReconnectMs = now + 3000.0;
+    showNotice("CAMERA LOST AT " + lostClock + " - the screen and the sound go on recording. Connect / switch on the camera: AMPSURD picks it up again",
+               24.0 * 3600.0, false); // (again: another message may have replaced it)
+    const auto names = VideoCapture::cameras(); // (the camera's numbers follow this list from now on)
+    const int idx = names.indexOf(lostCameraName);
+    listCameras();
+    if (idx < 0) return;
+    if (camera.onInfo) camera.onInfo("Camera \"" + lostCameraName + "\" is there again - recording with it again");
+    openCamera(idx); // during the take: a new camera file that takes over (like switching the camera)
+    if (camera.isOpen())
+    {
+        cameraLost = false;
+        cameraBox.setSelectedItemIndex(idx, juce::dontSendNotification);
+        showNotice("CAMERA BACK - recording again (lost " + lostClock + " - " + juce::Time::getCurrentTime().formatted("%H:%M:%S") + ")", 8.0, true);
+        setStatus("The camera is back and records again. The saved video shows the screen (or black) for the time it was gone ("
+                  + lostClock + " - " + juce::Time::getCurrentTime().formatted("%H:%M:%S") + ").");
+    }
+}
+
 double CameraView::previewAspect() const
 {
     return previewArea.getHeight() > 0 ? (double) previewArea.getWidth() / previewArea.getHeight() : 16.0 / 9.0;
@@ -1013,6 +1070,7 @@ void CameraView::refresh()
     editTab.setEnabled(!camera.isRecording());
     clipsTab.setEnabled(!camera.isRecording());
     if (tab == 2 && camera.isRecording()) setTab(0);
+    watchCamera();
     if (tab == 1 && editor != nullptr) editor->refresh();
     const juce::String recText = player.isCountingIn() ? "COUNT-IN " + juce::String(player.getCountInBeatsLeft())
                                : recording ? juce::String::charToString((juce::juce_wchar) 0x25A0) + " STOP"

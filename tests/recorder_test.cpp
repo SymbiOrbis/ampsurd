@@ -16,6 +16,7 @@
 #include "../plugin/player/ArrangeRender.h"
 #include "../plugin/player/VideoMux.h"
 #include "Mp4Keyframes.h"
+#include "../plugin/player/VideoTools.h"
 
 static int failures = 0;
 static void check(bool ok, const juce::String& msg)
@@ -1808,6 +1809,100 @@ int main()
         {
             check(err1.isEmpty() && ok(ci), "KEYFRAMES CLIPS SAVE MP4: " + describe(ci) + (err1.isEmpty() ? juce::String() : " - " + err1));
             check(err2.isEmpty() && ok(ti), "KEYFRAMES TAKE SAVE MP4 (VideoMux): " + describe(ti) + (err2.isEmpty() ? juce::String() : " - " + err2));
+        }
+        dir.deleteRecursively();
+    }
+#endif
+
+
+    // CAMERA SHORTER THAN THE SOUND (owner 2026-12-10: the camera stopped after 597 s of a 33-minute take and the saved
+    // video was cut there): the video lasts as long as the recorded sound
+    {
+        PlayerRecorder pr;
+        pr.prepare(48000.0, 512);
+        const bool none = pr.videoTakeEndSeconds() == 0.0;
+        juce::ValueTree p("AMPSURD_PROJECT");
+        p.setProperty("rate", 48000.0, nullptr);
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_takeend");
+        dir.createDirectory();
+        juce::AudioBuffer<float> b(1, 48000);
+        b.clear();
+        const auto wav = writeWav(dir.getChildFile("t.wav"), 48000.0, b);
+        juce::ValueTree tr("TRACK");
+        tr.setProperty("index", 0, nullptr);
+        for (auto [from, to] : { std::pair<int, int> { 0, 48000 * 10 }, std::pair<int, int> { 48000 * 10, 48000 * 2016 } })
+        {
+            juce::ValueTree c("CLIP");
+            c.setProperty("file", wav.getFullPathName(), nullptr);
+            c.setProperty("fileStart", juce::String(from), nullptr);
+            c.setProperty("fileLength", juce::String(to - from), nullptr);
+            c.setProperty("in", juce::String(from), nullptr);
+            c.setProperty("out", juce::String(to), nullptr);
+            tr.appendChild(c, nullptr);
+        }
+        p.appendChild(tr, nullptr);
+        pr.openProject(p);
+        const double end = pr.videoTakeEndSeconds();
+        check(none && std::abs(end - pr.videoTimeOfSong(2016.0)) < 1e-6 && end > 2000.0,
+              "CAMERA SHORTER: the saved video's length = the end of the recorded sound (" + juce::String(end, 1) + " s for a 33:36 take)");
+        dir.deleteRecursively();
+    }
+#if JUCE_WINDOWS || JUCE_MAC
+    {
+        namespace ar = ampsurd::arrange;
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_camshort");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        struct Flat final : ar::Pictures
+        {
+            explicit Flat(juce::Colour c) : col(c) {}
+            bool seek(double t) override { now = t; return true; }
+            juce::Image next(double& t) override
+            {
+                if (now > 60.0) return {};
+                juce::Image i(juce::Image::ARGB, 640, 360, true, juce::SoftwareImageType());
+                i.clear(i.getBounds(), col);
+                t = now;
+                now += 1.0 / 30.0;
+                return i;
+            }
+            int rotation() const override { return 0; }
+            juce::Colour col;
+            double now = 0.0;
+        };
+        auto make = [&](const juce::File& out, juce::Colour c, double seconds) {
+            const auto fake = dir.getChildFile("fake.mp4");
+            fake.replaceWithText("x");
+            ar::Arrangement a;
+            ar::addVideo(a, { fake, seconds, true, false }, 0.0);
+            auto io = ar::platformIO(out);
+            io.openPictures = [c](const juce::File&) -> std::unique_ptr<ar::Pictures> { return std::make_unique<Flat>(c); };
+            io.openSound = {};
+            io.pictureSize = [](const juce::File&) { return juce::Point<int>(640, 360); };
+            return ar::render(a, io, {}, nullptr);
+        };
+        const auto cam = dir.getChildFile("camera.mp4"), scr = dir.getChildFile("screen.mp4"), out = dir.getChildFile("saved.mp4");
+        const auto e1 = make(cam, juce::Colours::red, 4.0), e2 = make(scr, juce::Colours::blue, 8.0);
+        if (e1.isNotEmpty() && !cam.existsAsFile())
+            std::cout << "[SKIP] CAMERA SHORTER: no H.264 encoder on this machine (" << e1 << ")\n";
+        else
+        {
+            ampsurd::screen::Overlay ov;
+            ov.file = scr; // (its box never shown: the screen comes in full size where the camera has no picture)
+            juce::AudioBuffer<float> mix(2, 48000 * 10);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < mix.getNumSamples(); ++i) mix.setSample(c, i, 0.2f * (float) std::sin(2.0 * 3.14159265 * 220.0 * i / 48000.0));
+            const auto e3 = muxVideoToMp4(cam, mix, 48000.0, 0.0, out, {}, &ov, nullptr, 10.0);
+            const auto info = readMp4Video(out);
+            ampsurd::video::FrameGrabber g(out);
+            const auto at2 = g.grab(2.0, 64, 36), at6 = g.grab(6.0, 64, 36);
+            const auto c2 = at2.isValid() ? at2.getPixelAt(at2.getWidth() / 2, at2.getHeight() / 2) : juce::Colour();
+            const auto c6 = at6.isValid() ? at6.getPixelAt(at6.getWidth() / 2, at6.getHeight() / 2) : juce::Colour();
+            const bool ok = e1.isEmpty() && e2.isEmpty() && e3.isEmpty() && info.seconds > 9.8 && c2.getRed() > 150 && c2.getBlue() < 90
+                            && c6.getBlue() > 150 && c6.getRed() < 90;
+            check(ok, "CAMERA SHORTER: a 4 s camera, an 8 s screen, 10 s of sound -> a " + juce::String(info.seconds, 2) + " s video, the camera at 2 s ("
+                          + c2.toDisplayString(false) + "), the screen full size at 6 s (" + c6.toDisplayString(false) + ")"
+                          + (e3.isEmpty() ? juce::String() : " - " + e3) + (e2.isEmpty() ? juce::String() : " - " + e2));
         }
         dir.deleteRecursively();
     }
