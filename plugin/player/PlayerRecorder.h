@@ -45,6 +45,7 @@
 #include "ampsurd/SafetyLimiter.h"
 #include "ScreenOverlay.h"
 #include "VideoEdit.h"
+#include "Arrange.h"
 
 class PlayerRecorder
 {
@@ -186,6 +187,9 @@ public:
     // Kept with the take like the cuts, an undo step each change.
     const std::vector<ampsurd::video::Angle>& getVideoAngles() const { return videoAngles; }
     const std::vector<ampsurd::video::Use>& getVideoUses() const { return videoUses; }
+    // CLIPS (owner 2026-12-10): videos laid out as clips (Arrange.h). Part of the project and of UNDO.
+    const ampsurd::arrange::Arrangement& getClipsTimeline() const { return clipsTimeline; }
+    void setClipsTimeline(const ampsurd::arrange::Arrangement& a, bool undoStep = true);
     // a new angle, shown where `uses` say (their angle index is set to the new one); returns its index
     int addVideoAngle(const ampsurd::video::Angle& a, const std::vector<ampsurd::video::Use>& uses, bool undoStep = true);
     void setVideoPictures(std::vector<ampsurd::video::Angle> angles, std::vector<ampsurd::video::Use> uses); // an undo step when changed
@@ -366,6 +370,7 @@ private:
     std::vector<ampsurd::video::Cut> videoCuts;
     std::vector<ampsurd::video::Angle> videoAngles;
     std::vector<ampsurd::video::Use> videoUses;
+    ampsurd::arrange::Arrangement clipsTimeline;
     std::atomic<bool> playWallPending { false };
     std::atomic<juce::int64> playWallMs { 0 }, playWallPos { 0 }; // wall clock and song position when PLAY / REC started
     double videoFrame0Timeline = 0.0;
@@ -383,6 +388,7 @@ private:
         std::vector<ampsurd::video::Cut> cuts;
         std::vector<ampsurd::video::Angle> angles;
         std::vector<ampsurd::video::Use> uses;
+        ampsurd::arrange::Arrangement clipsTimeline; // CLIPS (owner 2026-12-10)
     };
     std::vector<Snapshot> undoSnaps, redoSnaps;
     Snapshot snapshot() const;

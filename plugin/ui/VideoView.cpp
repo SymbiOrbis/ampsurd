@@ -179,5 +179,16 @@ void VideoView::paint(juce::Graphics& g)
     else if (rot == 270) tr = juce::AffineTransform::rotation(-juce::MathConstants<float>::halfPi).translated(0.0f, w);
     g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
     g.drawImageTransformed(img, tr.scaled(scale).translated(ox, oy), false);
+    // a fade (CLIPS): darker towards black
+    float level = 1.0f;
+    {
+        const juce::ScopedLock sl(lock);
+        if (const auto* sg = segmentAt(segs, targetNow())) level = sg->levelAt(targetNow());
+    }
+    if (level < 0.999f)
+    {
+        g.setColour(juce::Colours::black.withAlpha(1.0f - level));
+        g.fillAll();
+    }
 }
 } // namespace ampsurd::ui

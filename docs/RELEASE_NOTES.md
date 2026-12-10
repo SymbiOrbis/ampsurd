@@ -21,6 +21,16 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.41 (beta)
+
+- Video window, new CLIPS tab (like Clipchamp): put your saved videos (or any video file) on a timeline with a
+  PICTURE lane and a SOUND lane. S splits at the playhead, drag clips to move them (picture and sound together, or
+  on their own after UNLINK / with Alt), drag a clip's edge to shorten it, Delete removes it, FADE IN / FADE OUT in
+  0.5 s steps (a fade over another clip blends into it). PLAY / Space plays the timeline, UNDO / REDO work, SAVE MP4
+  makes a new video in Documents / AMPSURD / Recordings. The timeline is saved with the project (PROJECTS).
+- Older takes: open their saved MP4 in CLIPS (ADD VIDEO lists your saved videos) - it has the picture, the screen
+  box and the sound.
+
 ## AMPSURD 0.9.40 (beta)
 
 - Video: AMPSURD now plays videos with its own player instead of the system's video player. A second screen on a

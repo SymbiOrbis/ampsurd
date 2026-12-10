@@ -29,6 +29,15 @@ public:
         double from = 0.0, to = 0.0;
         juce::File file;    // none = black there
         double start = 0.0; // video time of the file's first picture
+        // CLIPS: the clip's own place and fades - the picture is darker where it fades (from / to black)
+        double clipFrom = -1.0e18, clipTo = 1.0e18, fadeIn = 0.0, fadeOut = 0.0;
+        float levelAt(double v) const
+        {
+            double l = 1.0;
+            if (fadeIn > 0.0) l = juce::jmin(l, (v - clipFrom) / fadeIn);
+            if (fadeOut > 0.0) l = juce::jmin(l, (clipTo - v) / fadeOut);
+            return (float) juce::jlimit(0.0, 1.0, l);
+        }
     };
     VideoView();
     ~VideoView() override;

@@ -293,7 +293,7 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
     }
 
     // RECORD / EDIT tabs and the video editor (owner 2026-12-05)
-    for (auto* b : { &recordTab, &editTab })
+    for (auto* b : { &recordTab, &editTab, &clipsTab })
     {
         b->setClickingTogglesState(false);
         b->setWantsKeyboardFocus(false);
@@ -303,6 +303,19 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
     editTab.setTooltip("EDIT: the video editor - watch the take, cut parts out, re-film them, show another picture, save the MP4");
     recordTab.onClick = [this] { setTab(0); };
     editTab.onClick = [this] { setTab(1); };
+    clipsTab.setTooltip("CLIPS: saved videos on a timeline - split (S), move, fade in / out, save a new MP4");
+    clipsTab.onClick = [this] { setTab(2); };
+    clipEditor = std::make_unique<ClipEditor>(player);
+    addChildComponent(*clipEditor);
+    clipEditor->onUndo = [this] { if (onUndo) onUndo(); };
+    clipEditor->onRedo = [this] { if (onRedo) onRedo(); };
+    clipEditor->canUndo = [this] { return canUndo && canUndo(); };
+    clipEditor->canRedo = [this] { return canRedo && canRedo(); };
+    clipEditor->onLog = [this](const juce::String& s) { if (camera.onInfo) camera.onInfo(s); };
+    clipEditor->mayPlay = [this] {
+        const auto st = player.getState();
+        return !camera.isRecording() && !player.isBusy() && st != PlayerRecorder::State::recording && st != PlayerRecorder::State::pausedRec;
+    };
     editor = std::make_unique<VideoEditor>(player);
     addChildComponent(*editor);
     auto& ed = *editor;
@@ -337,12 +350,13 @@ juce::Rectangle<int> CameraView::playArea() const
 
 void CameraView::setTab(int t)
 {
-    if (t == 1 && camera.isRecording()) { setStatus("EDIT: after the take (press STOP first)."); t = 0; }
+    if (t >= 1 && camera.isRecording()) { setStatus(juce::String(t == 1 ? "EDIT" : "CLIPS") + ": after the take (press STOP first)."); t = 0; }
     const bool changed = t != tab;
     if (changed && playingBack) stopPlayback();
     tab = t;
     recordTab.setToggleState(tab == 0, juce::dontSendNotification);
     editTab.setToggleState(tab == 1, juce::dontSendNotification);
+    clipsTab.setToggleState(tab == 2, juce::dontSendNotification);
     const bool rec = tab == 0;
     for (juce::Component* c : { (juce::Component*) &cameraBox, (juce::Component*) &sizeBox, (juce::Component*) &inRecButton, (juce::Component*) &screenBox,
                                 (juce::Component*) &boxButton, (juce::Component*) &swapButton, (juce::Component*) &seekBar,
@@ -351,7 +365,8 @@ void CameraView::setTab(int t)
                                 (juce::Component*) &showButton, (juce::Component*) &soundBox, (juce::Component*) &watchBox })
         c->setVisible(rec);
     camera2Box.setVisible(rec && camera2 != nullptr);
-    if (editor != nullptr) editor->setVisible(!rec);
+    if (editor != nullptr) editor->setVisible(tab == 1);
+    if (clipEditor != nullptr) clipEditor->setVisible(tab == 2);
     if (changed && !rec)
     {
         returnToEdit = false;
@@ -370,7 +385,8 @@ void CameraView::setTab(int t)
     }
     if (auto* w = dynamic_cast<juce::DocumentWindow*>(getTopLevelComponent()); w != nullptr && !camera.isRecording()) w->setName(windowTitle());
     resized();
-    if (!rec && editor != nullptr) { editor->refresh(); editor->setPosition(editor->getPlayhead()); }
+    if (tab == 1 && editor != nullptr) { editor->refresh(); editor->setPosition(editor->getPlayhead()); }
+    if (tab == 2 && clipEditor != nullptr) clipEditor->grabKeyboardFocus();
     repaint();
 }
 
@@ -784,7 +800,14 @@ void CameraView::resized()
         recordTab.setBounds(tabs.removeFromLeft(110));
         tabs.removeFromLeft(4);
         editTab.setBounds(tabs.removeFromLeft(110));
+        tabs.removeFromLeft(4);
+        clipsTab.setBounds(tabs.removeFromLeft(110));
         r.removeFromTop(8);
+    }
+    if (tab == 2 && clipEditor != nullptr)
+    {
+        clipEditor->setBounds(r);
+        return;
     }
     if (tab == 1 && editor != nullptr)
     {
@@ -880,7 +903,7 @@ void CameraView::paint(juce::Graphics& g)
         g.setColour(line);
         g.drawHorizontalLine(tabs.getBottom() + 3, (float) tabs.getX(), (float) tabs.getRight());
     }
-    if (tab == 1) return; // the editor paints itself
+    if (tab >= 1) return; // the editors paint themselves
     g.setColour(textDim);
     g.setFont(Fonts::get().label(11.0f));
     g.drawText("CAMERA", r.removeFromTop(26).removeFromLeft(66), juce::Justification::centredLeft, false);
@@ -988,6 +1011,8 @@ void CameraView::refresh()
     const bool recording = st == S::recording || st == S::pausedRec;
     if (tab == 1 && camera.isRecording()) setTab(0); // a take / RE-FILM films: the camera's picture
     editTab.setEnabled(!camera.isRecording());
+    clipsTab.setEnabled(!camera.isRecording());
+    if (tab == 2 && camera.isRecording()) setTab(0);
     if (tab == 1 && editor != nullptr) editor->refresh();
     const juce::String recText = player.isCountingIn() ? "COUNT-IN " + juce::String(player.getCountInBeatsLeft())
                                : recording ? juce::String::charToString((juce::juce_wchar) 0x25A0) + " STOP"

@@ -950,7 +950,7 @@ void PlayerRecorder::record()
 // ---------------------------------------------------------------------------------------------
 PlayerRecorder::Snapshot PlayerRecorder::snapshot() const
 {
-    Snapshot s { backingReady.load() ? backingFile : juce::File(), backingGainDb.load(), {}, takeVideo, videoFrame0Timeline, takeScreen, videoCuts, videoAngles, videoUses };
+    Snapshot s { backingReady.load() ? backingFile : juce::File(), backingGainDb.load(), {}, takeVideo, videoFrame0Timeline, takeScreen, videoCuts, videoAngles, videoUses, clipsTimeline };
     for (int t = 0; t < kTracks; ++t) s.clips[(size_t) t] = lanes[(size_t) t].clips;
     return s;
 }
@@ -980,7 +980,15 @@ void PlayerRecorder::restore(const Snapshot& s)
     videoCuts = s.cuts;
     videoAngles = s.angles;
     videoUses = s.uses;
+    clipsTimeline = s.clipsTimeline;
     scheduleRender();
+}
+
+void PlayerRecorder::setClipsTimeline(const ampsurd::arrange::Arrangement& a, bool undoStep)
+{
+    if (a == clipsTimeline) return;
+    if (undoStep) pushStep();
+    clipsTimeline = a;
 }
 
 bool PlayerRecorder::nextUndoIsBounce() const
@@ -1633,7 +1641,7 @@ juce::int64 toI64(const juce::var& v) { return v.toString().getLargeIntValue(); 
 
 bool PlayerRecorder::isEmptyProject() const
 {
-    if (backingReady.load()) return false;
+    if (backingReady.load() || !clipsTimeline.empty()) return false;
     for (const auto& l : lanes)
         if (!l.clips.empty()) return false;
     return true;
@@ -1718,6 +1726,7 @@ juce::ValueTree PlayerRecorder::getProject() const
         ut.setProperty("angle", u.angle, nullptr);
         p.appendChild(ut, nullptr);
     }
+    if (!clipsTimeline.empty()) p.appendChild(ampsurd::arrange::toTree(clipsTimeline), nullptr);
     return p;
 }
 
@@ -1732,6 +1741,7 @@ juce::StringArray PlayerRecorder::projectFiles(const juce::ValueTree& p)
         if (c.hasType(kTrack)) for (const auto& cl : c) add(cl["file"]);
         if (c.hasType(kScreen)) { add(c["file"]); for (const auto& pt : c) if (pt.hasType(kPart)) add(pt["file"]); }
         if (c.hasType(kAngle)) add(c["file"]);
+        if (c.hasType("CLIPS")) for (const auto& x : c) if (x.hasType("SOURCE")) add(x["file"]);
     }
     return out;
 }
@@ -1809,6 +1819,7 @@ juce::String PlayerRecorder::openProject(const juce::ValueTree& p)
             s.angles.push_back(a); // (kept when its file is missing: the uses point to it by number)
         }
         else if (c.hasType(kUse)) s.uses.push_back({ (double) c["from"], (double) c["to"], (int) c["angle"] });
+        else if (c.hasType("CLIPS")) s.clipsTimeline = ampsurd::arrange::fromTree(c, &missing);
     }
     if (s.video == juce::File()) { s.screen = {}; s.cuts.clear(); s.angles.clear(); s.uses.clear(); }
     s.uses.erase(std::remove_if(s.uses.begin(), s.uses.end(), [&s](const ampsurd::video::Use& u) {

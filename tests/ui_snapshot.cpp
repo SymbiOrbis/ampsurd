@@ -2417,6 +2417,52 @@ int main(int argc, char** argv)
         view.setLookAndFeel(nullptr);
         ::setenv("AMPSURD_FAKE_SCREEN", "0", 1);
     }
+    // CLIPS (owner 2026-12-10): the timeline tab - two videos, the second split and faded in, a clip selected
+    {
+        PlayerRecorder dummy;
+        dummy.prepare(48000.0, 256);
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_clips_snap");
+        dir.createDirectory();
+        const auto fa = dir.getChildFile("AMPSURD video 2026-12-09 21-10-45.mp4"), fb = dir.getChildFile("AMPSURD video 2026-12-10 08-29-23.mp4");
+        fa.replaceWithText("x");
+        fb.replaceWithText("x");
+        ampsurd::arrange::Arrangement a;
+        ampsurd::arrange::addVideo(a, { fa, 40.0, true, true }, 0.0);
+        ampsurd::arrange::addVideo(a, { fb, 25.0, true, true }, 40.0);
+        ampsurd::arrange::split(a, 52.0, 2);
+        ampsurd::arrange::setFade(a, 2, true, 1.5, true);
+        ampsurd::arrange::unlink(a, 4);
+        ampsurd::arrange::move(a, 5, 4.0, false);
+        dummy.setClipsTimeline(a, false);
+        VideoCapture cam;
+        ScreenCapture scr;
+        ampsurd::ui::CameraView view(cam, scr, dummy);
+        ampsurd::ui::LookAndFeel lf;
+        view.setLookAndFeel(&lf);
+        view.setSize(880, 800);
+        juce::TextButton* clipsTab = nullptr;
+        for (auto* c : view.getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*>(c)) if (b->getButtonText() == "CLIPS") clipsTab = b;
+        ampsurd::ui::ClipEditor* ce = nullptr;
+        if (clipsTab != nullptr) clipsTab->onClick();
+        for (auto* c : view.getChildren()) if (auto* e = dynamic_cast<ampsurd::ui::ClipEditor*>(c)) ce = e;
+        bool ok = ce != nullptr && ce->isVisible() && ce->timeline().clips.size() == 6;
+        if (ok)
+        {
+            ce->select(2);
+            ce->setPlayhead(45.0);
+            save(view, out.getChildFile("20e_camera_clips.png"));
+            // S at the playhead splits the selected clip with its partner
+            ce->select(0);
+            ce->setPlayhead(20.0);
+            const auto before = ce->timeline().clips.size();
+            ce->keyPressed(juce::KeyPress('s'));
+            ok = ce->timeline().clips.size() == before + 2;
+        }
+        std::cout << (ok ? "[PASS] " : "[FAIL] ") << "CLIPS: the CLIPS tab shows the timeline (picture + sound lanes), S splits the selected clip\n";
+        view.setLookAndFeel(nullptr);
+        dir.deleteRecursively();
+    }
     {
         std::cout << "[INFO] camera supported here: " << (VideoCapture::isSupported() ? "yes" : "no") << ", cameras: "
                   << VideoCapture::cameras().size() << "\n";

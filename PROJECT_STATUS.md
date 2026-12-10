@@ -68,6 +68,8 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.31 released 2026-12-01:** AMPSURD IRs from 0 mm (21 boxes per row, 0 - 100 mm; old presets keep their sound). Windows files to be signed by the owner.
 
+**Public beta v0.9.41 released 2026-12-10:** video window CLIPS tab (Clipchamp-like timeline: S split, move picture + sound together or alone, trim, fades in 0.5 s steps, SAVE MP4 as a new file); saved videos (also of older takes) open there. Windows files to be signed by the owner.
+
 **Public beta v0.9.40 released 2026-12-09:** AMPSURD's own video player (no system video player: the docked screen went dark at PLAY), PLAY works anywhere after a camera switch, saved videos play with sound, PROJECTS (reopen any recording, also after a restart). Windows files to be signed by the owner.
 
 **Public beta v0.9.39 released 2026-12-08:** camera window: the video player opens at PLAY, not at STOP (a docking-station screen went dark at STOP - likely cause, not confirmed). Windows files to be signed by the owner.

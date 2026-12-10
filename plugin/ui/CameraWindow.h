@@ -16,6 +16,7 @@
 #include "../player/ScreenOverlay.h"
 #include "../player/VideoCapture.h"
 #include "Theme.h"
+#include "ClipEditor.h"
 #include "VideoEditor.h"
 #include "VideoView.h"
 
@@ -115,8 +116,9 @@ public:
 private:
     int tab = 0;
     bool returnToEdit = false;
-    juce::TextButton recordTab { "RECORD" }, editTab { "EDIT" };
+    juce::TextButton recordTab { "RECORD" }, editTab { "EDIT" }, clipsTab { "CLIPS" };
     std::unique_ptr<VideoEditor> editor;
+    std::unique_ptr<ClipEditor> clipEditor; // CLIPS (owner 2026-12-10)
     juce::Rectangle<int> playArea() const;      // where the take's video plays (RECORD: the preview, EDIT: the editor's picture)
     juce::String windowTitle() const { return tab == 1 ? "AMPSURD - Video editor" : "AMPSURD - Camera"; }
     VideoCapture* camera2 = nullptr;

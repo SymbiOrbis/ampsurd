@@ -84,6 +84,11 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k10. CLIPS - a Clipchamp-like video timeline (owner 2026-12-10) — IMPLEMENTED 2026-12-10, released in 0.9.41, awaiting test
+Saved videos as clips in PICTURE / SOUND lanes: S split, move linked or alone, trim, delete, fades in 0.5 s steps
+(blend over the clip below), PLAY, UNDO, SAVE MP4, part of the project. Possible later: sound waveforms, a real
+cross-fade in the player, clip volume, titles / text, transitions, speed, close gaps automatically (ripple delete).
+
 ## 3k9. Recorder PROJECTS (owner 2026-12-09) — IMPLEMENTED 2026-12-09, released in 0.9.40, awaiting test
 Every recording is saved as a project by itself (Recordings/Projects); PROJECTS reopens any of them (also after a
 restart) or starts a NEW PROJECT. Possible later: names for projects, delete from the list, open at start.

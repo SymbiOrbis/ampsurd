@@ -12,6 +12,8 @@
 #include "../plugin/player/PictureCheck.h"
 #include "../plugin/player/VideoSound.h"
 #include "../plugin/ui/VideoView.h"
+#include "../plugin/player/Arrange.h"
+#include "../plugin/player/ArrangeRender.h"
 
 static int failures = 0;
 static void check(bool ok, const juce::String& msg)
@@ -1494,6 +1496,208 @@ int main()
         const auto* s3 = ampsurd::ui::VideoView::segmentAt(segs, 2200.0);
         check(s1 != nullptr && s1->file.getFileName() == "a.wmv" && s2 != nullptr && s2->file.getFileName() == "b.wmv" && 600.0 - s2->start > 590.0 && s3 == nullptr,
               "OWN VIDEO PLAYER: after a camera switch at 9.18 s, 10:00 shows the second camera at its 9:50.82");
+    }
+
+
+    // CLIPS (owner 2026-12-10, "like Clipchamp"): split with S, move linked or alone, trim, fades in 0.5 s steps
+    {
+        namespace ar = ampsurd::arrange;
+        auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_clips_test");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        const auto fa = dir.getChildFile("a.mp4"), fb = dir.getChildFile("b.mp4");
+        fa.replaceWithText("x");
+        fb.replaceWithText("x");
+        ar::Arrangement a;
+        ar::addVideo(a, { fa, 10.0, true, true }, 0.0);
+        const bool added = a.clips.size() == 2 && ar::isLinked(a, 0) && ar::group(a, 0).size() == 2 && std::abs(a.length() - 10.0) < 1e-9;
+        // S with nothing selected: both lanes cut at 4 s; the left pair and the right pair each stay linked
+        const int cut = ar::split(a, 4.0, -1);
+        bool splitOk = cut == 2 && a.clips.size() == 4;
+        int rightPic = -1, rightSnd = -1;
+        for (int k = 0; k < (int) a.clips.size(); ++k)
+            if (std::abs(a.clips[(size_t) k].at - 4.0) < 1e-9) (a.clips[(size_t) k].lane == ar::picture ? rightPic : rightSnd) = k;
+        splitOk = splitOk && rightPic >= 0 && rightSnd >= 0 && std::abs(a.clips[(size_t) rightPic].in - 4.0) < 1e-9
+                  && a.clips[(size_t) rightPic].link == a.clips[(size_t) rightSnd].link && a.clips[(size_t) rightPic].link != a.clips[0].link;
+        // a split right at an edge does nothing
+        splitOk = splitOk && ar::split(a, 4.0 + ar::kMinClip * 0.5, rightPic) == 0;
+        // move the right picture: its sound comes along; past 0 it stops at 0
+        ar::move(a, rightPic, 3.0, true);
+        const bool movedTogether = std::abs(a.clips[(size_t) rightPic].at - 7.0) < 1e-9 && std::abs(a.clips[(size_t) rightSnd].at - 7.0) < 1e-9;
+        ar::move(a, rightPic, -100.0, false); // alone (Alt): only the picture
+        const bool movedAlone = std::abs(a.clips[(size_t) rightPic].at) < 1e-9 && std::abs(a.clips[(size_t) rightSnd].at - 7.0) < 1e-9;
+        ar::move(a, rightPic, 7.0, false);
+        // trim: the start cannot go before the video's start, the end not past its end, at least kMinClip long
+        ar::trimStart(a, rightPic, 0.0, true); // wants 3 s more than there is before 4 s of the video... limited by in >= 0 and at >= 0
+        const bool trimIn = std::abs(a.clips[(size_t) rightPic].in) < 1e-9 && std::abs(a.clips[(size_t) rightPic].at - 3.0) < 1e-9
+                            && std::abs(a.clips[(size_t) rightSnd].at - 3.0) < 1e-9;
+        ar::trimEnd(a, rightPic, 100.0, true);
+        const bool trimOut = std::abs(a.clips[(size_t) rightPic].out - 10.0) < 1e-9;
+        ar::trimEnd(a, rightPic, -5.0, true);
+        const bool trimMin = std::abs(a.clips[(size_t) rightPic].length() - ar::kMinClip) < 1e-9;
+        ar::trimEnd(a, rightPic, 100.0, true);
+        // fades: 0.5 s steps (0.7 -> 0.5), level halfway through the fade 0.5
+        ar::setFade(a, rightPic, true, 0.7, true);
+        const auto& rp = a.clips[(size_t) rightPic];
+        const bool fades = std::abs(rp.fadeIn - 0.5) < 1e-9 && std::abs(a.clips[(size_t) rightSnd].fadeIn - 0.5) < 1e-9
+                           && std::abs(ar::level(rp, rp.at + 0.25) - 0.5) < 1e-9 && std::abs(ar::level(rp, rp.at + 2.0) - 1.0) < 1e-9;
+        // overlap: the later clip is on top; bringToTop puts the first one over it
+        const int topAt3_5 = ar::topPictureAt(a, 3.5);
+        const int newIdx = ar::bringToTop(a, 0, true);
+        const bool topOk = topAt3_5 == rightPic && ar::topPictureAt(a, 3.5) == newIdx && a.clips[(size_t) newIdx].lane == ar::picture
+                           && std::abs(a.clips[(size_t) newIdx].at) < 1e-9;
+        // the player's pieces cover the whole timeline
+        const auto pieces = ar::pictureTimeline(a);
+        const bool piecesOk = !pieces.empty() && std::abs(pieces.front().from) < 1e-9 && std::abs(pieces.back().to - a.length()) < 1e-9;
+        // unlink / link, remove alone leaves the partner unlinked
+        auto u = a;
+        ar::unlink(u, newIdx);
+        const bool unlinked = !ar::isLinked(u, newIdx) && ar::linkWithOther(u, newIdx) && ar::isLinked(u, newIdx);
+        auto r = a;
+        ar::remove(r, newIdx, false);
+        bool partnerFree = r.clips.size() == 3;
+        for (const auto& c : r.clips) if (std::abs(c.at) < 1e-9 && c.lane == ar::sound) partnerFree = partnerFree && c.link < 0;
+        auto r2 = a;
+        ar::remove(r2, newIdx, true);
+        const bool removedGroup = r2.clips.size() == 2;
+        // snapping: a clip dragged near another's edge lands on it
+        const double snapped = ar::snapMove(a, rightPic, 0.04, 0.1, -1.0, true); // its start 3.0 -> near nothing; end 13 -> ...
+        juce::ignoreUnused(snapped);
+        ar::Arrangement s2;
+        ar::addVideo(s2, { fa, 5.0, true, false }, 0.0);
+        ar::addVideo(s2, { fb, 5.0, true, false }, 6.0);
+        const double sn = ar::snapMove(s2, 1, -0.95, 0.1, -1.0, true); // 6 - 0.95 = 5.05 -> snaps to 5.0
+        const bool snapOk = std::abs(sn + 1.0) < 1e-9;
+        // project: back the same; a missing file is named and its clips left out
+        const auto tree = ar::toTree(a);
+        const bool round = ar::fromTree(tree) == a;
+        fb.deleteFile();
+        juce::StringArray missing;
+        const auto back = ar::fromTree(ar::toTree(s2), &missing);
+        const bool missOk = missing.contains("b.mp4") && back.clips.size() == 1;
+        check(added && splitOk && movedTogether && movedAlone && trimIn && trimOut && trimMin && fades && topOk && piecesOk && unlinked && partnerFree
+                  && removedGroup && snapOk && round && missOk,
+              "CLIPS: S splits both lanes (pairs stay linked), move linked / alone (stops at 0), trim within the video (min 0.1 s), fade 0.7 -> 0.5 s, "
+              "top clip, unlink / link, delete, snapping 5.05 -> 5.0, project round trip, missing file named"
+                  + juce::String(added ? "" : " [add]") + (splitOk ? "" : " [split]") + (movedTogether ? "" : " [move]") + (movedAlone ? "" : " [alone]")
+                  + (trimIn ? "" : " [trimIn]") + (trimOut ? "" : " [trimOut]") + (trimMin ? "" : " [trimMin]") + (fades ? "" : " [fades]")
+                  + (topOk ? "" : " [top]") + (piecesOk ? "" : " [pieces]") + (unlinked ? "" : " [link]") + (partnerFree ? "" : " [partner]")
+                  + (removedGroup ? "" : " [remove]") + (snapOk ? "" : " [snap]") + (round ? "" : " [tree]") + (missOk ? "" : " [missing]"));
+
+        // THE TIMELINE'S SOUND: clips mixed, fades, gaps silent, another rate resampled
+        struct Const final : juce::AudioFormatReader
+        {
+            Const(float v, double rate) : juce::AudioFormatReader(nullptr, "const"), value(v)
+            {
+                sampleRate = rate;
+                numChannels = 1;
+                bitsPerSample = 32;
+                usesFloatingPointData = true;
+                lengthInSamples = (juce::int64) (rate * 100.0);
+            }
+            bool readSamples(int* const* d, int nd, int off, juce::int64 start, int n) override
+            {
+                for (int c = 0; c < nd; ++c)
+                    if (d[c] != nullptr)
+                        for (int i = 0; i < n; ++i) reinterpret_cast<float*>(d[c])[off + i] = start + i < lengthInSamples ? value : 0.0f;
+                return true;
+            }
+            float value;
+        };
+        fb.replaceWithText("x");
+        ar::Arrangement m;
+        ar::addVideo(m, { fa, 4.0, false, true }, 0.0);  // 0.25 at 48 kHz, 0..4 s
+        ar::addVideo(m, { fb, 2.0, false, true }, 3.0);  // 0.5 at 44.1 kHz, 3..5 s (overlaps 3..4)
+        ar::setFade(m, 0, false, 1.0, false);            // fade out 3..4
+        ar::addVideo(m, { fa, 1.0, false, true }, 6.0);  // after a gap 5..6
+        ar::SoundReader sr(m, [&](const juce::File& f) -> std::unique_ptr<juce::AudioFormatReader> {
+            return f == fa ? std::make_unique<Const>(0.25f, 48000.0) : std::make_unique<Const>(0.5f, 44100.0);
+        });
+        juce::AudioBuffer<float> buf(2, (int) sr.lengthInSamples);
+        sr.read(&buf, 0, buf.getNumSamples(), 0, true, true);
+        auto at = [&](double t, int ch) { return buf.getSample(ch, (int) (t * 48000.0)); };
+        const bool snd = std::abs(at(1.0, 0) - 0.25f) < 1e-6 && std::abs(at(1.0, 1) - 0.25f) < 1e-6 && std::abs(at(3.5, 0) - (0.125f + 0.5f)) < 1e-3
+                         && std::abs(at(4.5, 0) - 0.5f) < 1e-4 && std::abs(at(5.5, 0)) < 1e-9 && std::abs(at(6.5, 0) - 0.25f) < 1e-6
+                         && sr.lengthInSamples == (juce::int64) std::ceil(7.0 * 48000.0);
+        check(snd, "CLIPS SOUND: 0.25 alone, 0.625 where it fades out (half) under a 44.1 kHz clip of 0.5, 0.5 after it, silent in the gap, "
+                   "0.25 after the gap (" + juce::String(at(3.5, 0), 4) + ", " + juce::String(at(4.5, 0), 4) + ")");
+
+        // SAVE MP4: the pictures put together (fade from black, blend over the clip below, black gap), all the sound
+        struct Solid final : ar::Pictures
+        {
+            explicit Solid(juce::Colour c) : col(c) {}
+            bool seek(double t) override { now = t; return true; }
+            juce::Image next(double& t) override
+            {
+                if (now > 20.0) return {};
+                juce::Image i(juce::Image::ARGB, 32, 18, true, juce::SoftwareImageType());
+                i.clear(i.getBounds(), col);
+                t = now;
+                now += 1.0 / 30.0;
+                return i;
+            }
+            int rotation() const override { return 0; }
+            juce::Colour col;
+            double now = 0.0;
+        };
+        struct Record
+        {
+            std::vector<juce::Colour> colours;
+            juce::Point<int> size;
+            juce::int64 samples = 0;
+            bool finished = false;
+        };
+        struct Out final : ar::VideoOut
+        {
+            explicit Out(Record& r) : rec(r) {}
+            bool picture(const juce::Image& f, double) override
+            {
+                rec.colours.push_back(f.getPixelAt(f.getWidth() / 2, f.getHeight() / 2));
+                rec.size = { f.getWidth(), f.getHeight() };
+                return true;
+            }
+            bool sound(const juce::AudioBuffer<float>&, int n) override { rec.samples += n; return true; }
+            juce::String finish(const std::function<void(float)>&) override { rec.finished = true; return {}; }
+            juce::String error() const override { return {}; }
+            Record& rec;
+        };
+        Record record;
+        ar::Arrangement v;
+        ar::addVideo(v, { fa, 3.0, true, true }, 0.0);   // red 0..3, fades in 1 s
+        ar::addVideo(v, { fb, 2.0, true, true }, 2.0);   // blue 2..4, fades in 1 s over the red
+        ar::setFade(v, 0, true, 1.0, true);
+        ar::setFade(v, 2, true, 1.0, true);
+        ar::addVideo(v, { fa, 1.0, true, true }, 5.0);   // gap 4..5
+        ar::RenderIO io;
+        io.openPictures = [&](const juce::File& f) -> std::unique_ptr<ar::Pictures> { return std::make_unique<Solid>(f == fa ? juce::Colours::red : juce::Colours::blue); };
+        io.openSound = [&](const juce::File&) -> std::unique_ptr<juce::AudioFormatReader> { return std::make_unique<Const>(0.1f, 48000.0); };
+        io.openOut = [&](int, int) -> std::unique_ptr<ar::VideoOut> { return std::make_unique<Out>(record); };
+        io.pictureSize = [](const juce::File&) { return juce::Point<int>(641, 361); };
+        const auto rerr = ar::render(v, io, {}, nullptr);
+        Record* outPtr = &record;
+        auto colAt = [&](double t) { const auto i = (size_t) std::llround(t * 30.0); return i < record.colours.size() ? record.colours[i] : juce::Colour(); };
+        const auto c0 = colAt(0.0), cHalf = colAt(0.5), c1 = colAt(1.5), cBlend = colAt(2.5), cBlue = colAt(3.5), cGap = colAt(4.5), cLast = colAt(5.5);
+        const bool pics = rerr.isEmpty() && outPtr != nullptr && outPtr->finished && outPtr->colours.size() == 180 && outPtr->size == juce::Point<int>(640, 360)
+                          && c0.getRed() < 10 && cHalf.getRed() > 100 && cHalf.getRed() < 160 && c1.getRed() > 250 && cBlend.getRed() > 100
+                          && cBlend.getBlue() > 100 && cBlue.getBlue() > 250 && cBlue.getRed() < 5 && cGap.getRed() < 5 && cGap.getBlue() < 5
+                          && cLast.getRed() > 250 && outPtr->samples == (juce::int64) std::ceil(6.0 * 48000.0);
+        check(pics, "CLIPS SAVE MP4: 180 pictures at 30 a second (640 x 360), red from black, red, red + blue blended, blue, black gap, red; 6 s of sound "
+                        + (outPtr != nullptr ? "(blend " + cBlend.toDisplayString(false) + ", half " + cHalf.toDisplayString(false) + ")" : juce::String("(no output)"))
+                        + (rerr.isEmpty() ? juce::String() : " " + rerr));
+
+        // in the player: part of the project and of UNDO
+        PlayerRecorder pr;
+        pr.prepare(48000.0, 512);
+        const bool emptyBefore = pr.isEmptyProject();
+        pr.setClipsTimeline(m);
+        const bool inProject = !pr.isEmptyProject() && pr.getProject().getChildWithName("CLIPS").isValid()
+                               && PlayerRecorder::projectFiles(pr.getProject()).contains(fb.getFullPathName());
+        const auto saved = pr.getProject();
+        const bool undone = pr.undo() && pr.getClipsTimeline().empty();
+        const auto reopenErr = pr.openProject(saved);
+        const bool reopened = reopenErr.isEmpty() && pr.getClipsTimeline() == m;
+        check(emptyBefore && inProject && undone && reopened, "CLIPS in the project: saved with it, UNDO takes a change back, reopened the same" + (reopenErr.isEmpty() ? juce::String() : " " + reopenErr));
+        dir.deleteRecursively();
     }
 
     std::cout << (failures == 0 ? "\nALL PASS\n" : "\n" + juce::String(failures) + " FAILURE(S)\n");

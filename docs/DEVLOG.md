@@ -6,6 +6,31 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-10 — Release 0.9.41: CLIPS (a Clipchamp-like timeline) - Claude (Opus 5.5)
+
+- Owner (on 0.9.40): "Can I open a video recorded with the app and edit it?" then "please do that. also add editing
+  options like in clipchamp. Shortcut S for easy splitting and same options to move the track (video + audio) around
+  together or individually. Also blend in or fade in ... 0,5 second increments".
+- Rebuilding old takes from the Takes folder was offered but NOT done: the exact picture / sound timing of old takes
+  was not stored, so they would come out of sync. Their saved MP4s (picture + screen box + sound) open in CLIPS.
+- New: player/Arrange.{h,cpp} (clips model: sources, clips in PICTURE / SOUND lanes, links, split, move, trim,
+  remove, unlink / link, fades in 0.5 s steps, top clip, snapping, project tree, SoundReader = the timeline's sound
+  mixed with fades at 48 kHz); player/ArrangeRender.{h,cpp} (SAVE MP4: 30 pictures a second put together bottom to
+  top with fades / blends, the sound alongside; platform writer ArrangeWriter_win.cpp = Media Foundation sink writer
+  NV12 + AAC, ArrangeWriter_mac.mm = AVAssetWriter picture + WAV, then AVMutableComposition export, _none for Linux);
+  ui/ClipEditor.{h,cpp} (the CLIPS tab: picture, transport, ADD VIDEO menu of saved videos, SPLIT / DELETE / LINK,
+  FADE IN / OUT, ZOOM, UNDO / REDO, SAVE MP4 with progress + STOP SAVING, SHOW; lanes with thumbnails, drag to move /
+  trim, Alt = alone, snapping; keys S, Delete, Space, arrows, Home / End, Ctrl+Z / Ctrl+Y).
+- PlayerRecorder: the clips timeline is in the undo snapshot and in the project (CLIPS child); isEmptyProject and
+  projectFiles know it. VideoView segments carry the clip's fades (the playing picture darkens; a cross-fade shows as
+  a fade in the player, blended in the saved MP4). CameraWindow: third tab CLIPS.
+- Tested (Linux): recorder_test ALL PASS incl. 4 new CLIPS tests (model, sound mix with fades / 44.1 kHz / gap,
+  SAVE MP4 composition with fake pictures: from black, blend, gap, 180 pictures, 6 s sound; project + undo).
+  ui_snapshot: CLIPS tab picture checked, S splits the selected clip (ENHANCE / AMPSURD AMP fails are the old
+  capture-dependent ones).
+- NOT tested: real decoding / playing / saving on Windows and macOS (no such system here). Known: the player shows a
+  cross-fade as a fade from black (the saved MP4 blends); sound clips have no waveform yet.
+
 ## 2026-12-09 — Release 0.9.40: AMPSURD's own video player; PROJECTS - Claude (Opus 5.5)
 
 - Owner (0.9.39): the docked screen went dark when he pressed PLAY in the camera window (so the system video player
