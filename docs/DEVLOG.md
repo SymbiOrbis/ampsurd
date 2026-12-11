@@ -40,7 +40,9 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
   sound (AAC 48 kHz, 192 kbit/s); every take goes through the compose pass (one encoding instead of two).
   tests/Mp4Keyframes.h reads stsz / stss / mdhd / avcC; recorder_test: the reader on a hand-made MP4 (Linux PASS) and
   on Windows / macOS CI a 12 s CLIPS SAVE MP4 + a take saved by VideoMux from it must have >= duration / 2.5 keyframes
-  and no gap over 61 pictures (prints the profile). Result on CI: see below. Camera / screen recording files cannot be
+  and no gap over 61 pictures (prints the profile). Result on CI (run 48629870621): Windows - 360 pictures / 12 s, 12 keyframes, longest gap 30
+  pictures (keyframe every 1 s), profile 100 (High), both for CLIPS SAVE MP4 and the VideoMux take; macOS - 6
+  keyframes, longest gap 60 pictures (every 2 s), profile 100 (High), both. Before: 1 keyframe per file. Camera / screen recording files cannot be
   made on CI (no camera / screen) - not tested there.
 - Camera stopped mid-take (owner: take 2026-12-10 08-36-09, Canon "Digital Camera" = EOS R50 over USB; the camera
   file ended after 597 s, screen + both WAVs ran 33:36, the saved MP4 was cut to the camera). His log: 08:46:07
@@ -56,7 +58,8 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
   shown) or black, at the frame rate, with cuts respected; saveVideo probes the camera files and says "the camera
   picture ends at m:ss of m:ss" in the log, the status and the camera window. (3) recorder_test: the take end of a
   33:36 take = 2016 s (Linux PASS); on Windows / macOS CI a 4 s camera + 8 s screen + 10 s sound must give a >= 9.8 s
-  video showing the camera at 2 s and the screen at 6 s. Not tested: a real camera unplugged and plugged back in.
+  video showing the camera at 2 s and the screen at 6 s. CI PASS: Windows 10.03 s (camera at 2 s, screen full size
+  at 6 s), macOS 10.03 s (the same). Not tested: a real camera unplugged and plugged back in.
 - NOT tested: real decoding / playing / saving on Windows and macOS (no such system here). Known: the player shows a
   cross-fade as a fade from black (the saved MP4 blends); sound clips have no waveform yet.
 
