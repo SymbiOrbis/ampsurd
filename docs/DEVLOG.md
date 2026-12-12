@@ -22,6 +22,12 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 - Tested locally (php -S + fake sendmail, Playwright): validation, sending, no-JS redirect, rate limit, copy prompt,
   390 px width without side scrolling. Not tested: mail() on Webglobe itself - send one test message after upload.
 - Owner to check: whether a Gumroad buyer keeps access to the pack after a refund.
+- faq.html (owner: the AI prompt points to the Q&A - make it complete): updated from the 2026-11-10 page (48 -> 61
+  questions): new topic "Video takes and the video editor" (recording, where videos are, SCREEN BOX / SWAP / IN SCREEN
+  REC, switching cameras + CAMERA 2, phone / virtual cameras + SIZE, CAMERA LOST, sound corrections, EDIT, CLIPS, other
+  editors + re-saving old videos in CLIPS, docking-station screen); INPUT 2, Two players, PROJECTS; ENHANCE; Metal Pack
+  (was "five amps, EUR 19.95"); bug report / contact form; 0.9.41 note; nav Partners / Contact (wraps on phones).
+  Checked in Chromium: search, all # links exist, 390 px without side scrolling.
 
 ---
 
