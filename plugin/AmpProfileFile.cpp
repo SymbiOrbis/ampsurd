@@ -1,4 +1,5 @@
 #include "AmpProfileFile.h"
+#include "SafeFile.h"
 
 #include <cmath>
 #include <map>
@@ -434,13 +435,7 @@ bool build(const juce::File& folder, const juce::String& name, const juce::Strin
     }
     const auto text = xml.toString();
     zip.addEntry(new juce::MemoryInputStream(text.toRawUTF8(), text.getNumBytesAsUTF8(), true), 9, "amp.xml", juce::Time::getCurrentTime());
-    outFile.getParentDirectory().createDirectory();
-    juce::TemporaryFile tmp(outFile);
-    {
-        juce::FileOutputStream os(tmp.getFile());
-        if (!os.openedOk() || !zip.writeToStream(os, nullptr)) { error = "Could not write " + outFile.getFullPathName(); return false; }
-    }
-    if (!tmp.overwriteTargetFileWithTemporary()) { error = "Could not write " + outFile.getFullPathName(); return false; }
-    return true;
+    ampsurd::files::createDirectoryLong(outFile.getParentDirectory());
+    return ampsurd::files::writeSafely(outFile, [&zip](juce::OutputStream& os) { return zip.writeToStream(os, nullptr); }, error, "the amp");
 }
 } // namespace ampsurd::amp

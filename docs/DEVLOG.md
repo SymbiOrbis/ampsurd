@@ -6,6 +6,39 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-12 — Long paths when saving (Export pack failed on Windows) - Claude (Opus 5.5)
+
+- Owner (Windows): Export pack failed with "Could not write C:\RG\Muzika\Ampsurd\Ampsurdamp files\_AMPSURD Packs\AMPSURD
+  Metal Pack\...\999. Artists' tone pick - Radovan Glovna (The Black Death Ensemble)-Active PUs.ampsurdpack" and asked for
+  the exact cause, long-path support, errors that say why, and a test.
+- Exact cause: the target is 249 characters (folder 158) - it fits Windows' classic limit (MAX_PATH 260 = at most 259
+  characters). exportPack wrote through juce::TemporaryFile(packFile), which creates "<name>_temp<hex of a random
+  int>.ampsurdpack" in the same folder: 249 + 5 + up to 8 = up to 262 characters, so FileOutputStream's CreateFile
+  (plain path) failed and os.openedOk() was false -> "Could not write <target>". Any target of 247-259 characters
+  failed this way (from 252 almost always); targets >= 260 failed anyway. The same pattern was in the amp builder
+  (AmpProfileFile::build); presets / tones / EQ presets wrote the plain path (fail from 260).
+- New plugin/SafeFile.{h,cpp} (juce_core only): writeSafely(target, writer, error, what) - the folder must exist; the
+  data goes into ".~ampsurd-<8 hex>.tmp" next to the target (same drive: a rename, the folder's permissions apply),
+  opened by its own stream (Windows: CreateFileW with the "\\?\" / "\\?\UNC\" long form, CREATE_NEW; macOS / Linux:
+  open O_EXCL), flushed to disk, then MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH) on the long forms / rename();
+  the temporary file is removed on any failure. explainWriteError(): path or name too long (206, 123 with a name > 255,
+  ENAMETOOLONG), folder missing (3 / ENOENT), in use (32, 33, or access denied while the file cannot be opened
+  exclusively), read-only file, a folder with that name, no permission (5 / 1314 / EACCES / EPERM - Controlled folder
+  access / macOS Privacy & Security hints), write-protected / read-only drive, drive full; otherwise the system's text
+  + code. Each message: cause, the path, what to do. Also existsLong / sizeLong / readLong / deleteLong /
+  createDirectoryLong.
+- Used by exportPack, the amp builder, savePreset (new optional error out-param; SAVE and SAVE AS show it), saveTone,
+  saveEqPreset (the EQ dialog shows it). Not changed: reading (captures / IRs / packs at > 259 characters still go
+  through JUCE's plain paths); no longPathAware manifest (it needs Windows' LongPathsEnabled and does nothing for the
+  plugin in a DAW).
+- Tests: recorder_test LONG PATHS (Linux ALL PASS): a pack at a 249-character path (the owner's shape) written and
+  readable, no temporary file left; a 451-character pack path written and replaced + a 444-character preset (folders
+  created with createDirectoryLong); missing folder / a 312-character name / (Windows) a file held open by another
+  writer give the right message; the code texts. ui_snapshot: TONES, EQ PRESETS, SAVE AS, AMP BUILDER CAPTURE CHECK
+  pass (the 4 known capture-dependent failures unchanged). Windows / macOS: CI.
+
+---
+
 ## 2026-12-12 — Website: contact form, AI prompt maker, 0.9.41 features, partner refund rule - Claude (Opus 5.5)
 
 - index.html: new Contact section (email, subject menu "I want to join the AMPSURD revolution" / "I have

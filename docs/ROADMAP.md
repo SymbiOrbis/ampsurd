@@ -84,6 +84,13 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k11. Long paths when saving (owner 2026-12-12) — IMPLEMENTED 2026-12-12, not released yet
+Export pack failed at a 249-character path (JUCE's TemporaryFile name next to it went over 259). All saves (pack,
+preset, tone, EQ preset, amp builder) go through SafeFile: a short temporary file next to the target, opened and
+moved with the Windows "\\?\" long form; failures explained. Possible later: a longPathAware manifest for the
+standalone app (only helps when Windows' LongPathsEnabled is on; plugins depend on the DAW's manifest) and long-path
+reading of captures / IRs (JUCE's FileInputStream uses the plain path).
+
 ## 3k10. CLIPS - a Clipchamp-like video timeline (owner 2026-12-10) — IMPLEMENTED 2026-12-10, released in 0.9.41, awaiting test
 Saved videos as clips in PICTURE / SOUND lanes: S split, move linked or alone, trim, delete, fades in 0.5 s steps
 (blend over the clip below), PLAY, UNDO, SAVE MP4, part of the project. Possible later: sound waveforms, a real

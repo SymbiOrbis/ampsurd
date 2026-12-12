@@ -955,8 +955,9 @@ void EqGraph::saveAsDialog()
         const int target = sp->slot;
         auto doSave = [sp, f, target] {
             if (sp == nullptr) return;
-            if (!sp->proc.saveEqPreset(target, f))
-                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Save EQ preset", "Could not write " + f.getFullPathName());
+            juce::String err;
+            if (!sp->proc.saveEqPreset(target, f, &err))
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Save EQ preset", err);
         };
         if (f.existsAsFile())
             juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Save EQ preset",
@@ -6003,12 +6004,7 @@ void HeaderBar::showPresetMenu()
 bool HeaderBar::saveAsFile(const juce::File& f, juce::String& error)
 {
     if (f.hasFileExtension(".ampsurdpack")) return proc.exportPack(f, error); // preset + NAMs + IRs + README
-    if (!proc.savePreset(f.hasFileExtension(".ampsurd") ? f : f.withFileExtension(".ampsurd")))
-    {
-        error = "The preset could not be saved.";
-        return false;
-    }
-    return true;
+    return proc.savePreset(f.hasFileExtension(".ampsurd") ? f : f.withFileExtension(".ampsurd"), &error);
 }
 
 void HeaderBar::exportPack()
@@ -6090,7 +6086,9 @@ void HeaderBar::save(bool saveAs)
     const auto current = proc.getCurrentPresetFile();
     if (!saveAs && current.existsAsFile())
     {
-        proc.savePreset(current);
+        juce::String err;
+        if (!proc.savePreset(current, &err))
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Save preset", err);
         refresh();
         return;
     }

@@ -3,11 +3,13 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <cerrno>
 #include <cmath>
 #include <iostream>
 
 #include "../plugin/PluginEditor.h"
 #include "../plugin/PluginProcessor.h"
+#include "../plugin/SafeFile.h"
 #include "../plugin/player/ScreenOverlay.h"
 #include "../plugin/player/PictureCheck.h"
 #include "../plugin/player/VideoSound.h"
@@ -1907,6 +1909,105 @@ int main()
         dir.deleteRecursively();
     }
 #endif
+
+    // LONG PATHS (owner 2026-12-12, Windows): "Export pack" failed for a 249-character pack path - JUCE's TemporaryFile put
+    // "<name>_temp<8 hex>.ampsurdpack" next to it (262 characters > Windows' 259). Saving now goes through a short
+    // temporary file and a long-path move, and failures say why.
+    {
+        namespace sf = ampsurd::files;
+        const auto lpBase = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_long_paths");
+        lpBase.deleteRecursively();
+        lpBase.createDirectory();
+        AmpsurdProcessor packProc; // a fresh rig: the pack holds the preset + README only
+        auto readZip = [](const juce::File& f, juce::StringArray& names) {
+            juce::MemoryBlock data;
+            if (!sf::readLong(f, data) || data.getSize() == 0) return false;
+            juce::MemoryInputStream stream(data, false);
+            juce::ZipFile z(stream);
+            for (int i = 0; i < z.getNumEntries(); ++i) names.add(z.getEntry(i)->filename);
+            return z.getNumEntries() > 0;
+        };
+        auto leftovers = [](const juce::File& dir) {
+            int n = 0;
+            for (const auto& e : juce::RangedDirectoryIterator(dir, false, "*", juce::File::findFiles))
+                n += e.getFile().getFileName().startsWith(".~ampsurd-") ? 1 : 0;
+            return n;
+        };
+        // 1) the owner's shape: a 158-character folder, a 249-character pack path
+        {
+            auto dir = lpBase;
+            while (dir.getFullPathName().length() < 150) dir = dir.getChildFile("AMPSURD Metal Pack");
+            dir = juce::File(dir.getFullPathName().substring(0, 158).trimEnd());
+            const bool made = dir.createDirectory().wasOk();
+            const juce::String ext = ".ampsurdpack";
+            const int nameLen = 249 - dir.getFullPathName().length() - 1 - ext.length();
+            const auto pack = dir.getChildFile(juce::String::repeatedString("p", nameLen) + ext);
+            juce::String err;
+            const bool ok = packProc.exportPack(pack, err);
+            juce::StringArray names;
+            const bool zipOk = ok && readZip(pack, names);
+            check(made && pack.getFullPathName().length() == 249 && ok && zipOk && names.size() == 2 && leftovers(dir) == 0,
+                  "LONG PATHS: a pack at a " + juce::String(pack.getFullPathName().length()) + "-character path (folder "
+                      + juce::String(dir.getFullPathName().length()) + ") is written, holds " + names.joinIntoString(" + ")
+                      + ", no temporary file left" + (err.isEmpty() ? juce::String() : " - " + err));
+        }
+        // 2) far beyond 260: folders of 300+ characters and a 120-character name (Windows: only with the long-path form)
+        {
+            auto dir = lpBase;
+            for (int i = 0; dir.getFullPathName().length() < 320; ++i)
+                dir = dir.getChildFile("A very long folder name for AMPSURD packs " + juce::String(i));
+            const bool made = sf::createDirectoryLong(dir) && sf::existsLong(dir);
+            const auto pack = dir.getChildFile(juce::String::repeatedString("Artists tone pick ", 6).trim() + ".ampsurdpack");
+            juce::String err;
+            const bool ok1 = packProc.exportPack(pack, err);
+            const auto size1 = sf::sizeLong(pack);
+            const bool ok2 = packProc.exportPack(pack, err); // over the existing file
+            juce::StringArray names;
+            const bool zipOk = ok2 && readZip(pack, names);
+            juce::String presetErr;
+            const auto preset = dir.getChildFile(juce::String::repeatedString("Preset ", 15).trim() + ".ampsurd");
+            const bool presetOk = packProc.savePreset(preset, &presetErr) && sf::sizeLong(preset) > 100;
+            check(made && ok1 && size1 > 0 && ok2 && zipOk && names.contains("README.txt") && presetOk,
+                  "LONG PATHS: a " + juce::String(pack.getFullPathName().length()) + "-character pack path written and replaced, a "
+                      + juce::String(preset.getFullPathName().length()) + "-character preset saved"
+                      + (err.isEmpty() ? juce::String() : " - " + err) + (presetErr.isEmpty() ? juce::String() : " - " + presetErr));
+            sf::deleteLong(pack);
+            sf::deleteLong(preset);
+            for (auto d = dir; d != lpBase && d.getFullPathName().length() > lpBase.getFullPathName().length(); d = d.getParentDirectory())
+                sf::deleteLong(d);
+        }
+        // 3) the messages: a missing folder, a name over 255 characters, in use (Windows), the code texts
+        {
+            juce::String e1, e2;
+            const bool missing = !packProc.exportPack(lpBase.getChildFile("not here").getChildFile("x.ampsurdpack"), e1)
+                                 && e1.contains("the folder does not exist") && e1.contains("not here");
+            const bool tooLong = !packProc.exportPack(lpBase.getChildFile(juce::String::repeatedString("n", 300) + ".ampsurdpack"), e2)
+                                 && e2.contains("too long") && e2.contains("255");
+            bool inUse = true;
+            juce::String e3;
+#if JUCE_WINDOWS
+            {
+                const auto busy = lpBase.getChildFile("busy.ampsurdpack");
+                busy.replaceWithText("old");
+                juce::FileOutputStream holder(busy); // JUCE opens it for writing, shared for reading only - like an app writing it
+                inUse = holder.openedOk() && !packProc.exportPack(busy, e3) && e3.contains("open in another program");
+            }
+            const int codeLong = 206, codeDenied = 5;
+#else
+            const int codeLong = ENAMETOOLONG, codeDenied = EACCES;
+#endif
+            const auto t1 = sf::explainWriteError(lpBase.getChildFile("x.ampsurdpack"), codeLong, "the pack");
+            const auto t2 = sf::explainWriteError(lpBase.getChildFile("x.ampsurdpack"), codeDenied, "the pack");
+            const bool texts = t1.startsWith("Could not save the pack: the path is too long")
+                               && (t2.contains("write in this folder") || t2.contains("permission"));
+            check(missing && tooLong && inUse && texts && leftovers(lpBase) == 0,
+                  "LONG PATHS: errors say why - \"" + e1.upToFirstOccurrenceOf("\n", false, false) + "\", \""
+                      + e2.upToFirstOccurrenceOf("\n", false, false) + "\""
+                      + (e3.isEmpty() ? juce::String() : ", \"" + e3.upToFirstOccurrenceOf("\n", false, false) + "\"")
+                      + ", no temporary file left");
+        }
+        lpBase.deleteRecursively();
+    }
 
     std::cout << (failures == 0 ? "\nALL PASS\n" : "\n" + juce::String(failures) + " FAILURE(S)\n");
     return failures == 0 ? 0 : 1;

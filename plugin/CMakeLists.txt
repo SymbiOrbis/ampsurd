@@ -39,6 +39,7 @@ juce_add_plugin(Ampsurd
 target_sources(Ampsurd PRIVATE
   PluginProcessor.cpp
   RigControl.cpp
+  SafeFile.cpp
   EventLog.cpp
   PluginEditor.cpp
   ui/Theme.cpp

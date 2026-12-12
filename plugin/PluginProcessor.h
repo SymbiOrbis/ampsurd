@@ -272,7 +272,7 @@ public:
     // --- presets: one preset = the complete rig ---
     juce::File getPresetFolder() const;
     juce::Array<juce::File> listPresets() const;
-    bool savePreset(const juce::File& file);
+    bool savePreset(const juce::File& file, juce::String* error = nullptr); // error: why it failed and what to do
     bool loadPreset(const juce::File& file);
     void loadInitPreset();
     juce::String getCurrentPresetName() const;
@@ -349,7 +349,7 @@ public:
     static juce::File getEqPresetFolder();
     static juce::Array<juce::File> listEqPresets();   // the user's, by name
     static juce::StringArray listFactoryEqPresets();  // names of the embedded ones
-    bool saveEqPreset(int target, const juce::File& file) const;
+    bool saveEqPreset(int target, const juce::File& file, juce::String* error = nullptr) const;
     bool loadEqPreset(int target, const juce::File& file);
     bool loadFactoryEqPreset(int target, const juce::String& name);
 

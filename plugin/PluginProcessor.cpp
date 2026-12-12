@@ -2,6 +2,7 @@
 
 #include "ampsurd/CabIrModel.h"
 #include "AmpProfileFile.h"
+#include "SafeFile.h"
 
 #include <limits>
 
@@ -2779,7 +2780,7 @@ juce::Array<juce::File> AmpsurdProcessor::listPresets() const
     return files;
 }
 
-bool AmpsurdProcessor::savePreset(const juce::File& fileIn)
+bool AmpsurdProcessor::savePreset(const juce::File& fileIn, juce::String* error)
 {
     auto file = fileIn.withFileExtension(".ampsurd");
     {
@@ -2789,9 +2790,12 @@ bool AmpsurdProcessor::savePreset(const juce::File& fileIn)
     }
     auto state = createStateTree();
     auto xml = state.createXml();
-    if (!xml) return false;
-    file.getParentDirectory().createDirectory();
-    return xml->writeTo(file);
+    if (!xml) { if (error != nullptr) *error = "The preset could not be made."; return false; }
+    ampsurd::files::createDirectoryLong(file.getParentDirectory());
+    juce::String err;
+    const bool ok = ampsurd::files::writeXmlSafely(file, *xml, err, "the preset");
+    if (!ok && error != nullptr) *error = err;
+    return ok;
 }
 
 bool AmpsurdProcessor::loadPreset(const juce::File& file)

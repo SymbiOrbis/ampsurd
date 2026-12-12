@@ -2,6 +2,7 @@
 // Everything here runs on the message thread, except the MIDI queue written by processBlock().
 
 #include "PluginProcessor.h"
+#include "SafeFile.h"
 
 #include <BinaryData.h>
 
@@ -270,7 +271,7 @@ juce::StringArray AmpsurdProcessor::listFactoryEqPresets()
     return names;
 }
 
-bool AmpsurdProcessor::saveEqPreset(int target, const juce::File& file) const
+bool AmpsurdProcessor::saveEqPreset(int target, const juce::File& file, juce::String* error) const
 {
     if (target < 0 || target >= kNumEqTargets) return false;
     auto value = [this](const juce::String& id) {
@@ -288,8 +289,11 @@ bool AmpsurdProcessor::saveEqPreset(int target, const juce::File& file) const
         e->setAttribute("gain", value(bandParamId(target, b, "gain")));
         e->setAttribute("q", value(bandParamId(target, b, "q")));
     }
-    file.getParentDirectory().createDirectory();
-    return xml.writeTo(file);
+    ampsurd::files::createDirectoryLong(file.getParentDirectory());
+    juce::String err;
+    const bool ok = ampsurd::files::writeXmlSafely(file, xml, err, "the EQ preset");
+    if (!ok && error != nullptr) *error = err;
+    return ok;
 }
 
 bool AmpsurdProcessor::applyEqPreset(int target, const juce::XmlElement& xml)
@@ -404,9 +408,8 @@ bool AmpsurdProcessor::saveTone(int slot, const juce::File& file, juce::String& 
                 e->setAttribute("id", rp->paramID.substring(prefix.length()));
                 e->setAttribute("value", rp->convertFrom0to1(rp->getValue()));
             }
-    file.getParentDirectory().createDirectory();
-    if (!xml.writeTo(file)) { error = "Could not write " + file.getFullPathName(); return false; }
-    return true;
+    ampsurd::files::createDirectoryLong(file.getParentDirectory());
+    return ampsurd::files::writeXmlSafely(file, xml, error, "the tone");
 }
 
 bool AmpsurdProcessor::loadTone(int slot, const juce::File& file, juce::String& error)
@@ -744,13 +747,8 @@ bool AmpsurdProcessor::exportPack(const juce::File& packFileIn, juce::String& er
     auto readmeBlock = juce::MemoryBlock(readme.toRawUTF8(), readme.getNumBytesAsUTF8());
     zip.addEntry(new juce::MemoryInputStream(readmeBlock, true), 9, "README.txt", juce::Time::getCurrentTime());
 
-    juce::TemporaryFile tmp(packFile);
-    {
-        juce::FileOutputStream os(tmp.getFile());
-        if (!os.openedOk() || !zip.writeToStream(os, nullptr)) { error = "Could not write " + packFile.getFullPathName(); return false; }
-    }
-    if (!tmp.overwriteTargetFileWithTemporary()) { error = "Could not write " + packFile.getFullPathName(); return false; }
-    return true;
+    // through a short temporary file + a long-path move (a 249-character pack path failed with JUCE's TemporaryFile)
+    return ampsurd::files::writeSafely(packFile, [&zip](juce::OutputStream& os) { return zip.writeToStream(os, nullptr); }, error, "the pack");
 }
 
 bool AmpsurdProcessor::importPack(const juce::File& packFile, juce::String& error)

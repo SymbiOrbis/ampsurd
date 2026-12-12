@@ -21,6 +21,14 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Windows: saving into a deep folder works again. Export pack (and saving a preset, a tone, an EQ preset or a built
+  AMPSURD amp) failed with "Could not write ..." when the path was about 247 characters or longer - the temporary
+  file AMPSURD wrote first got a longer name than Windows' classic 259-character limit. Now any length works (also
+  far beyond 260 characters).
+- When saving fails, the message says why - the folder does not exist, the path or a name is too long, the file is
+  open in another program, it is read-only, there is no permission (incl. Windows' Controlled folder access / macOS
+  privacy settings) or the drive is full - and what to do.
+
 ## AMPSURD 0.9.41 (beta)
 
 - Video window, new CLIPS tab (like Clipchamp): put your saved videos (or any video file) on a timeline with a
