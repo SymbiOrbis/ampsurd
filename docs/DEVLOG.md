@@ -6,6 +6,25 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-12 — Website: contact form, AI prompt maker, 0.9.41 features, partner refund rule - Claude (Opus 5.5)
+
+- index.html: new Contact section (email, subject menu "I want to join the AMPSURD revolution" / "I have
+  questions..." / "Other" + own subject, message pre-filled "Hi Rado, ... Regards,") sending through a new
+  contact.php on the Webglobe hosting (PHP mail() to contact@ampsurd.com, Reply-To = sender; no third-party service;
+  honeypot, 3 s time check, max 5 messages per hour per hashed address, header injection blocked).
+- index.html: "Ask an AI" prompt maker (question + optional system / standalone-or-plugin -> a copyable prompt telling
+  the AI to read ampsurd.com, faq.html, RELEASE_NOTES, Releases, README, Discussions, Issues and answer only from
+  them). Runs in the browser only.
+- index.html: 0.9.33-0.9.41 features added (video editor EDIT + CLIPS, PROJECTS, video punch-in, CAMERA 2, CAMERA
+  LOST + reconnect, keyframes, camera SIZE menu), "Newest version: 0.9.41" line, Contact in the nav and footer.
+- partners.html: everyone gets an affiliate link (50 %); 10,000+ followers get the pack free; everyone else buys it and
+  gets the full price refunded after the 3rd sale through their link.
+- Tested locally (php -S + fake sendmail, Playwright): validation, sending, no-JS redirect, rate limit, copy prompt,
+  390 px width without side scrolling. Not tested: mail() on Webglobe itself - send one test message after upload.
+- Owner to check: whether a Gumroad buyer keeps access to the pack after a refund.
+
+---
+
 ## 2026-12-10 — Release 0.9.41: CLIPS (a Clipchamp-like timeline) - Claude (Opus 5.5)
 
 - Owner (on 0.9.40): "Can I open a video recorded with the app and edit it?" then "please do that. also add editing
