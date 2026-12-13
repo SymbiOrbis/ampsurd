@@ -28,6 +28,13 @@ VIDEO in the player).
 - When saving fails, the message says why - the folder does not exist, the path or a name is too long, the file is
   open in another program, it is read-only, there is no permission (incl. Windows' Controlled folder access / macOS
   privacy settings) or the drive is full - and what to do.
+- Video window, SCREEN BOX: the box now sits on the camera picture itself. Resizing or maximising the window no longer
+  makes it bigger or smaller against the picture, and it can no longer be dragged over the black bars beside the
+  picture (the saved video has no bars, so a box there was moved and looked different). What you see is what is saved.
+- New BOX: S / M / L next to SWAP: the box at a quarter, a third or half of the camera picture's width (dragging its
+  corner still sets any size). Any time, also while recording.
+- EDIT tab: the picture now shows the screen box (and SWAP) where the saved video will have it, so you can check it
+  before SAVE MP4. A box moved or resized after a take applies to the whole take - SAVE MP4 again to get it.
 
 ## AMPSURD 0.9.41 (beta)
 

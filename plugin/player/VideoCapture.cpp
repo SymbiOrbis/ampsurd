@@ -16,8 +16,8 @@ namespace
 // output, so it only listens for those 3 s.
 struct PictureWatch final : juce::CameraDevice::Listener, private juce::Timer
 {
-    PictureWatch(juce::CameraDevice& d, std::function<void(const juce::String&)> report, juce::String cam)
-        : device(d), onFlat(std::move(report)), name(std::move(cam))
+    PictureWatch(juce::CameraDevice& d, std::function<void(const juce::String&)> report, juce::String cam, std::atomic<double>& aspectOut)
+        : device(d), onFlat(std::move(report)), name(std::move(cam)), aspect(aspectOut)
     {
         device.addListener(this);
         startTimer(3000);
@@ -27,6 +27,7 @@ struct PictureWatch final : juce::CameraDevice::Listener, private juce::Timer
     void imageReceived(const juce::Image& img) override
     {
         frames.fetch_add(1);
+        if (img.getWidth() > 0 && img.getHeight() > 0) aspect.store((double) img.getWidth() / img.getHeight());
         juce::Colour c;
         if (!ampsurd::video::isFlatPicture(img, c)) real = true;
         else flatArgb = c.getARGB();
@@ -48,6 +49,7 @@ private:
     juce::CameraDevice& device;
     std::function<void(const juce::String&)> onFlat;
     juce::String name;
+    std::atomic<double>& aspect;
     std::atomic<int> frames { 0 };
     std::atomic<bool> real { false };
     std::atomic<juce::uint32> flatArgb { 0 };
@@ -59,6 +61,7 @@ struct VideoCapture::Impl
 {
    #if JUCE_USE_CAMERA
     std::unique_ptr<juce::CameraDevice> device;
+    std::atomic<double> aspect { 0.0 }; // the picture's shape, from the first picture (PictureWatch)
     std::unique_ptr<PictureWatch> watch;
     juce::File file;
     juce::String name, inUse;
@@ -133,6 +136,15 @@ juce::StringArray VideoCapture::getSizeChoices() const
     return {};
 }
 
+double VideoCapture::getPictureAspect() const
+{
+   #if JUCE_USE_CAMERA
+    return impl != nullptr && impl->device != nullptr ? impl->aspect.load() : 0.0;
+   #else
+    return 0.0;
+   #endif
+}
+
 juce::String VideoCapture::getSizeInUse() const
 {
    #if JUCE_USE_CAMERA
@@ -145,6 +157,7 @@ juce::String VideoCapture::getSizeInUse() const
 void VideoCapture::closeImpl(Impl& im)
 {
    #if JUCE_USE_CAMERA
+    im.aspect = 0.0;
     im.watch.reset(); // before the camera it listens to
     im.device.reset();
    #else
@@ -171,7 +184,7 @@ std::unique_ptr<juce::Component> VideoCapture::createPreview()
         // the check listens only after the preview started the camera (JUCE wants the preview first)
         if (impl->watch == nullptr)
         {
-            impl->watch = std::make_unique<PictureWatch>(*impl->device, onError, impl->name);
+            impl->watch = std::make_unique<PictureWatch>(*impl->device, onError, impl->name, impl->aspect);
             impl->watch->onInfo = onInfo;
         }
         return view;

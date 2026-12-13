@@ -94,11 +94,16 @@ void ScreenBoxView::mouseDrag(const juce::MouseEvent& e)
     auto b = downBounds;
     if (resizing)
     {
-        // keeps the screen's proportions (16:9 for most screens); SWAP (the camera in the box): 16:9
-        const auto img = frameOnly ? juce::Image() : screen.latestFrame();
-        const double aspect = img.isValid() ? (double) img.getWidth() / juce::jmax(1, img.getHeight()) : 16.0 / 9.0;
-        const int w = juce::jlimit(90, juce::jmax(90, lim.getRight() - b.getX()), downBounds.getWidth() + d.x);
-        const int h = juce::jlimit(54, juce::jmax(54, lim.getBottom() - b.getY()), (int) std::lround((w - 4) / aspect) + 4);
+        // keeps the box's proportions (the screen's; SWAP: the camera's) and stays on the camera picture
+        double aspect = this->aspect ? this->aspect() : 0.0;
+        if (aspect <= 0.0)
+        {
+            const auto img = frameOnly ? juce::Image() : screen.latestFrame();
+            aspect = img.isValid() ? (double) img.getWidth() / juce::jmax(1, img.getHeight()) : 16.0 / 9.0;
+        }
+        int w = juce::jlimit(60, juce::jmax(60, lim.getRight() - b.getX()), downBounds.getWidth() + d.x);
+        int h = (int) std::lround(w / aspect);
+        if (b.getY() + h > lim.getBottom()) { h = juce::jmax(34, lim.getBottom() - b.getY()); w = (int) std::lround(h * aspect); }
         b.setSize(w, h);
     }
     else
@@ -132,8 +137,9 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
     setOpaque(true);
     {
         juce::PropertiesFile pf(settingsOptions());
-        const auto saved = juce::Rectangle<float>::fromString(pf.getValue("screenBoxRect"));
-        if (saved.getWidth() > 0.05f && saved.getHeight() > 0.05f) boxRect = saved;
+        // in parts of the camera picture since 2026-12-13 ("screenBoxRect" was in parts of the window's preview area)
+        const auto saved = juce::Rectangle<float>::fromString(pf.getValue("screenBoxPic"));
+        if (saved.getWidth() > 0.05f && saved.getWidth() <= 1.0f) boxRect = saved;
         inScreenRec = pf.getBoolValue("videoWindowInScreenRec", false);
     }
     addAndMakeVisible(inRecButton);
@@ -168,6 +174,14 @@ CameraView::CameraView(VideoCapture& c, ScreenCapture& sc, PlayerRecorder& p) : 
     swapButton.setWantsKeyboardFocus(false);
     swapButton.setTooltip("SWAP: the screen large and the camera in the box - or back. Any time, also while recording: the saved video follows");
     swapButton.onClick = [this] { setSwapped(!swapped); };
+    addAndMakeVisible(boxSizeBox);
+    boxSizeBox.addItem("BOX: S", 1);
+    boxSizeBox.addItem("BOX: M", 2);
+    boxSizeBox.addItem("BOX: L", 3);
+    boxSizeBox.setTooltip("The size of the box: S, M or L (a quarter, a third or half of the camera picture's width). "
+                          "Dragging the box's corner sets any other size. Any time, also while recording");
+    boxSizeBox.onChange = [this] { if (boxSizeBox.getSelectedId() > 0) setBoxSize(boxSizeBox.getSelectedId() - 1); };
+    showBoxSize();
 
     seekBar.setSliderStyle(juce::Slider::LinearHorizontal);
     seekBar.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
@@ -359,7 +373,7 @@ void CameraView::setTab(int t)
     clipsTab.setToggleState(tab == 2, juce::dontSendNotification);
     const bool rec = tab == 0;
     for (juce::Component* c : { (juce::Component*) &cameraBox, (juce::Component*) &sizeBox, (juce::Component*) &inRecButton, (juce::Component*) &screenBox,
-                                (juce::Component*) &boxButton, (juce::Component*) &swapButton, (juce::Component*) &seekBar,
+                                (juce::Component*) &boxButton, (juce::Component*) &swapButton, (juce::Component*) &boxSizeBox, (juce::Component*) &seekBar,
                                 (juce::Component*) &offsetSlider, (juce::Component*) &recButton, (juce::Component*) &armButtons[0],
                                 (juce::Component*) &armButtons[1], (juce::Component*) &listenButton, (juce::Component*) &playButton,
                                 (juce::Component*) &showButton, (juce::Component*) &soundBox, (juce::Component*) &watchBox })
@@ -473,14 +487,15 @@ void CameraView::setBoxShown(bool on)
     {
         boxView = std::make_unique<ScreenBoxView>(screen, swapped);
         boxView->onMoved = [this](bool finished) { boxMoved(finished); };
+        boxView->aspect = [this] { return boxAspect(); };
        #if JUCE_MAC
         // a small window of its own, above the camera preview (a native view)
         boxView->addToDesktop(juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses);
         boxView->setAlwaysOnTop(true);
-        boxView->limits = [this] { return localAreaToGlobal(previewArea); };
+        boxView->limits = [this] { return localAreaToGlobal(cameraPictureArea()); };
        #else
         addChildComponent(*boxView);
-        boxView->limits = [this] { return previewArea; };
+        boxView->limits = [this] { return cameraPictureArea(); };
        #endif
         placeBox();
         if (!inScreenRec) screen.excludeWindow(boxView.get());
@@ -540,26 +555,82 @@ void CameraView::rebuildBox()
     if (boxShown) { boxShown = false; setBoxShown(true); }
 }
 
+double CameraView::cameraAspect() const
+{
+    if (testPictureAspect > 0.0) return testPictureAspect;
+    const double a = camera.getPictureAspect();
+    if (a > 0.2 && a < 5.0) return a;
+    return previewArea.getHeight() > 0 ? (double) previewArea.getWidth() / previewArea.getHeight() : 16.0 / 9.0;
+}
+
+juce::Rectangle<int> CameraView::cameraPictureArea() const
+{
+    // the camera picture as the preview shows it: fitted into the preview area and centred (black bars beside it).
+    // The box lives on this picture (owner 2026-12-13): resizing the window never changes the box against the picture,
+    // and it cannot sit on the bars, which the saved video does not have.
+    if (previewArea.isEmpty()) return previewArea;
+    const double a = cameraAspect();
+    auto r = previewArea.toDouble();
+    if (r.getWidth() / r.getHeight() > a) r = r.withSizeKeepingCentre(r.getHeight() * a, r.getHeight());
+    else r = r.withSizeKeepingCentre(r.getWidth(), r.getWidth() / a);
+    return r.toNearestInt().getIntersection(previewArea);
+}
+
+double CameraView::boxAspect() const
+{
+    if (swapped) return cameraAspect(); // SWAP: the camera picture is in the box
+    const auto img = screen.latestFrame();
+    return img.isValid() ? (double) img.getWidth() / juce::jmax(1, img.getHeight()) : 16.0 / 9.0;
+}
+
 juce::Rectangle<int> CameraView::boxBoundsLocal() const
 {
-    // the box keeps its picture's shape whatever the window's shape (owner 2026-11-12: maximised, it went ultra wide):
-    // its width follows the preview, its height follows from the picture's proportions
-    const auto a = previewArea.toFloat();
-    const auto img = swapped ? juce::Image() : screen.latestFrame();
-    const double aspect = img.isValid() ? (double) img.getWidth() / juce::jmax(1, img.getHeight()) : 16.0 / 9.0;
+    // x, y, width in parts of the camera picture; the height follows from the box's shape; always inside the picture
+    const auto a = cameraPictureArea().toFloat();
+    if (a.isEmpty()) return {};
+    const double aspect = boxAspect();
     float w = boxRect.getWidth() * a.getWidth(), h = (float) (w / aspect);
     if (h > a.getHeight()) { h = a.getHeight(); w = (float) (h * aspect); }
     if (w > a.getWidth()) { w = a.getWidth(); h = (float) (w / aspect); }
     return juce::Rectangle<float>(a.getX() + boxRect.getX() * a.getWidth(), a.getY() + boxRect.getY() * a.getHeight(), w, h).toNearestInt()
-        .constrainedWithin(previewArea);
+        .constrainedWithin(a.toNearestInt());
 }
 
 juce::Rectangle<float> CameraView::normalisedBox() const
 {
-    const auto a = previewArea.toFloat();
+    const auto a = cameraPictureArea().toFloat();
     if (a.isEmpty()) return boxRect;
     const auto b = boxBoundsLocal().toFloat();
     return { (b.getX() - a.getX()) / a.getWidth(), (b.getY() - a.getY()) / a.getHeight(), b.getWidth() / a.getWidth(), b.getHeight() / a.getHeight() };
+}
+
+void CameraView::setBoxSize(int which)
+{
+    static const float widths[] = { 0.25f, 0.35f, 0.5f };
+    const float w = widths[juce::jlimit(0, 2, which)];
+    const auto a = cameraPictureArea().toFloat();
+    const double aspect = boxAspect();
+    const float hOld = a.isEmpty() ? boxRect.getHeight() : (float) (boxRect.getWidth() * a.getWidth() / aspect / a.getHeight());
+    const float hNew = a.isEmpty() ? w : (float) (w * a.getWidth() / aspect / a.getHeight());
+    // it grows / shrinks from the corner nearest to the picture's edge (a box in the lower right stays there)
+    float x = boxRect.getX(), y = boxRect.getY();
+    if (x + boxRect.getWidth() * 0.5f > 0.5f) x = x + boxRect.getWidth() - w;
+    if (y + hOld * 0.5f > 0.5f) y = y + hOld - hNew;
+    boxRect = { juce::jlimit(0.0f, juce::jmax(0.0f, 1.0f - w), x), juce::jlimit(0.0f, juce::jmax(0.0f, 1.0f - hNew), y), w, hNew };
+    placeBox();
+    if (swapped && preview != nullptr) preview->setBounds(boxBoundsLocal().reduced(2));
+    if (camera.isRecording()) pushKey();
+    boxSettled();
+}
+
+void CameraView::showBoxSize()
+{
+    static const float widths[] = { 0.25f, 0.35f, 0.5f };
+    int id = 0;
+    for (int i = 0; i < 3; ++i)
+        if (std::abs(boxRect.getWidth() - widths[i]) < 0.006f) id = i + 1;
+    if (id > 0) boxSizeBox.setSelectedId(id, juce::dontSendNotification);
+    else { boxSizeBox.setSelectedId(0, juce::dontSendNotification); boxSizeBox.setText("BOX: CUSTOM", juce::dontSendNotification); }
 }
 
 void CameraView::layoutPictures()
@@ -568,7 +639,7 @@ void CameraView::layoutPictures()
     if (swapped && screen.isOpen())
     {
         // SWAP: the screen fills the preview, the camera picture sits in the box (hidden with the box)
-        bigScreen.setBounds(previewArea);
+        bigScreen.setBounds(cameraPictureArea()); // the saved video's shape (the camera's), the screen fitted into it
         bigScreen.setVisible(show);
         bigScreen.toBack();
         if (preview != nullptr)
@@ -607,18 +678,22 @@ void CameraView::boxMoved(bool finished)
    #if JUCE_MAC
     b = getLocalArea(nullptr, b);
    #endif
-    const auto a = previewArea.toFloat();
+    const auto a = cameraPictureArea().toFloat();
+    if (a.isEmpty()) return;
     boxRect = { (b.getX() - a.getX()) / a.getWidth(), (b.getY() - a.getY()) / a.getHeight(), b.getWidth() / a.getWidth(), b.getHeight() / a.getHeight() };
     if (swapped && preview != nullptr) preview->setBounds(boxBoundsLocal().reduced(2)); // the camera picture moves with its box
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (camera.isRecording() && (finished || now - lastKeyMs > 100.0)) pushKey(); // moving while recording: ~10 steps a second
-    if (finished)
-    {
-        juce::PropertiesFile pf(settingsOptions());
-        pf.setValue("screenBoxRect", boxRect.toString());
-        pf.saveIfNeeded();
-        if (!camera.isRecording() && onBoxMovedAfterTake) onBoxMovedAfterTake(normalisedBox());
-    }
+    if (finished) boxSettled();
+}
+
+void CameraView::boxSettled()
+{
+    showBoxSize();
+    juce::PropertiesFile pf(settingsOptions());
+    pf.setValue("screenBoxPic", boxRect.toString());
+    pf.saveIfNeeded();
+    if (!camera.isRecording() && onBoxMovedAfterTake) onBoxMovedAfterTake(normalisedBox());
 }
 
 void CameraView::beginTakeKeys()
@@ -698,7 +773,8 @@ void CameraView::watchCamera()
 
 double CameraView::previewAspect() const
 {
-    return previewArea.getHeight() > 0 ? (double) previewArea.getWidth() / previewArea.getHeight() : 16.0 / 9.0;
+    const auto a = cameraPictureArea();
+    return a.getHeight() > 0 ? (double) a.getWidth() / a.getHeight() : 16.0 / 9.0;
 }
 
 void CameraView::listCameras()
@@ -890,11 +966,13 @@ void CameraView::resized()
     r.removeFromTop(6);
     auto scr = r.removeFromTop(26);
     scr.removeFromLeft(70);
-    screenBox.setBounds(scr.removeFromLeft(juce::jmin(320, juce::jmax(120, scr.getWidth() - 194))));
+    screenBox.setBounds(scr.removeFromLeft(juce::jmin(320, juce::jmax(120, scr.getWidth() - 194 - 114))));
     scr.removeFromLeft(8);
     boxButton.setBounds(scr.removeFromLeft(juce::jmin(110, scr.getWidth())));
     scr.removeFromLeft(6);
     swapButton.setBounds(scr.removeFromLeft(juce::jmin(64, scr.getWidth())));
+    scr.removeFromLeft(6);
+    boxSizeBox.setBounds(scr.removeFromLeft(juce::jmin(108, scr.getWidth())));
     r.removeFromBottom(34); // status line (2 lines: camera problems say what to check)
     auto bottom = r.removeFromBottom(26);
     bottom.removeFromLeft(110);
@@ -941,8 +1019,10 @@ void CameraView::resized()
         preview2->setBounds(preview2Area.withTrimmedTop(18));
     }
     if (preview2 != nullptr) preview2->setVisible(!preview2Area.isEmpty() && !playingBack);
-    const bool areaChanged = previewArea != r;
+    const double camAspect = cameraAspect();
+    const bool areaChanged = previewArea != r || std::abs(camAspect - shownCameraAspect) > 1.0e-3;
     previewArea = r;
+    shownCameraAspect = cameraAspect();
     layoutPictures();
     placeBox();
     if (areaChanged && camera.isRecording()) pushKey(); // maximised / resized during a take: the box as it is now
@@ -1071,6 +1151,7 @@ void CameraView::refresh()
     clipsTab.setEnabled(!camera.isRecording());
     if (tab == 2 && camera.isRecording()) setTab(0);
     watchCamera();
+    if (tab == 0 && std::abs(cameraAspect() - shownCameraAspect) > 1.0e-3) resized(); // the camera's shape became known / changed
     if (tab == 1 && editor != nullptr) editor->refresh();
     const juce::String recText = player.isCountingIn() ? "COUNT-IN " + juce::String(player.getCountInBeatsLeft())
                                : recording ? juce::String::charToString((juce::juce_wchar) 0x25A0) + " STOP"
@@ -1145,6 +1226,7 @@ void CameraView::refresh()
     applyScreenRecVisibility();
     boxButton.setEnabled(screen.isOpen());
     swapButton.setEnabled(screen.isOpen());
+    boxSizeBox.setEnabled(screen.isOpen());
     // the bar under the video: the chosen video's length (loaded in the background when stopped)
     if (!recording && !playingBack)
     {

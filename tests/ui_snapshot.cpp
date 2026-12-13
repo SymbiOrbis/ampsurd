@@ -2413,6 +2413,43 @@ int main(int argc, char** argv)
             }
             std::cout << (sw ? "[PASS] " : "[FAIL] ") << "SCREEN SWAP: the screen large with the camera's box over it, SWAP again: back\n";
         }
+        // the box lives on the camera picture (owner 2026-12-13): a 4:3 camera in a wide window has black bars - the box
+        // stays off them; resizing the window keeps the box's place and size against the picture; S / M / L sizes
+        {
+            view.setPictureAspectForTest(4.0 / 3.0);
+            auto* box = findBox();
+            const auto pic = view.cameraPictureArea();
+            bool inPic = box != nullptr && pic.getWidth() < pic.getHeight() * 1.34 && pic.getWidth() > pic.getHeight() * 1.32
+                         && pic.contains(view.screenBoxBounds()) && box->limits && box->limits() == pic;
+            auto rel = [&] {
+                const auto p = view.cameraPictureArea().toFloat();
+                const auto b = view.screenBoxBounds().toFloat();
+                return juce::Rectangle<float>((b.getX() - p.getX()) / p.getWidth(), (b.getY() - p.getY()) / p.getHeight(), b.getWidth() / p.getWidth(),
+                                              b.getHeight() / p.getHeight());
+            };
+            const auto before = rel();
+            view.setSize(1100, 900); // the window made bigger / wider
+            const auto after = rel();
+            const bool kept = std::abs(before.getX() - after.getX()) < 0.01f && std::abs(before.getY() - after.getY()) < 0.01f
+                              && std::abs(before.getWidth() - after.getWidth()) < 0.01f && std::abs(before.getHeight() - after.getHeight()) < 0.01f;
+            bool sizes = true;
+            const float want[] = { 0.25f, 0.35f, 0.5f };
+            for (int i : { 2, 0, 1 })
+            {
+                view.setBoxSize(i);
+                const auto r = rel();
+                sizes = sizes && std::abs(r.getWidth() - want[i]) < 0.01f && r.getRight() <= 1.001f && r.getBottom() <= 1.001f
+                        && view.cameraPictureArea().contains(view.screenBoxBounds());
+                if (i == 2) sizes = sizes && r.getRight() > 0.99f; // a box in the lower right grows from its corner, still there
+            }
+            if (box != nullptr) box->setVisible(true);
+            save(view, out.getChildFile("20d_camera_box_on_picture.png"));
+            view.setSize(600, 646);
+            view.setPictureAspectForTest(0.0);
+            std::cout << ((inPic && kept && sizes) ? "[PASS] " : "[FAIL] ") << "SCREEN BOX ON THE PICTURE: inside the 4:3 picture, not on its bars "
+                      << inPic << ", same place / size after the window grew " << kept << " (" << before.toString() << " -> " << after.toString()
+                      << "), S / M / L = 25 / 35 / 50 % " << sizes << "\n";
+        }
         screens->setSelectedId(1, juce::sendNotificationSync); // not remembered for the next tests
         view.setLookAndFeel(nullptr);
         ::setenv("AMPSURD_FAKE_SCREEN", "0", 1);

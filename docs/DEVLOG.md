@@ -6,6 +6,23 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-13 — SCREEN BOX on the camera picture - Claude (Opus 5.5)
+
+- Owner: the screen box was far too big in a saved video; in the camera window he had moved it into the corner (partly
+  over the black bar beside his 4:3 LifeCam picture) and EDIT showed no box. Approved the fix (4 points).
+- Cause: the box was stored in parts of the window's preview area (bars included). A resized / maximised window or a
+  narrower camera picture made it bigger against the picture; a box on the bars was pushed into the picture when
+  saving; EDIT drew only the camera file.
+- VideoCapture::getPictureAspect() (Windows: the size in use; macOS: the first picture of PictureWatch). CameraView:
+  cameraPictureArea() (camera shape fitted in the preview); boxRect = x, y, width in parts of the camera picture (height
+  from the box's shape), kept inside it (also the drag limits); keys get the picture's aspect, so boxInPicture maps 1:1;
+  SWAP's large screen fitted into the camera's shape like the saved video; BOX: S / M / L combo (25 / 35 / 50 %, grows
+  from the corner nearest the edge, CUSTOM after a drag); setting screenBoxPic (the old screenBoxRect is ignored).
+  VideoEditor: a second StillFrames for the screen recording; stopped, the picture shows the box / SWAP as saved.
+- Tests: ui_snapshot SCREEN BOX ON THE PICTURE (4:3 picture in a wide window: box inside, limits = the picture, same
+  place / size after the window grew, S / M / L). Not tested: real cameras / screens, the EDIT box (needs Windows /
+  macOS video decoding).
+
 ## 2026-12-12 — Long paths when saving (Export pack failed on Windows) - Claude (Opus 5.5)
 
 - Owner (Windows): Export pack failed with "Could not write C:\RG\Muzika\Ampsurd\Ampsurdamp files\_AMPSURD Packs\AMPSURD

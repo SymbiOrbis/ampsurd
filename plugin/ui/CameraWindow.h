@@ -32,7 +32,8 @@ public:
     ScreenBoxView(ScreenCapture&, bool frameOnly = false);
     ~ScreenBoxView() override { stopTimer(); }
     std::function<void(bool finished)> onMoved;   // while dragging (false) and at the end (true)
-    std::function<juce::Rectangle<int>()> limits; // where it may be: the preview area, in its own parent's / the screen's coordinates
+    std::function<juce::Rectangle<int>()> limits; // where it may be: the camera picture, in its own parent's / the screen's coordinates
+    std::function<double()> aspect;               // the box's shape while resizing (the screen's, or the camera's with SWAP)
     bool isFrameOnly() const { return frameOnly; }
     void paint(juce::Graphics&) override;
     void mouseMove(const juce::MouseEvent&) override;
@@ -74,7 +75,14 @@ public:
     void beginTakeKeys();
     struct TimedKey { juce::int64 epochMs; ampsurd::screen::BoxKey key; };
     std::vector<TimedKey> takeKeys() const { return liveKeys; }
+    // the shape (width / height) of the area the box's rectangles refer to: the camera picture as shown in the window
+    // (owner 2026-12-13; before: the whole preview area, black bars included)
     double previewAspect() const;
+    // tests / Linux (no camera): the camera picture's shape to assume (0 = ask the camera)
+    void setPictureAspectForTest(double a) { testPictureAspect = a; resized(); }
+    juce::Rectangle<int> cameraPictureArea() const;   // the camera picture inside the preview (fitted, centred)
+    juce::Rectangle<int> screenBoxBounds() const { return boxBoundsLocal(); }
+    void setBoxSize(int which);                       // SIZE S / M / L of the box: 0, 1, 2 (25 / 35 / 50 % of the picture's width)
     std::function<void(juce::Rectangle<float>)> onBoxMovedAfterTake; // the box moved while not recording
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -133,10 +141,17 @@ private:
     void setSwapped(bool on);          // SWAP: the screen large, the camera in the box
     void rebuildBox();                 // the box again (its kind follows SWAP)
     void layoutPictures();             // camera / screen / box / playback: where and whether shown
-    void placeBox();                   // the box where boxRect says (in the preview area)
+    void placeBox();                   // the box where boxRect says (on the camera picture)
     juce::Rectangle<int> boxBoundsLocal() const; // the box in this view's coordinates (keeps the picture's shape)
-    juce::Rectangle<float> normalisedBox() const; // that, as parts of the preview area (for the saved video)
+    juce::Rectangle<float> normalisedBox() const; // that, as parts of the camera picture (for the saved video)
     void boxMoved(bool finished);
+    void boxSettled();                 // the box was moved / resized: remembered, and a finished take gets it too
+    double cameraAspect() const;       // the camera picture's shape (the preview area's when not known)
+    double boxAspect() const;          // the box's shape: the screen's, or (SWAP) the camera's
+    void showBoxSize();                // the SIZE box shows S / M / L, or CUSTOM after a drag
+    double shownCameraAspect = 0.0;    // what the layout used (a new value from the camera moves the box)
+    double testPictureAspect = 0.0;
+    juce::ComboBox boxSizeBox;         // 1 S, 2 M, 3 L
     void pushKey();                    // while recording: the box's state now
     ScreenCapture& screen;
     juce::ComboBox screenBox;
@@ -144,7 +159,8 @@ private:
     std::unique_ptr<ScreenBoxView> boxView;
     ScreenPictureView bigScreen { screen };
     bool swapped = false;
-    juce::Rectangle<float> boxRect { 0.63f, 0.66f, 0.34f, 0.29f }; // in the preview area, 0..1
+    // x, y, width in parts of the camera picture (0..1); the height follows from the box's shape
+    juce::Rectangle<float> boxRect { 0.63f, 0.61f, 0.35f, 0.35f };
     bool boxShown = false;
     juce::Rectangle<int> previewArea;
     std::vector<TimedKey> liveKeys;

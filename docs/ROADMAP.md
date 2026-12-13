@@ -84,6 +84,13 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k12. SCREEN BOX on the camera picture (owner 2026-12-13) — IMPLEMENTED 2026-12-13, not released yet
+The box was too big in a saved video: its size was a share of the window's preview area (black bars included), so a
+resized window or a 4:3 camera in a wide window changed it against the picture, and a box on the bars was moved into
+the picture when saving. Now: the box in parts of the camera picture (its shape from the camera: Windows the size in
+use, macOS the first picture), kept on the picture, BOX: S / M / L (25 / 35 / 50 %), SWAP's large screen fitted into the
+camera's shape (as saved), the box drawn in the EDIT picture. Possible later: the box also while EDIT plays.
+
 ## 3k11. Long paths when saving (owner 2026-12-12) — IMPLEMENTED 2026-12-12, not released yet
 Export pack failed at a 249-character path (JUCE's TemporaryFile name next to it went over 259). All saves (pack,
 preset, tone, EQ preset, amp builder) go through SafeFile: a short temporary file next to the target, opened and

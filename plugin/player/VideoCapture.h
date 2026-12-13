@@ -64,6 +64,9 @@ public:
     // the sizes the open camera offers (largest first; empty = only AUTO), and the one in use ("" = not known)
     juce::StringArray getSizeChoices() const;
     juce::String getSizeInUse() const;
+    // the camera picture's shape (width / height) once known, else 0 (owner 2026-12-13: the SCREEN BOX is placed on
+    // the camera picture itself, not on the window around it)
+    double getPictureAspect() const;
 
     std::function<void(const juce::String&)> onError; // shown to the user (any thread)
     std::function<void(const juce::String&)> onInfo;  // for the log: devices, formats, what was chosen, codes (any thread)

@@ -2,7 +2,8 @@
 
 // The VIDEO EDITOR (owner 2026-12-05): the camera window's EDIT tab. Everything with buttons (keys are optional):
 //   - the picture at the playhead, as the saved video will show it (cuts black / marked, other pictures shown);
-//     while it plays, the camera window's video player covers the picture area
+//     while it plays, the camera window's video player covers the picture area. Stopped, the SCREEN BOX (or SWAP) is
+//     drawn into it where the saved video will have it (owner 2026-12-13)
 //   - a timeline of the whole take (pictures, cuts, other pictures, the marked part, the playhead): click = go there,
 //     drag = mark a part, click a cut / a blue picture block = select it
 //   - |<  -5 s  < FRAME  PLAY  FRAME >  +5 s  >|
@@ -88,6 +89,16 @@ private:
     juce::File stillFile;
     double stillT = -1.0;
     juce::String stillName;
+    // the take's screen recording at the playhead (SCREEN BOX / SWAP), drawn over / under the camera picture
+    StillFrames screenStills;
+    juce::Image screenStill;
+    juce::File screenStillFile;
+    juce::Rectangle<int> lastBoxDrawn; // tests: where the box was drawn last (empty = none)
+public:
+    juce::Rectangle<int> boxDrawnForTest() const { return lastBoxDrawn; }
+    juce::Rectangle<int> pictureDrawnForTest() const { return lastPictureDrawn; }
+private:
+    juce::Rectangle<int> lastPictureDrawn;
     juce::Rectangle<int> picture, infoArea, guideArea, statusArea;
     double pos = 0.0;
     double markFrom = -1.0, markTo = -1.0;

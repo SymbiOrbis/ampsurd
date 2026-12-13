@@ -1214,6 +1214,13 @@ juce::StringArray VideoCapture::getSizeChoices() const
     return {};
 }
 
+double VideoCapture::getPictureAspect() const
+{
+    int w = 0, h = 0;
+    parseSize(getSizeInUse(), w, h); // "1280x720 30 fps" (Media Foundation) / "1280x720" (DirectShow)
+    return w > 0 && h > 0 ? (double) w / h : 0.0;
+}
+
 juce::String VideoCapture::getSizeInUse() const
 {
     if (impl->mf != nullptr) return impl->mf->sizeInUse();

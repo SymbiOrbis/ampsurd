@@ -1,6 +1,7 @@
 #include "VideoEditor.h"
 
 #include "Theme.h"
+#include "../player/ScreenOverlay.h"
 
 #include <algorithm>
 #include <cmath>
@@ -353,6 +354,11 @@ VideoEditor::VideoEditor(PlayerRecorder& p) : player(p)
         stillT = t;
         repaint(picture);
     };
+    screenStills.onReady = [this](const juce::Image& img, const juce::File& f, double) {
+        screenStill = img;
+        screenStillFile = f;
+        repaint(picture);
+    };
     auto tip = [](juce::Button& b, const char* t) { b.setTooltip(t); b.setWantsKeyboardFocus(false); };
     auto add = [this](juce::Component& c) { addAndMakeVisible(c); };
 
@@ -513,6 +519,12 @@ void VideoEditor::requestStill()
     const double local = juce::jmax(0.0, pos - start);
     const float scale = juce::jmax(1.0f, (float) juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale);
     stills.request(f, local, juce::jmin(1920, (int) (picture.getWidth() * scale)), juce::jmin(1080, (int) (picture.getHeight() * scale)));
+    // the screen recording at that moment (for the box / SWAP)
+    const auto& ov = player.getTakeScreen();
+    const auto key = ampsurd::screen::boxAt(ov.keys, pos);
+    if (ov.file.existsAsFile() && (key.visible || key.swapped) && pos >= ov.offsetSeconds)
+        screenStills.request(ov.file, pos - ov.offsetSeconds, juce::jmin(1920, (int) (picture.getWidth() * scale)),
+                             juce::jmin(1080, (int) (picture.getHeight() * scale)));
     repaint(picture);
 }
 
@@ -838,6 +850,7 @@ void VideoEditor::refresh()
     for (const auto& c : player.getVideoCuts()) key << c.from << ',' << c.to << (c.withSound ? 's' : 'p') << ';';
     for (const auto& u : player.getVideoUses()) key << u.from << ',' << u.to << ',' << u.angle << ';';
     for (const auto& a : player.getVideoAngles()) key << a.start << a.name << ';';
+    for (const auto& k : player.getTakeScreen().keys) key << k.t << (k.visible ? 'v' : 'h') << (k.swapped ? 's' : 'n') << k.rect.toString() << ';';
     if (key != editKey)
     {
         const bool takeChanged = editKey.upToFirstOccurrenceOf("#", false, false) != key.upToFirstOccurrenceOf("#", false, false);
@@ -918,10 +931,47 @@ void VideoEditor::paint(juce::Graphics& g)
         const auto& cuts = player.getVideoCuts();
         const int ci = has ? ampsurd::video::cutAt(cuts, pos) : -1;
         const bool black = ci >= 0 && !cuts[(size_t) ci].withSound;
+        lastBoxDrawn = {};
+        lastPictureDrawn = {};
         if (has && still.isValid() && !black)
         {
             g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
-            g.drawImageWithin(still, picture.getX(), picture.getY(), picture.getWidth(), picture.getHeight(), juce::RectanglePlacement::centred);
+            // the camera picture as in the saved video, with the SCREEN BOX / SWAP where the saved video has them
+            const auto pic = juce::RectanglePlacement(juce::RectanglePlacement::centred)
+                                 .appliedTo(still.getBounds().toDouble(), picture.toDouble()).toNearestInt();
+            lastPictureDrawn = pic;
+            const auto& ov = player.getTakeScreen();
+            const auto key = ampsurd::screen::boxAt(ov.keys, pos);
+            const bool screenThere = ov.file.existsAsFile() && pos >= ov.offsetSeconds;
+            const auto box = screenThere && key.visible
+                                 ? ampsurd::screen::boxInPicture(key.rect, key.aspect > 0.0 ? key.aspect : ov.previewAspect, pic.getWidth(), pic.getHeight())
+                                       + pic.getPosition()
+                                 : juce::Rectangle<int>();
+            auto drawIn = [&g](const juce::Image& img, juce::Rectangle<int> area) {
+                if (img.isValid() && !area.isEmpty())
+                    g.drawImageWithin(img, area.getX(), area.getY(), area.getWidth(), area.getHeight(), juce::RectanglePlacement::centred);
+            };
+            auto drawBox = [&](const juce::Image& inside) {
+                if (box.isEmpty()) return;
+                g.setColour(juce::Colour(0xffd6d6d6));
+                g.fillRect(box);
+                g.setColour(juce::Colours::black);
+                g.fillRect(box.reduced(2));
+                drawIn(inside, box.reduced(2));
+                lastBoxDrawn = box;
+            };
+            if (screenThere && key.swapped)
+            {
+                g.setColour(juce::Colours::black);
+                g.fillRect(pic);
+                drawIn(screenStill, pic); // the screen large (fitted into the camera's shape), the camera in the box
+                drawBox(still);
+            }
+            else
+            {
+                g.drawImageWithin(still, picture.getX(), picture.getY(), picture.getWidth(), picture.getHeight(), juce::RectanglePlacement::centred);
+                drawBox(screenStill);
+            }
         }
         g.setFont(Fonts::get().regular(13.0f));
         g.setColour(textDim);
