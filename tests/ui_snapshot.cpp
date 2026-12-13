@@ -2433,14 +2433,17 @@ int main(int argc, char** argv)
             const bool kept = std::abs(before.getX() - after.getX()) < 0.01f && std::abs(before.getY() - after.getY()) < 0.01f
                               && std::abs(before.getWidth() - after.getWidth()) < 0.01f && std::abs(before.getHeight() - after.getHeight()) < 0.01f;
             bool sizes = true;
+            juce::String sizeText;
             const float want[] = { 0.25f, 0.35f, 0.5f };
             for (int i : { 2, 0, 1 })
             {
+                const float rightBefore = rel().getRight();
                 view.setBoxSize(i);
                 const auto r = rel();
+                sizeText << " " << r.getWidth() << "/" << r.getRight();
                 sizes = sizes && std::abs(r.getWidth() - want[i]) < 0.01f && r.getRight() <= 1.001f && r.getBottom() <= 1.001f
-                        && view.cameraPictureArea().contains(view.screenBoxBounds());
-                if (i == 2) sizes = sizes && r.getRight() > 0.99f; // a box in the lower right grows from its corner, still there
+                        && view.cameraPictureArea().contains(view.screenBoxBounds())
+                        && std::abs(r.getRight() - rightBefore) < 0.01f; // a box in the lower right grows / shrinks from its corner
             }
             if (box != nullptr) box->setVisible(true);
             save(view, out.getChildFile("20d_camera_box_on_picture.png"));
@@ -2448,7 +2451,7 @@ int main(int argc, char** argv)
             view.setPictureAspectForTest(0.0);
             std::cout << ((inPic && kept && sizes) ? "[PASS] " : "[FAIL] ") << "SCREEN BOX ON THE PICTURE: inside the 4:3 picture, not on its bars "
                       << inPic << ", same place / size after the window grew " << kept << " (" << before.toString() << " -> " << after.toString()
-                      << "), S / M / L = 25 / 35 / 50 % " << sizes << "\n";
+                      << "), S / M / L = 25 / 35 / 50 % " << sizes << sizeText << "\n";
         }
         screens->setSelectedId(1, juce::sendNotificationSync); // not remembered for the next tests
         view.setLookAndFeel(nullptr);
