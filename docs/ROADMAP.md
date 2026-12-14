@@ -84,10 +84,11 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
-## 3k14. DRUMS track (owner 2026-12-14) — APPROVED, next
+## 3k14. DRUMS track (owner 2026-12-14) — IMPLEMENTED 2026-12-14, not released yet
 A drum track with a step grid (kick, snare, hi-hats, toms, crash, ride; 16 steps a bar, soft / accent), patterns of
 1-4 bars placed bar by bar, tempo / beats shared with the metronome, sounds synthesised by AMPSURD (own WAV samples
-later), IN SAVED FILES like the click, saved with the project, a few factory grooves. Later: MIDI export / e-drum input.
+later), IN SAVED FILES like the click, saved with the project, 12 factory grooves. Later: own WAV samples per drum, MIDI
+export / e-drum input, triplet grids.
 
 ## 3k13. CLICK track (owner 2026-12-14) — IMPLEMENTED, released in 0.9.42
 A thin lane above BACKING with the metronome's bars / beats; IN SAVED FILES / NOT IN FILES (SAVE AS audio + video;

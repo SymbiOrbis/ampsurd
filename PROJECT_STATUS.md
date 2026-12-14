@@ -70,6 +70,8 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.41 released 2026-12-10:** video window CLIPS tab (Clipchamp-like timeline: S split, move picture + sound together or alone, trim, fades in 0.5 s steps, SAVE MP4 as a new file); saved videos (also of older takes) open there. Windows files to be signed by the owner.
 
+**Not released yet (2026-12-14):** DRUMS track + drum editor (8 patterns of 1-4 bars, step grid with 8 synthesised drums, 12 factory grooves, swing, song bars; in saved files or not; undo; projects). Not heard on Windows / Mac yet.
+
 **Public beta v0.9.42 released 2026-12-14:** CLICK track above BACKING (the click in saved files or not); SCREEN BOX on the camera picture (same size whatever the window, not on the black bars, BOX: S / M / L, shown in EDIT); long paths when saving (Windows). Not tested with a real camera / screen. Windows files to be signed by the owner.
 
 

@@ -9,6 +9,7 @@
 #include "../PluginProcessor.h"
 #include "../player/VideoCapture.h"
 #include "CameraWindow.h"
+#include "DrumEditor.h"
 #include "Theme.h"
 #include "VideoThumbs.h"
 
@@ -676,6 +677,10 @@ public:
     // whether the click is part of saved files (SAVE AS, videos)
     std::function<void(bool)> onClickInFiles;
     juce::Rectangle<int> clickLane() const;
+    // DRUMS track (owner 2026-12-14): the bars with the pattern each one plays; EDIT DRUMS / a click on the lane opens
+    // the drum editor (at that bar's pattern; -1 = no bar)
+    std::function<void(int bar)> onEditDrums;
+    juce::Rectangle<int> drumsLane() const;
     juce::TextButton& getClickFilesButton() { return clickFiles; }
     // VIDEO lane (owner 2026-12-04): shown under the tracks when the take has a video. Drag across it = choose a part
     // to cut (picture + sound, or picture only); drag a cut's edges; right-click a cut = remove / change it.
@@ -730,7 +735,9 @@ private:
     std::array<juce::Slider, kTracks> pans; // PAN of each recording track (knob in its strip)
     juce::Slider backPan;                   // the backing's balance
     juce::TextButton clickFiles { "NOT IN FILES" }; // the CLICK track: part of saved files or not
-    static constexpr int kClickLaneH = 22;
+    static constexpr int kClickLaneH = 15, kDrumsLaneH = 15; // thin: the audio tracks keep their room
+    juce::TextButton drumsEdit { "EDIT DRUMS" };
+    juce::String drumsShown;           // what the DRUMS lane shows (repaint when it changes)
     double clickShown = -2.0;
     juce::Rectangle<int> audioLanesArea() const; // under the ruler and the CLICK lane: BACKING, the tracks
     std::array<ArmButton, kTracks> arms;
@@ -859,6 +866,8 @@ private:
     ScreenCapture screenCap; // SCREEN BOX: the screen recorded with a video take
     juce::String screenProblem; // why the last video take has no screen (shown when it is saved)
     std::unique_ptr<CameraWindow> cameraWindow;
+    std::unique_ptr<DrumWindow> drumWindow; // DRUMS (owner 2026-12-14)
+    void openDrums(int bar);
     bool videoRecording = false;
     // saving a video take: the sound is mixed first (videoMixing: the take must stay as it is), then the MP4 is made
     // in the background - a new video take may start meanwhile (owner 2026-11-14: after a 24-minute take REC did

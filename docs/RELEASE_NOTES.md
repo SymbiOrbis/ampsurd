@@ -21,6 +21,16 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Player: a DRUMS track (above BACKING) - build a drum rhythm yourself. EDIT DRUMS (or a click on the track) opens
+  the drum editor: up to 8 patterns (A-H) of 1-4 bars, a step grid with KICK, SNARE, HI-HAT, OPEN HAT, two TOMs,
+  CRASH and RIDE (16 steps a bar in 4/4). Click a step = NORMAL, again = ACCENT, again = off; right-click = SOFT; drag
+  to paint. 12 factory GROOVES to start from (rock, half-time, metal double kick, gallop, blast beat, punk, shuffle,
+  funk...), SWING (16ths or 8ths), VOL. SONG: a box per bar says which pattern plays there (+ 4 BARS, FILL TO SONG
+  END). Tempo and beats per bar come from the metronome row. The sounds are made by AMPSURD itself.
+- The drums play with the song (also while recording) but are never recorded into your guitar track. IN SAVED FILES
+  (on by default): SAVE AS and saved videos contain them. BOUNCE never takes them (they stay their own track). Every
+  drum edit can be undone (Ctrl+Z), and the drums are part of the project (PROJECTS).
+
 ## AMPSURD 0.9.42 (beta)
 
 - Windows: saving into a deep folder works again. Export pack (and saving a preset, a tone, an EQ preset or a built

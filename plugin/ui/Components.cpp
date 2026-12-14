@@ -2364,6 +2364,10 @@ Timeline::Timeline(PlayerRecorder& p) : player(p)
         repaint();
     };
     addAndMakeVisible(clickFiles);
+    drumsEdit.setWantsKeyboardFocus(false);
+    drumsEdit.setTooltip("DRUMS: build a drum rhythm - patterns on a step grid, played with the song (tempo and beats from the metronome row)");
+    drumsEdit.onClick = [this] { if (onEditDrums) onEditDrums(-1); };
+    addAndMakeVisible(drumsEdit);
 
     delBacking.setTooltip("Delete the backing track - asks first (Ctrl+Z brings it back)");
     delBacking.onClick = [this] { askDelete(0); };
@@ -2443,6 +2447,13 @@ void Timeline::refreshDeleteBoxes(bool recording)
         clickFiles.setToggleState(player.isClickInFiles(), juce::dontSendNotification);
         clickFiles.setButtonText(player.isClickInFiles() ? "IN SAVED FILES" : "NOT IN FILES");
     }
+    {
+        const auto& d = player.getDrums();
+        juce::String now;
+        for (auto x : d.bars) now << x << ",";
+        now << d.lastSoundingBar();
+        if (now != drumsShown) { drumsShown = now; repaint(); }
+    }
     // the CLICK lane follows the metronome (on / off, tempo, beats per bar)
     const double clickNow = player.isMetronomeOn() ? player.getClickBpm() * 100.0 + player.getClickBeats() : -1.0;
     if (!juce::exactlyEqual(clickNow, clickShown)) { clickShown = clickNow; repaint(); }
@@ -2459,7 +2470,9 @@ void Timeline::resized()
     backPan.setBounds(stripCell(0, 2));
     {
         const auto cl = clickLane();
-        clickFiles.setBounds(juce::Rectangle<int>(94, cl.getY(), 120, cl.getHeight()).reduced(0, 1));
+        clickFiles.setBounds(juce::Rectangle<int>(94, cl.getY(), 120, cl.getHeight()));
+        const auto dl = drumsLane();
+        drumsEdit.setBounds(juce::Rectangle<int>(94, dl.getY(), 120, dl.getHeight()));
     }
     for (int t = 0; t < kTracks; ++t)
     {
@@ -2494,31 +2507,36 @@ void Timeline::updateScrollBar()
     scroll.setCurrentRange(viewStart, span, juce::dontSendNotification);
 }
 
-// CLICK (thin), then BACKING, GUITAR (PLAYER 1), INPUT 2 (PLAYER 2): three lanes of the same height (each has its
+// CLICK and DRUMS (thin), then BACKING, GUITAR (PLAYER 1), INPUT 2 (PLAYER 2): three lanes of the same height (each has its
 // strip of knobs); the VIDEO lane (thinner) under them when the take has a video
 juce::Rectangle<int> Timeline::clickLane() const
 {
     return laneArea().withTrimmedTop(18).removeFromTop(kClickLaneH);
 }
 
+juce::Rectangle<int> Timeline::drumsLane() const
+{
+    return laneArea().withTrimmedTop(18 + kClickLaneH + 2).removeFromTop(kDrumsLaneH);
+}
+
 juce::Rectangle<int> Timeline::audioLanesArea() const
 {
-    return laneArea().withTrimmedTop(18 + kClickLaneH + 4).withTrimmedBottom(videoLaneShown ? kVideoLaneH + 4 : 0);
+    return laneArea().withTrimmedTop(18 + kClickLaneH + 2 + kDrumsLaneH + 3).withTrimmedBottom(videoLaneShown ? kVideoLaneH + 4 : 0);
 }
 
 juce::Rectangle<int> Timeline::backingLane() const
 {
     auto r = audioLanesArea();
-    return r.removeFromTop((r.getHeight() - 8) / 3);
+    return r.removeFromTop((r.getHeight() - 4) / 3);
 }
 
 juce::Rectangle<int> Timeline::trackLane(int track) const
 {
     auto r = audioLanesArea();
-    const int h = (r.getHeight() - 8) / 3;
-    r.removeFromTop(h + 4);
+    const int h = (r.getHeight() - 4) / 3;
+    r.removeFromTop(h + 2);
     if (track == 0) return r.removeFromTop(h);
-    r.removeFromTop(h + 4);
+    r.removeFromTop(h + 2);
     return r;
 }
 
@@ -2626,6 +2644,14 @@ void Timeline::mouseDown(const juce::MouseEvent& e)
             if (!recording && onInputSource) onInputSource(t); // which interface input the track records
             return;
         }
+    // the DRUMS lane: the drum editor, at the pattern of the bar clicked
+    if (drumsLane().contains(e.getPosition()))
+    {
+        const auto grd = player.drumGrid();
+        const int bar = (int) std::floor(xToTime((float) e.x) * grd.sampleRate / grd.samplesPerBar());
+        if (onEditDrums) onEditDrums(bar);
+        return;
+    }
     // the VIDEO lane: cuts
     if (videoLaneShown && videoLane().contains(e.getPosition()))
     {
@@ -3081,6 +3107,48 @@ void Timeline::paint(juce::Graphics& g)
                 }
                 if (bar && !beatsToo && (double) b * spb > v1 + barLen) break;
             }
+        }
+    }
+
+    // the DRUMS track: a block per bar with its pattern's letter
+    {
+        const auto dl = drumsLane();
+        const auto& d = player.getDrums();
+        g.setFont(Fonts::get().semibold(10.5f));
+        g.setColour(d.isEmpty() ? textDim : text);
+        g.drawText("DRUMS", juce::Rectangle<int>(4, dl.getY(), 88, dl.getHeight()), juce::Justification::centredLeft, false);
+        g.setColour(line);
+        g.drawRect(dl, 1);
+        if (d.bars.empty())
+        {
+            g.setColour(textFaint);
+            g.setFont(Fonts::get().regular(9.5f));
+            g.drawText("no drums yet - EDIT DRUMS or click here to build a rhythm", dl.reduced(8, 0), juce::Justification::centredLeft, true);
+        }
+        else
+        {
+            const auto grd = player.drumGrid();
+            const double barSec = grd.samplesPerBar() / grd.sampleRate;
+            g.saveState();
+            g.reduceClipRegion(dl.reduced(1));
+            for (int b = 0; b < (int) d.bars.size(); ++b)
+            {
+                const double t0 = b * barSec, t1 = t0 + barSec;
+                if (t1 < v0 || t0 > v1) continue;
+                const int p = d.bars[(size_t) b];
+                if (p < 0) continue;
+                const auto r = juce::Rectangle<float>(timeToX(t0) + 1.0f, (float) dl.getY() + 3.0f, (float) (barSec / secondsPerPixel) - 2.0f, (float) dl.getHeight() - 6.0f);
+                const bool empty = d.patterns[(size_t) p].isEmpty();
+                g.setColour(empty ? raised : raised.brighter(0.35f));
+                g.fillRect(r);
+                if (r.getWidth() > 12.0f)
+                {
+                    g.setColour(empty ? textFaint : text);
+                    g.setFont(Fonts::get().semibold(9.5f));
+                    g.drawText(juce::String::charToString((juce::juce_wchar) ('A' + p)), r.reduced(3.0f, 0.0f), juce::Justification::centredLeft, false);
+                }
+            }
+            g.restoreState();
         }
     }
 
@@ -3573,6 +3641,8 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     juce::PropertiesFile pf(po);
     // CLICK track in saved files (owner 2026-12-14): remembered on this computer, off by default
     player.setClickInFiles(pf.getBoolValue("clickInFiles", false));
+    player.setDrumsInFiles(pf.getBoolValue("drumsInFiles", true));
+    timeline.onEditDrums = [this](int bar) { openDrums(bar); };
     timeline.onClickInFiles = [](bool on) {
         juce::PropertiesFile::Options o2;
         o2.applicationName = "AMPSURD"; o2.filenameSuffix = ".settings"; o2.osxLibrarySubFolder = "Application Support";
@@ -3661,6 +3731,26 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
         }
     };
     applyMetronome();
+}
+
+void PlayerPanel::openDrums(int bar)
+{
+    if (drumWindow == nullptr)
+    {
+        drumWindow = std::make_unique<DrumWindow>(player, [sp = juce::Component::SafePointer<PlayerPanel>(this)] {
+            if (sp != nullptr) juce::MessageManager::callAsync([sp] { if (sp != nullptr) sp->drumWindow.reset(); });
+        });
+        auto& ed = drumWindow->editor();
+        ed.onPlayStop = [this] {
+            using S = PlayerRecorder::State;
+            const auto st = player.getState();
+            if (st == S::playing || st == S::recording) stopButton.triggerClick();
+            else playButton.triggerClick();
+        };
+        ed.onKey = [this](const juce::KeyPress& k) { return onKey && onKey(k); };
+    }
+    if (bar >= 0) drumWindow->editor().showBar(bar);
+    drumWindow->toFront(true);
 }
 
 void PlayerPanel::applyMetronome()

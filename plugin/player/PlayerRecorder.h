@@ -46,6 +46,7 @@
 #include "ScreenOverlay.h"
 #include "VideoEdit.h"
 #include "Arrange.h"
+#include "Drums.h"
 
 class PlayerRecorder
 {
@@ -57,6 +58,7 @@ public:
         double rate = 44100.0;   // 44100 / 48000 / 96000
         bool withBacking = true; // false: guitar only (aligned to the backing's start)
         bool withClick = true;   // the CLICK track when it is switched into saved files (BOUNCE: never - it stays its own track)
+        bool withDrums = true;   // the DRUMS track when it is switched into saved files (BOUNCE: never - it stays its own track)
     };
     static juce::StringArray formatNames();   // WAV 16-bit (CD) ... FLAC 24-bit
     static juce::Array<double> exportRates(); // 44.1, 48, 96 kHz
@@ -287,6 +289,18 @@ public:
     double getClickBpm() const { return clickBpm.load(); }
     int getClickBeats() const { return clickBeats.load(); }
 
+    // DRUMS track (owner 2026-12-14): patterns + which pattern each bar plays (Drums.h). Tempo / beats = the
+    // metronome's. Played with the song (before the limiter, like the backing); in saved files (SAVE AS, videos)
+    // while IN SAVED FILES (on by default), never in BOUNCE. Every change by the user is an undo step (undoStep).
+    const ampsurd::drums::Song& getDrums() const { return drums; }
+    void setDrums(const ampsurd::drums::Song&, bool undoStep);
+    void beginDrumsChange() { pushStep(); } // a slider drag: one undo step, then setDrums(..., false) while it moves
+    void setDrumsInFiles(bool on) { drumsInFiles.store(on); }
+    bool isDrumsInFiles() const { return drumsInFiles.load(); }
+    void auditionDrum(int instrument, int velocity) { auditionReq.store(instrument * 4 + juce::jlimit(1, 3, velocity)); } // heard at once
+    ampsurd::drums::Grid drumGrid() const; // at the session's sample rate
+    double getDrumsLengthSeconds() const;   // to the end of the last bar that plays something
+
     // the click's sound, one instance per grid (live; each saved file has its own)
     struct ClickParams { double sampleRate = 48000.0, bpm = 120.0; int beats = 4; bool compound = false; float volumeDb = -12.0f; int sound = 0; };
     struct ClickSynth
@@ -418,6 +432,7 @@ private:
         std::vector<ampsurd::video::Angle> angles;
         std::vector<ampsurd::video::Use> uses;
         ampsurd::arrange::Arrangement clipsTimeline; // CLIPS (owner 2026-12-10)
+        ampsurd::drums::Song drums;                  // DRUMS (owner 2026-12-14)
     };
     std::vector<Snapshot> undoSnaps, redoSnaps;
     Snapshot snapshot() const;
@@ -446,6 +461,17 @@ private:
     int clickSource = -1;         // which grid the last clicks came from (a change restarts the grid)
     std::atomic<int> clickSound { 0 };
     std::atomic<bool> clickInFiles { false };
+    // drums: edited here (message thread); published as an immutable copy the audio thread picks up (try-lock, no
+    // allocation there; old copies are freed here once the audio thread let go of them)
+    ampsurd::drums::Song drums;
+    void publishDrums();
+    juce::SpinLock drumsLock;
+    std::shared_ptr<const ampsurd::drums::Song> drumsLive, drumsAudio;
+    std::vector<std::shared_ptr<const ampsurd::drums::Song>> drumsOld;
+    std::shared_ptr<const ampsurd::drums::Kit> drumKit;
+    ampsurd::drums::Sequencer drumSeq;
+    std::atomic<bool> drumsInFiles { true };
+    std::atomic<int> auditionReq { -1 };
     ClickSynth clickSynth;
     ClickParams clickParams() const noexcept;
 

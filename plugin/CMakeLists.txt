@@ -52,6 +52,7 @@ target_sources(Ampsurd PRIVATE
   ui/VideoEditor.cpp
   ui/VideoView.cpp
   ui/ClipEditor.cpp
+  ui/DrumEditor.cpp
   ui/CabIrMatrix.cpp
   ui/LogPanel.cpp
   AmpProfileFile.cpp
@@ -60,6 +61,7 @@ target_sources(Ampsurd PRIVATE
   player/ScreenOverlay.cpp
   player/VideoEdit.cpp
   player/Arrange.cpp
+  player/Drums.cpp
   player/ArrangeRender.cpp
   player/ScreenCapture_common.cpp
   player/VideoCapture.cpp)

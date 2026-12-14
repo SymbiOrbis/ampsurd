@@ -754,6 +754,180 @@ int main()
         pl->setMetronome(false, 120.0, 4, false, -6.0f, 0);
     }
 
+    // DRUMS track (owner 2026-12-14): the kit, the grid, swing, block-size independence, heard live but not recorded,
+    // in saved files, undo, projects
+    {
+        namespace dr = ampsurd::drums;
+        pl->stop();
+        pl->clearTake();
+        pl->removeBacking();
+        pl->renderNow();
+        waitIdle();
+        pl->setMetronome(false, 120.0, 4, false, -12.0f, 0);
+        // the kit: every drum sounds, finite, never above full scale
+        const auto kit = dr::Kit::make(sr);
+        bool kitOk = true;
+        juce::String kitInfo;
+        for (int i = 0; i < dr::kNumInstruments; ++i)
+        {
+            const auto& v = kit->sound(i);
+            float pk = 0.0f;
+            bool finite = true;
+            for (auto x : v) { pk = std::max(pk, std::abs(x)); finite = finite && std::isfinite(x); }
+            kitOk = kitOk && finite && pk > 0.2f && pk <= 1.0f && !v.empty() && std::abs(v.back()) < 1e-4f;
+            kitInfo << dr::instrumentName(i) << " " << juce::String(pk, 2) << " ";
+        }
+        check(kitOk, "DRUMS: all 8 drums made by AMPSURD sound, finite, ending in silence (peaks " + kitInfo.trim() + ")");
+
+        // AMPSURD_DRUM_DEMO=<file.wav>: every factory groove, 2 bars each at 110 BPM (to listen to the kit)
+        if (const auto demo = juce::SystemStats::getEnvironmentVariable("AMPSURD_DRUM_DEMO", {}); demo.isNotEmpty())
+        {
+            dr::Grid gd;
+            gd.sampleRate = sr;
+            gd.bpm = 110.0;
+            const int barLen = (int) std::ceil(gd.samplesPerBar());
+            const auto& grooves = dr::factoryGrooves();
+            const int total = barLen * 3 * (int) grooves.size();
+            std::vector<double> L((size_t) total, 0.0), R((size_t) total, 0.0);
+            for (size_t gi = 0; gi < grooves.size(); ++gi)
+            {
+                dr::Song one;
+                one.gainDb = 0.0f;
+                one.patterns[0] = grooves[gi].pattern;
+                one.bars = { 0, 0 };
+                dr::Sequencer seq;
+                const int o = barLen * 3 * (int) gi;
+                for (int p0 = 0; p0 < barLen * 3; p0 += 512) seq.render(one, *kit, gd, L.data() + o + p0, R.data() + o + p0, std::min(512, barLen * 3 - p0), p0);
+            }
+            juce::AudioBuffer<float> wav(2, total);
+            double pk = 1e-9;
+            for (int i = 0; i < total; ++i) pk = std::max(pk, std::max(std::abs(L[(size_t) i]), std::abs(R[(size_t) i])));
+            for (int i = 0; i < total; ++i) { wav.setSample(0, i, (float) (L[(size_t) i] * 0.89 / pk)); wav.setSample(1, i, (float) (R[(size_t) i] * 0.89 / pk)); }
+            juce::File f(demo);
+            f.deleteFile();
+            std::unique_ptr<juce::OutputStream> os = f.createOutputStream();
+            juce::WavAudioFormat wf;
+            if (auto w = wf.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(sr).withNumChannels(2).withBitsPerSample(24)))
+                w->writeFromAudioSampleBuffer(wav, 0, total);
+            std::cout << "[INFO] drum demo written: " << f.getFullPathName() << "\n";
+        }
+
+        // the grid: KICK on steps 0 and 8 of a 1-bar pattern over 2 bars at 120 BPM = every 1.0 s; swing moves step 1
+        dr::Song song;
+        song.patterns[0].hits[dr::kick][0] = dr::accent;
+        song.patterns[0].hits[dr::kick][8] = dr::normal;
+        song.bars = { 0, 0 };
+        dr::Grid grid;
+        grid.sampleRate = sr;
+        grid.bpm = 120.0;
+        auto renderSong = [&](const dr::Song& sg, int blk, int len) {
+            std::vector<double> L((size_t) len, 0.0), R((size_t) len, 0.0);
+            dr::Sequencer seq;
+            for (int p0 = 0; p0 < len; p0 += blk) seq.render(sg, *kit, grid, L.data() + p0, R.data() + p0, std::min(blk, len - p0), p0);
+            return L;
+        };
+        // onsets: a 5 ms window much louder than the one before; then the first sample above a quarter of its peak
+        auto onsets = [](const std::vector<double>& x) {
+            constexpr int w = 240;
+            std::vector<int> o;
+            double prev = 0.0;
+            for (int s0 = 0; s0 + w <= (int) x.size(); s0 += w)
+            {
+                double m = 0.0;
+                for (int i = s0; i < s0 + w; ++i) m = std::max(m, std::abs(x[(size_t) i]));
+                if (m > 0.02 && m > 4.0 * prev && (o.empty() || s0 - o.back() > 2000))
+                {
+                    int at = std::max(0, s0 - w);
+                    while (at < s0 + w && std::abs(x[(size_t) at]) < 0.25 * m) ++at;
+                    o.push_back(at);
+                }
+                prev = m;
+            }
+            return o;
+        };
+        const int len = (int) (2.5 * sr);
+        const auto a = renderSong(song, 64, len), b = renderSong(song, 4096, len);
+        const auto on = onsets(a);
+        bool sameAnyBlock = true;
+        for (size_t i = 0; i < a.size(); ++i) sameAnyBlock = sameAnyBlock && juce::exactlyEqual(a[i], b[i]);
+        const bool grid1 = on.size() == 3 && on[0] <= 60 && std::abs(on[1] - 48000) <= 60 && std::abs(on[2] - 96000) <= 60;
+        // accent louder than normal
+        auto peakAt = [&](const std::vector<double>& x, int at) { double m = 0; for (int i = at; i < std::min((int) x.size(), at + 4800); ++i) m = std::max(m, std::abs(x[(size_t) i])); return m; };
+        const bool accentOk = on.size() >= 2 && peakAt(a, on[0]) > peakAt(a, on[1]) * 1.2;
+        dr::Song swung;
+        swung.patterns[0].hits[dr::snare][1] = dr::normal;
+        swung.patterns[0].swing = 1.0f;
+        swung.bars = { 0 };
+        const auto sw = onsets(renderSong(swung, 512, (int) sr));
+        const int step = 6000; // a 16th at 120 BPM, 48 kHz
+        const bool swingOk = sw.size() == 1 && std::abs(sw[0] - (step + step / 3)) <= 60;
+        juce::String onTxt;
+        for (auto o : on) onTxt << o << " ";
+        check(grid1 && sameAnyBlock && accentOk && swingOk,
+              "DRUMS: kicks exactly on the grid (" + onTxt.trim() + "), the same in any block size, ACCENT louder, SWING moves the off-16th to "
+              + juce::String(sw.empty() ? -1 : sw[0]) + " (" + juce::String(step + step / 3) + " = triplet feel)");
+
+        // a 2-bar pattern over 4 song bars plays 1 2 1 2; silent bars stay silent
+        dr::Song two;
+        two.patterns[1].bars = 2;
+        two.patterns[1].hits[dr::kick][0] = dr::normal;                       // bar 1 of the pattern: beat 1
+        two.patterns[1].hits[dr::snare][dr::kMaxStepsPerBar + 4] = dr::normal; // bar 2: beat 2
+        two.bars = { 1, 1, -1, 1, 1 };
+        const bool runOk = two.patternBarAt(0) == 0 && two.patternBarAt(1) == 1 && two.patternBarAt(3) == 0 && two.patternBarAt(4) == 1
+                           && two.lastSoundingBar() == 4;
+        const auto tw = onsets(renderSong(two, 256, (int) (10.5 * sr)));
+        // bar = 2 s: kick 0, snare 2.5, (bar 3 silent), kick 6, snare 8.5
+        const bool twoOk = tw.size() == 4 && tw[0] < 60 && std::abs(tw[1] - 120000) < 60 && std::abs(tw[2] - 288000) < 60 && std::abs(tw[3] - 408000) < 60;
+        juce::String twTxt;
+        for (auto o : tw) twTxt << o << " ";
+        check(runOk && twoOk, "DRUMS: a 2-bar pattern over song bars plays bar 1, 2, 1, 2; a silent bar stays silent (hits at " + twTxt.trim() + ")");
+
+        // saving: toTree / fromTree, factory grooves
+        const auto back = dr::fromTree(dr::toTree(two));
+        bool groovesOk = dr::factoryGrooves().size() >= 10;
+        for (const auto& g : dr::factoryGrooves()) groovesOk = groovesOk && !g.pattern.isEmpty();
+        check(back == two && groovesOk, "DRUMS: a song saves and reads back identical; " + juce::String((int) dr::factoryGrooves().size()) + " factory grooves");
+
+        // in the player: heard while playing, never in the guitar take; in saved files (IN SAVED FILES), not when off;
+        // undo; part of the project
+        dr::Song rock;
+        rock.patterns[0] = dr::factoryGrooves()[0].pattern;
+        rock.bars = { 0, 0 };
+        pl->setDrums(rock, true);
+        const bool lenOk = std::abs(pl->getLengthSeconds() - 4.0) < 0.01;
+        pl->toStart();
+        pl->record();
+        const auto heard = run(2.0, nullptr);
+        pl->stop();
+        pl->renderNow();
+        waitIdle();
+        juce::AudioBuffer<float> take;
+        int off = 0;
+        pl->setDrumsInFiles(false);
+        pl->renderMix(false, take, off);
+        const float takePeak = take.getNumSamples() > 0 ? take.getMagnitude(0, take.getNumSamples()) : 1.0f;
+        pl->setDrumsInFiles(true);
+        juce::AudioBuffer<float> mix;
+        pl->renderMix(false, mix, off);
+        const float mixPeak = mix.getNumSamples() > 0 ? mix.getMagnitude(0, mix.getNumSamples()) : 0.0f;
+        const bool heardOk = heard.getMagnitude(0, 0, heard.getNumSamples()) > 0.05f;
+        const bool mixOk = off == 0 && mix.getNumSamples() >= (int) (4.0 * sr) && mixPeak > 0.05f && mixPeak <= 0.8913f;
+        // project round trip, then undo back to no drums
+        const auto proj = pl->getProject();
+        pl->newProject();
+        const bool cleared = pl->getDrums().isEmpty();
+        pl->openProject(proj);
+        const bool reopened = pl->getDrums() == rock;
+        pl->clearTake();
+        while (pl->undo() && !pl->getDrums().isEmpty()) {}
+        const bool undone = pl->getDrums().isEmpty();
+        check(lenOk && heardOk && takePeak < 1e-4f && mixOk && cleared && reopened && undone,
+              "DRUMS in the player: the song lasts 2 bars (4 s with drums only: " + juce::String(lenOk ? "yes" : "no") + "), heard while recording, "
+              "the guitar take has no drums (peak " + juce::String(takePeak, 6) + "), the saved mix has them (peak " + juce::String(mixPeak, 3)
+              + ", from 0:00), project keeps them, undo removes them");
+        pl->setDrums({}, false);
+    }
+
     // GUITAR PAN is recorded (panned left -> the take is in the left channel, it plays back as recorded,
     // also with PAN back in the centre). GUITAR VOL: monitors while recording and the take's playback level,
     // never the file

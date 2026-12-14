@@ -13,6 +13,7 @@
 #include "../plugin/PluginEditor.h"
 #include "../plugin/AmpProfileFile.h"
 #include "../plugin/ui/CameraWindow.h"
+#include "../plugin/ui/DrumEditor.h"
 #include "../plugin/UpdateCheck.h"
 #include "../plugin/PluginProcessor.h"
 #include "ampsurd/CaptureAnalyzer.h"
@@ -2014,6 +2015,60 @@ int main(int argc, char** argv)
                       << ":: the button shows IN SAVED FILES when it is on, a click switches the player to NOT IN FILES\n";
             pl->setMetronome(false, 120.0, 4, false, -12.0f, 0);
             e->refreshAll();
+        }
+        // DRUMS (owner 2026-12-14): the editor - a click on a step sets it, a drag paints more, right-click = SOFT, a
+        // GROOVE fills the pattern, a song box plays it; the DRUMS lane shows the bars; Ctrl+Z (the player's undo) takes
+        // a step back
+        {
+            namespace dr = ampsurd::drums;
+            pl->setDrums({}, false);
+            ampsurd::ui::LookAndFeel dlnf;
+            ampsurd::ui::DrumEditor de(*pl);
+            de.setLookAndFeel(&dlnf);
+            de.setSize(960, 620);
+            auto mev = [&](juce::Point<int> p, juce::Point<int> down, bool dragged, juce::ModifierKeys mods = {}) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(), mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                        &de, &de, juce::Time::getCurrentTime(), down.toFloat(), juce::Time::getCurrentTime(), 1, dragged);
+            };
+            auto clickAt = [&](juce::Point<int> p, juce::ModifierKeys mods = {}) { de.mouseDown(mev(p, p, false, mods)); de.mouseUp(mev(p, p, false, mods)); };
+            // KICK step 1: normal, again = accent; HI-HAT: drag from step 1 over 4 steps; SNARE step 5 right-click = soft
+            clickAt(de.cellBounds(dr::kick, 0).getCentre());
+            const bool normalOk = pl->getDrums().patterns[0].hits[dr::kick][0] == dr::normal;
+            clickAt(de.cellBounds(dr::kick, 0).getCentre());
+            const bool accentOk = pl->getDrums().patterns[0].hits[dr::kick][0] == dr::accent;
+            const auto h0 = de.cellBounds(dr::hatClosed, 0).getCentre();
+            de.mouseDown(mev(h0, h0, false));
+            for (int k = 1; k < 4; ++k) de.mouseDrag(mev(de.cellBounds(dr::hatClosed, k).getCentre(), h0, true));
+            de.mouseUp(mev(de.cellBounds(dr::hatClosed, 3).getCentre(), h0, true));
+            bool hatsOk = true;
+            for (int k = 0; k < 4; ++k) hatsOk = hatsOk && pl->getDrums().patterns[0].hits[dr::hatClosed][(size_t) k] == dr::normal;
+            clickAt(de.cellBounds(dr::snare, 4).getCentre(), juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier));
+            const bool softOk = pl->getDrums().patterns[0].hits[dr::snare][4] == dr::soft;
+            // the song: the "+" box adds a bar of pattern A, a drag paints 3 more
+            const auto plus = de.songBoxBounds(0).getCentre();
+            de.mouseDown(mev(plus, plus, false));
+            for (int b = 1; b < 4; ++b) de.mouseDrag(mev(de.songBoxBounds(b).getCentre(), plus, true));
+            de.mouseUp(mev(de.songBoxBounds(3).getCentre(), plus, true));
+            const bool songOk = pl->getDrums().bars == std::vector<int> { 0, 0, 0, 0 };
+            save(de, out.getChildFile("19g_drums_editor.png"));
+            // pattern B = a factory groove, in bar 3
+            auto sB = pl->getDrums();
+            sB.patterns[1] = dr::factoryGrooves()[3].pattern;
+            sB.bars[2] = 1;
+            pl->setDrums(sB, true);
+            de.showPattern(1);
+            save(de, out.getChildFile("19h_drums_editor_groove.png"));
+            e->refreshAll();
+            save(*ed, out.getChildFile("19i_player_drums_lane.png"));
+            const bool undoOk = pl->undo() && pl->getDrums().bars[2] == 0 && pl->getDrums().patterns[1].isEmpty();
+            const bool lenOk = std::abs(pl->getDrumsLengthSeconds() - 8.0) < 0.01; // 4 bars at 120 BPM
+            std::cout << (normalOk && accentOk && hatsOk && softOk && songOk && undoOk && lenOk ? "[PASS]" : "[FAIL]")
+                      << " DRUMS EDITOR: click = NORMAL (" << normalOk << "), again = ACCENT (" << accentOk << "), drag paints 4 hi-hats (" << hatsOk
+                      << "), right-click = SOFT (" << softOk << "), song boxes: + and drag = 4 bars of A (" << songOk << "), undo (" << undoOk
+                      << "), length 4 bars (" << lenOk << ")\n";
+            pl->setDrums({}, false);
+            e->refreshAll();
+            de.setLookAndFeel(nullptr);
         }
         // FULL SCREEN (owner 2026-11-12): a screen of another shape (16:9) - AMPSURD fitted and centred, nothing cut off
         {

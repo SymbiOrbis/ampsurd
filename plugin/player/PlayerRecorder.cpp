@@ -161,6 +161,8 @@ void PlayerRecorder::prepare(double sr, int block)
     clickBlock.assign((size_t) maxBlock, 0.0);
     clickDelay.assign((size_t) limiter.getLatencySamples() + 1, 0.0);
     clickDelayPos = 0;
+    if (drumKit == nullptr || !juce::exactlyEqual(drumKit->getSampleRate(), sr)) drumKit = ampsurd::drums::Kit::make(sr); // audio is stopped here
+    drumSeq.reset();
     bool anyTake = false;
     for (auto& l : lanes) anyTake = anyTake || l.take != nullptr;
     if (rateChanged || backing || anyTake)
@@ -379,6 +381,10 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
         if (std::abs(tr - mon2R) < 1e-7) mon2R = tr;
     };
 
+    {
+        const juce::SpinLock::ScopedTryLockType dl(drumsLock); // the newest drums (if the message thread is not just publishing)
+        if (dl.isLocked() && drumsAudio != drumsLive) drumsAudio = drumsLive;
+    }
     // count-in (REC from STOP): only clicks; the song does not move and nothing is recorded yet
     if (running && countInLeft.load(std::memory_order_relaxed) > 0)
     {
@@ -505,6 +511,12 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
             }
             if (pk > ln.peak.load(std::memory_order_relaxed)) ln.peak.store(pk, std::memory_order_relaxed);
         }
+        // 3b. DRUMS (before the limiter, like the backing)
+        if (drumsAudio != nullptr && drumKit != nullptr)
+        {
+            const auto g = drumGrid();
+            drumSeq.render(*drumsAudio, *drumKit, g, L, R, n, pos);
+        }
         // 4. metronome (after the guitar was recorded: heard, never in the recording)
         if (clickOn.load(std::memory_order_relaxed)) addClicks(L, R, n, (double) pos, 1);
         juce::int64 expected = pos; // only advance if the message thread did not move the position meanwhile
@@ -530,6 +542,10 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
         clickSource = -1;
     }
 
+    if (!running && drumKit != nullptr) // stopped / paused: the last hits ring out (and an auditioned drum)
+        drumSeq.tailsOnly(*drumKit, drumsAudio != nullptr ? juce::Decibels::decibelsToGain((double) drumsAudio->gainDb, -100.0) : 1.0, L, R, n);
+    if (const int a = auditionReq.exchange(-1, std::memory_order_relaxed); a >= 0 && drumKit != nullptr)
+        drumSeq.hit(*drumKit, a / 4, a % 4, 0); // heard from the next block on
     // a saved video's own sound while it is watched (the song is stopped then)
     if (fileSoundOn.load(std::memory_order_acquire))
     {
@@ -674,7 +690,7 @@ void PlayerRecorder::mixClickInto(double* L, double* R, const double* click, int
     for (int i = 0; i < n; ++i)
     {
         const double raw = click[i];
-        if (raw == 0.0) continue;
+        if (juce::exactlyEqual(raw, 0.0)) continue;
         // loud, but never above -1 dBFS by itself (soft), and only into the headroom the music leaves
         double c = 0.7 * std::tanh(raw / 0.7);
         const double lo = -ceiling - juce::jmin(L[i], R[i]), hi = ceiling - juce::jmax(L[i], R[i]);
@@ -980,7 +996,7 @@ void PlayerRecorder::record()
 // ---------------------------------------------------------------------------------------------
 PlayerRecorder::Snapshot PlayerRecorder::snapshot() const
 {
-    Snapshot s { backingReady.load() ? backingFile : juce::File(), backingGainDb.load(), {}, takeVideo, videoFrame0Timeline, takeScreen, videoCuts, videoAngles, videoUses, clipsTimeline };
+    Snapshot s { backingReady.load() ? backingFile : juce::File(), backingGainDb.load(), {}, takeVideo, videoFrame0Timeline, takeScreen, videoCuts, videoAngles, videoUses, clipsTimeline, drums };
     for (int t = 0; t < kTracks; ++t) s.clips[(size_t) t] = lanes[(size_t) t].clips;
     return s;
 }
@@ -1011,7 +1027,47 @@ void PlayerRecorder::restore(const Snapshot& s)
     videoAngles = s.angles;
     videoUses = s.uses;
     clipsTimeline = s.clipsTimeline;
+    if (s.drums != drums) { drums = s.drums; publishDrums(); }
     scheduleRender();
+}
+
+// ---------------------------------------------------------------------------------------------
+// DRUMS
+// ---------------------------------------------------------------------------------------------
+void PlayerRecorder::publishDrums()
+{
+    auto next = std::make_shared<const ampsurd::drums::Song>(drums);
+    {
+        const juce::SpinLock::ScopedLockType l(drumsLock);
+        if (drumsLive != nullptr) drumsOld.push_back(drumsLive);
+        drumsLive = std::move(next);
+    }
+    // copies nobody plays any more (the audio thread only takes drumsLive, so their count cannot go up again)
+    drumsOld.erase(std::remove_if(drumsOld.begin(), drumsOld.end(), [](const auto& x) { return x.use_count() == 1; }), drumsOld.end());
+}
+
+void PlayerRecorder::setDrums(const ampsurd::drums::Song& s, bool undoStep)
+{
+    if (s == drums) return;
+    if (undoStep) pushStep();
+    drums = s;
+    publishDrums();
+}
+
+ampsurd::drums::Grid PlayerRecorder::drumGrid() const
+{
+    ampsurd::drums::Grid g;
+    g.sampleRate = sampleRate;
+    g.bpm = clickBpm.load(std::memory_order_relaxed);
+    g.beats = clickBeats.load(std::memory_order_relaxed);
+    g.compound = clickCompound.load(std::memory_order_relaxed);
+    return g;
+}
+
+double PlayerRecorder::getDrumsLengthSeconds() const
+{
+    const int last = drums.lastSoundingBar();
+    return last < 0 ? 0.0 : (double) (last + 1) * drumGrid().samplesPerBar() / sampleRate;
 }
 
 void PlayerRecorder::setClipsTimeline(const ampsurd::arrange::Arrangement& a, bool undoStep)
@@ -1382,7 +1438,7 @@ double PlayerRecorder::getLengthSeconds() const
     const auto st = getState();
     if (st == State::recording || st == State::pausedRec)
         t = std::max(t, getPositionSeconds());
-    return std::max(getBackingLengthSeconds(), t);
+    return std::max(std::max(getBackingLengthSeconds(), getDrumsLengthSeconds()), t);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1399,6 +1455,9 @@ struct MixSpec
     std::array<Take, PlayerRecorder::kTracks> takes;
     juce::int64 start = 0, end = 0;
     bool click = false;                 // the CLICK track is part of the file (owner 2026-12-14)
+    std::shared_ptr<const ampsurd::drums::Song> drums; // the DRUMS track is part of the file (null: not)
+    std::shared_ptr<const ampsurd::drums::Kit> kit;
+    ampsurd::drums::Grid grid;
     PlayerRecorder::ClickParams clickParams;
 };
 
@@ -1428,6 +1487,7 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
     const juce::int64 total = m.end - m.start + la;
     PlayerRecorder::ClickSynth clicks;
     std::vector<double> cl(chunk);
+    ampsurd::drums::Sequencer drumSeq;
     juce::int64 done = 0;
     // the backing starts at 0 (m.start is 0 whenever there is a backing track)
     std::array<juce::int64, PlayerRecorder::kTracks> consumed {}; // samples of each take read so far
@@ -1470,6 +1530,7 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
                 }
             }
         }
+        if (m.drums != nullptr && m.kit != nullptr) drumSeq.render(*m.drums, *m.kit, m.grid, L.data(), R.data(), n, pos);
         lim.process(L.data(), R.data(), n);
         if (m.click)
         {
@@ -1494,7 +1555,7 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
 
 juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float>& out, int& startOffset)
 {
-    const bool withClick = true;
+    const bool withClick = true, withDrums = true;
     MixSpec m;
     m.backing = withBacking && backingReady.load();
     m.backingFile = backingFile;
@@ -1516,6 +1577,22 @@ juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float
     m.end = std::max(m.backing ? backingLength.load() : 0, takeEnd);
     m.click = withClick && clickInFiles.load() && clickOn.load();
     m.clickParams = clickParams();
+    if (withDrums && drumsInFiles.load())
+    {
+        std::shared_ptr<const ampsurd::drums::Song> live; // (also called from a saving thread: the published copy)
+        {
+            const juce::SpinLock::ScopedLockType l(drumsLock);
+            live = drumsLive;
+        }
+        if (live != nullptr && live->lastSoundingBar() >= 0)
+        {
+            m.drums = live;
+            m.kit = drumKit;
+            m.grid = drumGrid();
+            m.start = 0; // the drums begin with the song
+            m.end = std::max(m.end, (juce::int64) std::ceil((double) (live->lastSoundingBar() + 1) * m.grid.samplesPerBar()));
+        }
+    }
     startOffset = (int) m.start;
     if (m.end <= m.start) return "Nothing to export yet.";
     out.setSize(2, (int) (m.end - m.start));
@@ -1530,7 +1607,7 @@ juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float
 
 juce::String PlayerRecorder::runExport(const juce::File& dest, ExportOptions o)
 {
-    const bool withClick = o.withClick;
+    const bool withClick = o.withClick, withDrums = o.withDrums;
     MixSpec m;
     m.backing = o.withBacking && backingReady.load();
     m.backingFile = backingFile;
@@ -1553,6 +1630,22 @@ juce::String PlayerRecorder::runExport(const juce::File& dest, ExportOptions o)
     m.end = std::max(m.backing ? backingLength.load() : 0, takeEnd);
     m.click = withClick && clickInFiles.load() && clickOn.load();
     m.clickParams = clickParams();
+    if (withDrums && drumsInFiles.load())
+    {
+        std::shared_ptr<const ampsurd::drums::Song> live; // (also called from a saving thread: the published copy)
+        {
+            const juce::SpinLock::ScopedLockType l(drumsLock);
+            live = drumsLive;
+        }
+        if (live != nullptr && live->lastSoundingBar() >= 0)
+        {
+            m.drums = live;
+            m.kit = drumKit;
+            m.grid = drumGrid();
+            m.start = 0; // the drums begin with the song
+            m.end = std::max(m.end, (juce::int64) std::ceil((double) (live->lastSoundingBar() + 1) * m.grid.samplesPerBar()));
+        }
+    }
     if (m.end <= m.start) return "Nothing to export yet.";
 
 
@@ -1652,7 +1745,8 @@ void PlayerRecorder::bounce(std::function<void(const juce::String&)> done)
     o.format = 2; // 32-bit float at the session rate: no loss
     o.rate = sampleRate;
     o.withBacking = true;
-    o.withClick = false; // the CLICK track stays its own track (else it would be heard twice)
+    o.withClick = false; // the CLICK and DRUMS tracks stay their own tracks (else they would be heard twice)
+    o.withDrums = false;
     exportAudio(file, o, [this, file, done](const juce::String& err) {
         const auto e = err.isEmpty() ? adoptBounce(file) : err;
         if (done) done(e);
@@ -1667,7 +1761,8 @@ juce::String PlayerRecorder::bounceNow()
     o.format = 2;
     o.rate = sampleRate;
     o.withBacking = true;
-    o.withClick = false; // the CLICK track stays its own track (else it would be heard twice)
+    o.withClick = false; // the CLICK and DRUMS tracks stay their own tracks (else they would be heard twice)
+    o.withDrums = false;
     const auto err = runExport(file, o);
     return err.isEmpty() ? adoptBounce(file) : err;
 }
@@ -1699,7 +1794,7 @@ double PlayerRecorder::videoTakeEndSeconds() const
 
 bool PlayerRecorder::isEmptyProject() const
 {
-    if (backingReady.load() || !clipsTimeline.empty()) return false;
+    if (backingReady.load() || !clipsTimeline.empty() || !drums.isEmpty()) return false;
     for (const auto& l : lanes)
         if (!l.clips.empty()) return false;
     return true;
@@ -1785,6 +1880,7 @@ juce::ValueTree PlayerRecorder::getProject() const
         p.appendChild(ut, nullptr);
     }
     if (!clipsTimeline.empty()) p.appendChild(ampsurd::arrange::toTree(clipsTimeline), nullptr);
+    if (!(drums == ampsurd::drums::Song {})) p.appendChild(ampsurd::drums::toTree(drums), nullptr);
     return p;
 }
 
@@ -1878,6 +1974,7 @@ juce::String PlayerRecorder::openProject(const juce::ValueTree& p)
         }
         else if (c.hasType(kUse)) s.uses.push_back({ (double) c["from"], (double) c["to"], (int) c["angle"] });
         else if (c.hasType("CLIPS")) s.clipsTimeline = ampsurd::arrange::fromTree(c, &missing);
+        else if (c.hasType("DRUMS")) s.drums = ampsurd::drums::fromTree(c);
     }
     if (s.video == juce::File()) { s.screen = {}; s.cuts.clear(); s.angles.clear(); s.uses.clear(); }
     s.uses.erase(std::remove_if(s.uses.begin(), s.uses.end(), [&s](const ampsurd::video::Use& u) {
