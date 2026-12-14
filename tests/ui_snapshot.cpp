@@ -1992,6 +1992,29 @@ int main(int argc, char** argv)
         e->showPlayer(true);
         e->refreshAll();
         save(*ed, out.getChildFile("19_player.png"));
+        // CLICK track (owner 2026-12-14): the metronome's bars / beats above BACKING, IN SAVED FILES switched on
+        {
+            pl->setMetronome(true, 120.0, 4, false, -12.0f, 0);
+            pl->setClickInFiles(true);
+            e->refreshAll();
+            save(*ed, out.getChildFile("19f_player_click_track.png"));
+            juce::TextButton* files = nullptr;
+            std::function<void(juce::Component&)> find = [&](juce::Component& c) {
+                for (auto* ch : c.getChildren())
+                {
+                    if (auto* tb = dynamic_cast<juce::TextButton*>(ch); tb != nullptr && tb->getButtonText().contains("FILES")) files = tb;
+                    find(*ch);
+                }
+            };
+            find(*ed);
+            const bool shown = files != nullptr && files->isVisible() && files->getToggleState() && files->getButtonText() == "IN SAVED FILES";
+            if (files != nullptr) { files->setToggleState(false, juce::dontSendNotification); if (files->onClick) files->onClick(); } // = a click (triggerClick is async)
+            const bool switched = files != nullptr && !pl->isClickInFiles() && files->getButtonText() == "NOT IN FILES";
+            std::cout << (shown && switched ? "[PASS]" : "[FAIL]") << " CLICK TRACK (found " << (files != nullptr) << ", shown " << shown << ")"
+                      << ":: the button shows IN SAVED FILES when it is on, a click switches the player to NOT IN FILES\n";
+            pl->setMetronome(false, 120.0, 4, false, -12.0f, 0);
+            e->refreshAll();
+        }
         // FULL SCREEN (owner 2026-11-12): a screen of another shape (16:9) - AMPSURD fitted and centred, nothing cut off
         {
             ed->setSize(1920, 1080);

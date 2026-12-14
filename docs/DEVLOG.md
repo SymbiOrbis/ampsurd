@@ -6,6 +6,26 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-14 — Release 0.9.42: CLICK track; long paths + screen box published - Claude (Opus 5.5)
+
+- Owner: "another track above the backing track where just the metronome plays. The user should be able to decide
+  whether it should be part of the recording or not. Please implement and publish all changes including the previous
+  ones regarding the video box."
+- PlayerRecorder: the click sound moved into ClickSynth (one per grid: live, and one per saved file) and
+  mixClickInto (soft limit, only into the headroom left to -1 dBFS - as heard). New setClickInFiles: renderTimeline
+  adds the clicks after its limiter, made for the timeline position minus the limiter's look-ahead (on the song's
+  grid, bar 1 = 0:00) - SAVE AS (with / without backing) and saved videos (renderMix). Only while the metronome is
+  on; never in BOUNCE (ExportOptions::withClick false: the click stays its own track). Off by default; remembered on
+  the computer (settings "clickInFiles").
+- Timeline: a 22 px CLICK lane above BACKING (bars red and numbered, beats grey; "metronome off" text when off), its
+  strip: CLICK + the button IN SAVED FILES / NOT IN FILES. The audio lanes share the rest as before.
+- Tests: recorder_test CLICK TRACK IN SAVED FILES (4 clicks in the saved mix, 2-3 samples after their beats = the
+  1 ms attack; metronome off = none) + all earlier ALL PASS; ui_snapshot CLICK TRACK (button, 19f shot) - the 4 known
+  capture-dependent failures unchanged.
+- Owner asked about a MIDI drum roll; answered (DRUMS track, step grid, synthesised kit) and he approved: next.
+
+---
+
 ## 2026-12-13 — SCREEN BOX on the camera picture - Claude (Opus 5.5)
 
 - Owner: the screen box was far too big in a saved video; in the camera window he had moved it into the corner (partly

@@ -720,6 +720,37 @@ int main()
         const float takePeak = take.getNumSamples() > 0 ? take.getMagnitude(0, take.getNumSamples()) : 1.0f;
         check(counting && started && pl->hasTake() && takePeak < 1e-4f,
               "METRONOME: count-in plays 1 bar before recording starts; the recording contains no click (peak " + juce::String(takePeak, 6) + ")");
+
+        // CLICK track IN SAVED FILES (owner 2026-12-14): the saved mix gets the clicks on the song's beat grid;
+        // metronome off or NOT IN FILES = none
+        {
+            pl->setClickInFiles(true);
+            juce::AudioBuffer<float> withClick;
+            int offC = 0;
+            pl->renderMix(false, withClick, offC);
+            std::vector<juce::int64> at; // timeline positions of the click onsets
+            for (int i = 0; i < withClick.getNumSamples(); ++i)
+                if (std::abs(withClick.getSample(0, i)) > 0.003f && (at.empty() || (juce::int64) i + offC - at.back() > 4000))
+                    at.push_back((juce::int64) i + offC);
+            // the onset is found a few samples into the click's 1 ms attack: within 2 ms after its beat
+            bool onGrid = at.size() >= 3;
+            juce::String late;
+            for (auto t : at)
+            {
+                const auto d = t - (juce::int64) (24000.0 * std::floor((double) t / 24000.0 + 0.01));
+                late << (int) d << " ";
+                onGrid = onGrid && d >= 0 && d <= 96;
+            }
+            const float peakC = withClick.getNumSamples() > 0 ? withClick.getMagnitude(0, withClick.getNumSamples()) : 0.0f;
+            pl->setMetronome(false, 120.0, 4, false, -6.0f, 0);
+            juce::AudioBuffer<float> offMetro;
+            pl->renderMix(false, offMetro, offC);
+            const float peakOff = offMetro.getNumSamples() > 0 ? offMetro.getMagnitude(0, offMetro.getNumSamples()) : 1.0f;
+            pl->setClickInFiles(false);
+            check(onGrid && peakC <= 0.8913f && peakOff < 1e-4f,
+                  "CLICK TRACK IN SAVED FILES: " + juce::String((int) at.size()) + " clicks in the saved mix, all on the 0.5 s grid of the song (found "
+                  + late + "samples after their beats) (peak " + juce::String(peakC, 3) + "); metronome off -> none (peak " + juce::String(peakOff, 6) + ")");
+        }
         pl->setMetronome(false, 120.0, 4, false, -6.0f, 0);
     }
 

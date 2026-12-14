@@ -2349,6 +2349,22 @@ Timeline::Timeline(PlayerRecorder& p) : player(p)
         addAndMakeVisible(del);
     }
 
+    clickFiles.setClickingTogglesState(true);
+    clickFiles.setWantsKeyboardFocus(false);
+    clickFiles.setToggleState(player.isClickInFiles(), juce::dontSendNotification);
+    clickFiles.setButtonText(player.isClickInFiles() ? "IN SAVED FILES" : "NOT IN FILES");
+    clickFiles.setTooltip("CLICK track: is the metronome part of what you save? IN SAVED FILES = SAVE AS (audio) and saved videos "
+                          "contain the click (while CLICK is on). NOT IN FILES = you hear it, it is never saved. BOUNCE never takes "
+                          "the click (it stays its own track)");
+    clickFiles.onClick = [this] {
+        const bool on = clickFiles.getToggleState();
+        clickFiles.setButtonText(on ? "IN SAVED FILES" : "NOT IN FILES");
+        player.setClickInFiles(on);
+        if (onClickInFiles) onClickInFiles(on);
+        repaint();
+    };
+    addAndMakeVisible(clickFiles);
+
     delBacking.setTooltip("Delete the backing track - asks first (Ctrl+Z brings it back)");
     delBacking.onClick = [this] { askDelete(0); };
     addAndMakeVisible(delBacking);
@@ -2422,6 +2438,14 @@ void Timeline::refreshDeleteBoxes(bool recording)
     }
     if (!backPan.isMouseButtonDown() && std::abs(backPan.getValue() - player.getBackingPan() * 100.0) > 0.5)
         backPan.setValue(player.getBackingPan() * 100.0, juce::dontSendNotification);
+    if (clickFiles.getToggleState() != player.isClickInFiles())
+    {
+        clickFiles.setToggleState(player.isClickInFiles(), juce::dontSendNotification);
+        clickFiles.setButtonText(player.isClickInFiles() ? "IN SAVED FILES" : "NOT IN FILES");
+    }
+    // the CLICK lane follows the metronome (on / off, tempo, beats per bar)
+    const double clickNow = player.isMetronomeOn() ? player.getClickBpm() * 100.0 + player.getClickBeats() : -1.0;
+    if (!juce::exactlyEqual(clickNow, clickShown)) { clickShown = clickNow; repaint(); }
     if ((confirming == 0 && !b) || (confirming >= 1 && !ok[confirming - 1])) askDelete(-1);
 }
 
@@ -2433,6 +2457,10 @@ void Timeline::resized()
     // right next to each track, centred on it (owner 2026-10-23); knobs in the strips (owner 2026-11-12)
     delBacking.setBounds(stripCell(0, 6).withSizeKeepingCentre(bs, bs));
     backPan.setBounds(stripCell(0, 2));
+    {
+        const auto cl = clickLane();
+        clickFiles.setBounds(juce::Rectangle<int>(94, cl.getY(), 120, cl.getHeight()).reduced(0, 1));
+    }
     for (int t = 0; t < kTracks; ++t)
     {
         arms[(size_t) t].setBounds(stripCell(1 + t, 5).withSizeKeepingCentre(16, 16));
@@ -2466,17 +2494,27 @@ void Timeline::updateScrollBar()
     scroll.setCurrentRange(viewStart, span, juce::dontSendNotification);
 }
 
-// BACKING, GUITAR (PLAYER 1), INPUT 2 (PLAYER 2): three lanes of the same height (each has its strip of knobs);
-// the VIDEO lane (thinner) under them when the take has a video
+// CLICK (thin), then BACKING, GUITAR (PLAYER 1), INPUT 2 (PLAYER 2): three lanes of the same height (each has its
+// strip of knobs); the VIDEO lane (thinner) under them when the take has a video
+juce::Rectangle<int> Timeline::clickLane() const
+{
+    return laneArea().withTrimmedTop(18).removeFromTop(kClickLaneH);
+}
+
+juce::Rectangle<int> Timeline::audioLanesArea() const
+{
+    return laneArea().withTrimmedTop(18 + kClickLaneH + 4).withTrimmedBottom(videoLaneShown ? kVideoLaneH + 4 : 0);
+}
+
 juce::Rectangle<int> Timeline::backingLane() const
 {
-    auto r = laneArea().withTrimmedTop(18).withTrimmedBottom(videoLaneShown ? kVideoLaneH + 4 : 0);
+    auto r = audioLanesArea();
     return r.removeFromTop((r.getHeight() - 8) / 3);
 }
 
 juce::Rectangle<int> Timeline::trackLane(int track) const
 {
-    auto r = laneArea().withTrimmedTop(18).withTrimmedBottom(videoLaneShown ? kVideoLaneH + 4 : 0);
+    auto r = audioLanesArea();
     const int h = (r.getHeight() - 8) / 3;
     r.removeFromTop(h + 4);
     if (track == 0) return r.removeFromTop(h);
@@ -3000,6 +3038,52 @@ void Timeline::paint(juce::Graphics& g)
         }
     }
 
+    // the CLICK track: the metronome's beats (bars brighter, numbered)
+    {
+        const auto cl = clickLane();
+        const bool on = player.isMetronomeOn();
+        g.setFont(Fonts::get().semibold(10.5f));
+        g.setColour(on ? text : textDim);
+        g.drawText("CLICK", juce::Rectangle<int>(4, cl.getY(), 88, cl.getHeight()), juce::Justification::centredLeft, false);
+        g.setColour(line);
+        g.drawRect(cl, 1);
+        if (!on)
+        {
+            g.setColour(textFaint);
+            g.setFont(Fonts::get().regular(9.5f));
+            g.drawText("metronome off - CLICK (below) switches it on", cl.reduced(8, 0), juce::Justification::centredLeft, true);
+        }
+        else
+        {
+            const double spb = 60.0 / std::max(20.0, player.getClickBpm());
+            const int beats = std::max(1, player.getClickBeats());
+            const bool beatsToo = spb / secondsPerPixel >= 5.0, barNumbers = spb * beats / secondsPerPixel >= 28.0;
+            const double barLen = spb * beats;
+            const auto first = (juce::int64) std::floor(v0 / spb);
+            const float top = (float) cl.getY() + 2.0f, bot = (float) cl.getBottom() - 2.0f;
+            const float dim = player.isClickInFiles() ? 1.0f : 0.6f;
+            g.setFont(Fonts::get().semibold(9.0f));
+            int drawn = 0;
+            for (juce::int64 b = std::max<juce::int64>(0, first); (double) b * spb <= v1 && drawn < 4000; ++b)
+            {
+                const bool bar = b % beats == 0;
+                if (!bar && !beatsToo) continue;
+                ++drawn;
+                const float x = timeToX((double) b * spb);
+                if (x < (float) lanes.getX()) continue;
+                g.setColour((bar ? accent : textDim).withMultipliedAlpha(dim));
+                g.drawLine(x, bar ? top : top + (bot - top) * 0.45f, x, bot, bar ? 1.5f : 1.0f);
+                if (bar && barNumbers)
+                {
+                    g.setColour(textFaint);
+                    g.drawText(juce::String((int) (b / beats) + 1), juce::Rectangle<float>(x + 3.0f, top, 30.0f, (bot - top) * 0.6f),
+                               juce::Justification::centredLeft, false);
+                }
+                if (bar && !beatsToo && (double) b * spb > v1 + barLen) break;
+            }
+        }
+    }
+
     auto drawLane = [&](juce::Rectangle<int> lane, juce::AudioThumbnail& th, double start, double length, juce::Colour c) {
         g.setColour(line);
         g.drawRect(lane, 1);
@@ -3487,6 +3571,15 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     juce::PropertiesFile::Options po;
     po.applicationName = "AMPSURD"; po.filenameSuffix = ".settings"; po.osxLibrarySubFolder = "Application Support";
     juce::PropertiesFile pf(po);
+    // CLICK track in saved files (owner 2026-12-14): remembered on this computer, off by default
+    player.setClickInFiles(pf.getBoolValue("clickInFiles", false));
+    timeline.onClickInFiles = [](bool on) {
+        juce::PropertiesFile::Options o2;
+        o2.applicationName = "AMPSURD"; o2.filenameSuffix = ".settings"; o2.osxLibrarySubFolder = "Application Support";
+        juce::PropertiesFile f(o2);
+        f.setValue("clickInFiles", on);
+        f.saveIfNeeded();
+    };
     // INPUT 2 LISTEN: remembered on this computer
     timeline.addAndMakeVisible(listenButton);
     listenButton.setWantsKeyboardFocus(false);
@@ -3502,7 +3595,8 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     clickButton.setToggleState(pf.getBoolValue("clickOn", false), juce::dontSendNotification);
     clickButton.setWantsKeyboardFocus(false);
     tapButton.setWantsKeyboardFocus(false);
-    clickButton.setTooltip("Metronome on / off. Heard, but never recorded. Runs also while stopped (to practise)");
+    clickButton.setTooltip("Metronome on / off (the CLICK track above BACKING). Heard; saved files contain it only when the CLICK track "
+                           "says IN SAVED FILES. Runs also while stopped (to practise)");
     tapButton.setTooltip("Tap the tempo: click TAP in time, at least twice");
     bpmSlider.setSliderStyle(juce::Slider::LinearHorizontal);
     bpmSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 20);

@@ -558,22 +558,16 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
 void PlayerRecorder::mixClicks(double* L, double* R, int n) noexcept
 {
     const int d = (int) clickDelay.size();
-    constexpr double ceiling = 0.891; // -1 dBFS, like the limiter
     for (int i = 0; i < n; ++i)
     {
         // delayed by the limiter's look-ahead: the click stays exactly in time with the music
         const double raw = clickDelay[(size_t) clickDelayPos];
         clickDelay[(size_t) clickDelayPos] = clickBlock[(size_t) i];
-        clickBlock[(size_t) i] = 0.0;
+        clickBlock[(size_t) i] = raw;
         if (++clickDelayPos >= d) clickDelayPos = 0;
-        if (raw == 0.0) continue;
-        // loud, but never above -1 dBFS by itself (soft), and only into the headroom the music leaves
-        double c = 0.7 * std::tanh(raw / 0.7);
-        const double lo = -ceiling - juce::jmin(L[i], R[i]), hi = ceiling - juce::jmax(L[i], R[i]);
-        c = lo > hi ? 0.0 : std::min(hi, std::max(lo, c));
-        L[i] += c;
-        R[i] += c;
     }
+    mixClickInto(L, R, clickBlock.data(), n);
+    std::fill(clickBlock.begin(), clickBlock.begin() + n, 0.0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -581,7 +575,7 @@ void PlayerRecorder::mixClicks(double* L, double* R, int n) noexcept
 // ---------------------------------------------------------------------------------------------
 void PlayerRecorder::setMetronome(bool on, double bpm, int beatsPerBar, bool compound, float volumeDb, int bars)
 {
-    if (on && !clickOn.load()) { freeClickPos = 0; lastBeatIndex = std::numeric_limits<juce::int64>::min(); }
+    if (on && !clickOn.load()) { freeClickPos = 0; clickSynth.restartGrid(); }
     clickBpm.store(juce::jlimit(20.0, 400.0, bpm));
     clickBeats.store(juce::jlimit(1, 16, beatsPerBar));
     clickCompound.store(compound);
@@ -600,13 +594,31 @@ int PlayerRecorder::getCountInBeatsLeft() const
 
 void PlayerRecorder::addClicks(double* L, double* R, int n, double s0, int source) noexcept
 {
-    if (source != clickSource) { clickSource = source; lastBeatIndex = std::numeric_limits<juce::int64>::min(); }
-    const double spb = sampleRate * 60.0 / clickBpm.load(std::memory_order_relaxed);
-    const int beats = clickBeats.load(std::memory_order_relaxed);
-    const bool compound = clickCompound.load(std::memory_order_relaxed);
-    const double vol = 0.5 * juce::Decibels::decibelsToGain((double) clickVolDb.load(std::memory_order_relaxed), -100.0);
-    const int clickLen = (int) (0.045 * sampleRate);
-    const double decay = std::exp(-1.0 / (0.009 * sampleRate)), attack = 1.0 / std::max(1.0, 0.001 * sampleRate);
+    juce::ignoreUnused(L, R);
+    if (source != clickSource) { clickSource = source; clickSynth.restartGrid(); }
+    clickSynth.render(clickBlock.data(), n, s0, clickParams(), &currentBeat); // mixed after the limiter (mixClicks)
+}
+
+PlayerRecorder::ClickParams PlayerRecorder::clickParams() const noexcept
+{
+    ClickParams p;
+    p.sampleRate = sampleRate;
+    p.bpm = clickBpm.load(std::memory_order_relaxed);
+    p.beats = clickBeats.load(std::memory_order_relaxed);
+    p.compound = clickCompound.load(std::memory_order_relaxed);
+    p.volumeDb = clickVolDb.load(std::memory_order_relaxed);
+    p.sound = clickSound.load(std::memory_order_relaxed);
+    return p;
+}
+
+void PlayerRecorder::ClickSynth::render(double* out, int n, double s0, const ClickParams& p, std::atomic<int>* beatOut) noexcept
+{
+    const double sr = p.sampleRate;
+    const double spb = sr * 60.0 / p.bpm;
+    const int beats = std::max(1, p.beats);
+    const double vol = 0.5 * juce::Decibels::decibelsToGain((double) p.volumeDb, -100.0);
+    const int clickLen = (int) (0.045 * sr);
+    const double decay = std::exp(-1.0 / (0.009 * sr)), attack = 1.0 / std::max(1.0, 0.001 * sr);
     for (int i = 0; i < n; ++i)
     {
         const double sPos = s0 + i;
@@ -615,23 +627,25 @@ void PlayerRecorder::addClicks(double* L, double* R, int n, double s0, int sourc
         {
             const bool onTheBeat = sPos - (double) beat * spb < 1.0 + 1e-6; // not after a jump into the middle of a beat
             lastBeatIndex = beat;
-            if (!onTheBeat) continue;
-            const int inBar = (int) (((beat % beats) + beats) % beats);
-            const bool accent = inBar == 0 && beats > 1, second = compound && beats == 6 && inBar == 3; // 1 beat = all clicks alike
-            clickFreq = accent ? 1600.0 : second ? 1250.0 : 1000.0;
-            clickAmp = vol * (accent ? 1.0 : second ? 0.8 : 0.6);
-            clickPos = 0;
-            clickSoundNow = clickSound.load(std::memory_order_relaxed);
-            // HI-HAT: the same noise every time (so EVEN clicks are identical); accent = a little longer
-            hatSeed = 0x9E3779B9u;
-            hatX1 = hatX2 = 0.0;
-            hatDecay = std::exp(-1.0 / ((accent ? 0.035 : second ? 0.028 : 0.022) * sampleRate));
-            currentBeat.store(inBar, std::memory_order_relaxed);
+            if (onTheBeat)
+            {
+                const int inBar = (int) (((beat % beats) + beats) % beats);
+                const bool accent = inBar == 0 && beats > 1, second = p.compound && beats == 6 && inBar == 3; // 1 beat = all clicks alike
+                freq = accent ? 1600.0 : second ? 1250.0 : 1000.0;
+                amp = vol * (accent ? 1.0 : second ? 0.8 : 0.6);
+                pos = 0;
+                soundNow = p.sound;
+                // HI-HAT: the same noise every time (so EVEN clicks are identical); accent = a little longer
+                hatSeed = 0x9E3779B9u;
+                hatX1 = hatX2 = 0.0;
+                hatDecay = std::exp(-1.0 / ((accent ? 0.035 : second ? 0.028 : 0.022) * sr));
+                if (beatOut != nullptr) beatOut->store(inBar, std::memory_order_relaxed);
+            }
         }
-        if (clickPos >= 0)
+        if (pos >= 0)
         {
             double v = 0.0;
-            if (clickSoundNow == 1)
+            if (soundNow == 1)
             {
                 // white noise, twice differentiated (+12 dB/octave: bright, like a closed hi-hat), fast decay
                 hatSeed ^= hatSeed << 13;
@@ -641,16 +655,32 @@ void PlayerRecorder::addClicks(double* L, double* R, int n, double s0, int sourc
                 const double d2 = x - 2.0 * hatX1 + hatX2;
                 hatX2 = hatX1;
                 hatX1 = x;
-                v = 0.5 * d2 * clickAmp * std::min(1.0, clickPos * attack) * std::pow(hatDecay, (double) clickPos);
+                v = 0.5 * d2 * amp * std::min(1.0, pos * attack) * std::pow(hatDecay, (double) pos);
             }
             else
             {
-                const double env = clickAmp * std::min(1.0, clickPos * attack) * std::pow(decay, (double) clickPos);
-                v = env * std::sin(2.0 * juce::MathConstants<double>::pi * clickFreq * clickPos / sampleRate);
+                const double env = amp * std::min(1.0, pos * attack) * std::pow(decay, (double) pos);
+                v = env * std::sin(2.0 * juce::MathConstants<double>::pi * freq * pos / sr);
             }
-            clickBlock[(size_t) i] += v; // mixed after the limiter (mixClicks)
-            if (++clickPos >= clickLen) clickPos = -1;
+            out[i] += v;
+            if (++pos >= clickLen) pos = -1;
         }
+    }
+}
+
+void PlayerRecorder::mixClickInto(double* L, double* R, const double* click, int n) noexcept
+{
+    constexpr double ceiling = 0.891; // -1 dBFS, like the limiter
+    for (int i = 0; i < n; ++i)
+    {
+        const double raw = click[i];
+        if (raw == 0.0) continue;
+        // loud, but never above -1 dBFS by itself (soft), and only into the headroom the music leaves
+        double c = 0.7 * std::tanh(raw / 0.7);
+        const double lo = -ceiling - juce::jmin(L[i], R[i]), hi = ceiling - juce::jmax(L[i], R[i]);
+        c = lo > hi ? 0.0 : std::min(hi, std::max(lo, c));
+        L[i] += c;
+        R[i] += c;
     }
 }
 
@@ -924,7 +954,7 @@ void PlayerRecorder::record()
             {
                 const double spb = sampleRate * 60.0 / clickBpm.load();
                 countInEnd = songPos.load();
-                lastBeatIndex = std::numeric_limits<juce::int64>::min();
+                clickSynth.restartGrid();
                 const int perBar = clickBeats.load() > 1 ? clickBeats.load() : 4; // EVEN: a count-in bar = 4 clicks
                 countInLeft.store((juce::int64) std::llround(spb * perBar * countInBars.load()));
             }
@@ -1368,6 +1398,8 @@ struct MixSpec
     struct Take { bool on = false; juce::File file; double gain = 1.0; juce::int64 start = 0; };
     std::array<Take, PlayerRecorder::kTracks> takes;
     juce::int64 start = 0, end = 0;
+    bool click = false;                 // the CLICK track is part of the file (owner 2026-12-14)
+    PlayerRecorder::ClickParams clickParams;
 };
 
 // renders [start, end) of the timeline in chunks; sink(L, R, n) gets the limited result
@@ -1394,6 +1426,8 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
     std::vector<float> oL(chunk), oR(chunk);
     juce::int64 pos = m.start, dropped = 0;
     const juce::int64 total = m.end - m.start + la;
+    PlayerRecorder::ClickSynth clicks;
+    std::vector<double> cl(chunk);
     juce::int64 done = 0;
     // the backing starts at 0 (m.start is 0 whenever there is a backing track)
     std::array<juce::int64, PlayerRecorder::kTracks> consumed {}; // samples of each take read so far
@@ -1437,6 +1471,14 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
             }
         }
         lim.process(L.data(), R.data(), n);
+        if (m.click)
+        {
+            // as heard: the clicks after the limiter, into the headroom the music leaves; the limiter's output is
+            // `la` samples late, so the clicks are made for the timeline position la samples back
+            std::fill(cl.begin(), cl.begin() + n, 0.0);
+            clicks.render(cl.data(), n, (double) (pos - la), m.clickParams, nullptr);
+            PlayerRecorder::mixClickInto(L.data(), R.data(), cl.data(), n);
+        }
         // drop the limiter's look-ahead at the beginning, so the result starts exactly at `start`
         const int skip = (int) std::min<juce::int64>(la - dropped, n);
         dropped += skip;
@@ -1452,6 +1494,7 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
 
 juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float>& out, int& startOffset)
 {
+    const bool withClick = true;
     MixSpec m;
     m.backing = withBacking && backingReady.load();
     m.backingFile = backingFile;
@@ -1471,6 +1514,8 @@ juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float
     const bool anyTake = takeEnd > 0;
     m.start = backingReady.load() ? 0 : (anyTake ? firstTake : 0);
     m.end = std::max(m.backing ? backingLength.load() : 0, takeEnd);
+    m.click = withClick && clickInFiles.load() && clickOn.load();
+    m.clickParams = clickParams();
     startOffset = (int) m.start;
     if (m.end <= m.start) return "Nothing to export yet.";
     out.setSize(2, (int) (m.end - m.start));
@@ -1485,6 +1530,7 @@ juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float
 
 juce::String PlayerRecorder::runExport(const juce::File& dest, ExportOptions o)
 {
+    const bool withClick = o.withClick;
     MixSpec m;
     m.backing = o.withBacking && backingReady.load();
     m.backingFile = backingFile;
@@ -1505,6 +1551,8 @@ juce::String PlayerRecorder::runExport(const juce::File& dest, ExportOptions o)
     // the recordings alone still start at the backing's start (they line up with it in a DAW)
     m.start = backingReady.load() ? 0 : (anyTake ? firstTake : 0);
     m.end = std::max(m.backing ? backingLength.load() : 0, takeEnd);
+    m.click = withClick && clickInFiles.load() && clickOn.load();
+    m.clickParams = clickParams();
     if (m.end <= m.start) return "Nothing to export yet.";
 
 
@@ -1604,6 +1652,7 @@ void PlayerRecorder::bounce(std::function<void(const juce::String&)> done)
     o.format = 2; // 32-bit float at the session rate: no loss
     o.rate = sampleRate;
     o.withBacking = true;
+    o.withClick = false; // the CLICK track stays its own track (else it would be heard twice)
     exportAudio(file, o, [this, file, done](const juce::String& err) {
         const auto e = err.isEmpty() ? adoptBounce(file) : err;
         if (done) done(e);
@@ -1618,6 +1667,7 @@ juce::String PlayerRecorder::bounceNow()
     o.format = 2;
     o.rate = sampleRate;
     o.withBacking = true;
+    o.withClick = false; // the CLICK track stays its own track (else it would be heard twice)
     const auto err = runExport(file, o);
     return err.isEmpty() ? adoptBounce(file) : err;
 }

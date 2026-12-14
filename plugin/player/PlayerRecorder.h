@@ -56,6 +56,7 @@ public:
         int format = 0;          // index into formatNames()
         double rate = 44100.0;   // 44100 / 48000 / 96000
         bool withBacking = true; // false: guitar only (aligned to the backing's start)
+        bool withClick = true;   // the CLICK track when it is switched into saved files (BOUNCE: never - it stays its own track)
     };
     static juce::StringArray formatNames();   // WAV 16-bit (CD) ... FLAC 24-bit
     static juce::Array<double> exportRates(); // 44.1, 48, 96 kHz
@@ -277,6 +278,31 @@ public:
     bool isCountingIn() const { return countInLeft.load(std::memory_order_relaxed) > 0; }
     int getCountInBeatsLeft() const;
     int getCurrentBeat() const { return currentBeat.load(std::memory_order_relaxed); } // 0-based in the bar, -1 = silent
+    // CLICK track (owner 2026-12-14): the metronome as its own track above BACKING. In saved files: the clicks are
+    // also in SAVE AS (audio, with or without backing) and in saved videos - only while the metronome is ON. Off by
+    // default (the click is heard, never recorded). BOUNCE never takes it (the click stays its own track).
+    void setClickInFiles(bool on) { clickInFiles.store(on); }
+    bool isClickInFiles() const { return clickInFiles.load(); }
+    bool isMetronomeOn() const { return clickOn.load(); }
+    double getClickBpm() const { return clickBpm.load(); }
+    int getClickBeats() const { return clickBeats.load(); }
+
+    // the click's sound, one instance per grid (live; each saved file has its own)
+    struct ClickParams { double sampleRate = 48000.0, bpm = 120.0; int beats = 4; bool compound = false; float volumeDb = -12.0f; int sound = 0; };
+    struct ClickSynth
+    {
+        void restartGrid() noexcept { lastBeatIndex = std::numeric_limits<juce::int64>::min(); }
+        // adds the clicks of samples [s0, s0 + n) of the beat grid (0 = the song's start) to out
+        void render(double* out, int n, double s0, const ClickParams&, std::atomic<int>* beatOut) noexcept;
+        juce::int64 lastBeatIndex = std::numeric_limits<juce::int64>::min();
+        int pos = -1, soundNow = 0;
+        double freq = 1000.0, amp = 0.0;
+        juce::uint32 hatSeed = 1;
+        double hatX1 = 0.0, hatX2 = 0.0, hatDecay = 1.0;
+    };
+    // the click on top of limited music: soft-limited, only into the headroom left to -1 dBFS
+    static void mixClickInto(double* L, double* R, const double* click, int n) noexcept;
+
     // Audio thread helper (public for tests): adds clicks for samples [s0, s0 + n) of the beat grid.
     void addClicks(double* L, double* R, int n, double s0, int source) noexcept; // source: 0 free, 1 song, 2 count-in
 
@@ -416,14 +442,12 @@ private:
     std::atomic<int> clickBeats { 4 }, countInBars { 0 }, currentBeat { -1 };
     std::atomic<float> clickVolDb { -12.0f };
     std::atomic<juce::int64> countInLeft { 0 };
-    juce::int64 countInEnd = 0, freeClickPos = 0, lastBeatIndex = std::numeric_limits<juce::int64>::min();
-    int clickPos = -1;            // samples since the current click started (-1: none)
+    juce::int64 countInEnd = 0, freeClickPos = 0;
     int clickSource = -1;         // which grid the last clicks came from (a change restarts the grid)
-    double clickFreq = 1000.0, clickAmp = 0.0;
     std::atomic<int> clickSound { 0 };
-    int clickSoundNow = 0;
-    juce::uint32 hatSeed = 1;
-    double hatX1 = 0.0, hatX2 = 0.0, hatDecay = 1.0;
+    std::atomic<bool> clickInFiles { false };
+    ClickSynth clickSynth;
+    ClickParams clickParams() const noexcept;
 
     double sampleRate = 48000.0;
     int maxBlock = 512;

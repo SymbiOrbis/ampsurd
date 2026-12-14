@@ -21,6 +21,8 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.42 (beta)
+
 - Windows: saving into a deep folder works again. Export pack (and saving a preset, a tone, an EQ preset or a built
   AMPSURD amp) failed with "Could not write ..." when the path was about 247 characters or longer - the temporary
   file AMPSURD wrote first got a longer name than Windows' classic 259-character limit. Now any length works (also
@@ -35,6 +37,10 @@ VIDEO in the player).
   corner still sets any size). Any time, also while recording.
 - EDIT tab: the picture now shows the screen box (and SWAP) where the saved video will have it, so you can check it
   before SAVE MP4. A box moved or resized after a take applies to the whole take - SAVE MP4 again to get it.
+- Player: a new CLICK track above BACKING shows the metronome's bars and beats. Its button decides whether the click
+  is part of what you save: NOT IN FILES (default - heard, never saved) or IN SAVED FILES (SAVE AS audio and saved
+  videos contain the click while the metronome is on, exactly on the beat). BOUNCE never takes the click - it stays
+  its own track. The choice is remembered on this computer.
 
 ## AMPSURD 0.9.41 (beta)
 

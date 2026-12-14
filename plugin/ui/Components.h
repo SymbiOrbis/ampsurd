@@ -672,6 +672,11 @@ public:
     std::function<void(int track)> onInputSource;        // a track's name was clicked: choose its interface input
     std::function<juce::String(int track)> inputSourceName; // the interface input a track records ("" = none chosen)
     std::function<float(int lane)> meterLevel; // 0 backing, 1 + track: the level (gain) for the strip's meter
+    // CLICK track (owner 2026-12-14): a thin lane above BACKING with the metronome's beats; its button decides
+    // whether the click is part of saved files (SAVE AS, videos)
+    std::function<void(bool)> onClickInFiles;
+    juce::Rectangle<int> clickLane() const;
+    juce::TextButton& getClickFilesButton() { return clickFiles; }
     // VIDEO lane (owner 2026-12-04): shown under the tracks when the take has a video. Drag across it = choose a part
     // to cut (picture + sound, or picture only); drag a cut's edges; right-click a cut = remove / change it.
     std::function<void(const juce::String&)> onVideoEdited; // a cut was made / changed / removed (the status text)
@@ -724,6 +729,10 @@ private:
     juce::ScrollBar scroll { false }; // wide horizontal bar under the tracks: drag to move along the song
     std::array<juce::Slider, kTracks> pans; // PAN of each recording track (knob in its strip)
     juce::Slider backPan;                   // the backing's balance
+    juce::TextButton clickFiles { "NOT IN FILES" }; // the CLICK track: part of saved files or not
+    static constexpr int kClickLaneH = 22;
+    double clickShown = -2.0;
+    juce::Rectangle<int> audioLanesArea() const; // under the ruler and the CLICK lane: BACKING, the tracks
     std::array<ArmButton, kTracks> arms;
     DeleteBox delBacking;
     std::array<DeleteBox, kTracks> delTracks;
