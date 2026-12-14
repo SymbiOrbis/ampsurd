@@ -6,7 +6,13 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
-## 2026-12-14 — Camera recorded at 640x480 although it can do 1280x720 (not released yet) - Claude (Opus 5.5)
+## 2026-12-14 — Release 0.9.43 - Claude (Opus 5.5)
+
+- Owner: "yes" (publish the camera size fix + DRUMS as 0.9.43). Windows files to be signed by the owner.
+
+---
+
+## 2026-12-14 — Camera recorded at 640x480 although it can do 1280x720 - Claude (Opus 5.5)
 
 - Owner: "the resolution of the video is very bad". His files (linked computer): AMPSURD video 2026-12-14 22-10-29.mp4
   = 640x480, 2.0 Mbit/s; the camera file Video 2026-12-14 22-07-53.mp4 640x480 (the screen file 1920x1072 is fine).

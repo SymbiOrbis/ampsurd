@@ -21,6 +21,8 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.43 (beta)
+
 - Windows camera: AMPSURD used the camera's own current setting first (since 0.9.38) - a webcam left at 640x480 was
   recorded at 640x480 although it can do 1280x720. Now AMPSURD's best size (up to 1280x720, 24+ fps) is tried first
   when it is larger; the camera's own setting comes right after it (phone / virtual cameras that send an empty picture
