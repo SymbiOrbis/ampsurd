@@ -833,7 +833,8 @@ private:
                     offered = sizeList(v);
                 }
 
-                // the order: the SIZE chosen by the user, the camera's own setting, then AMPSURD's ranking
+                // the order: the SIZE chosen by the user, the camera's own setting (AMPSURD's best size before it when that
+                // is larger), then AMPSURD's ranking
                 std::vector<const Format*> order;
                 auto add = [&order](const Format* f) { if (std::find(order.begin(), order.end(), f) == order.end()) order.push_back(f); };
                 if (preferred.isNotEmpty())
@@ -855,7 +856,20 @@ private:
                     // not when it is choppy or very large (more than 1920 x 1080 costs CPU next to the amps)
                     if (o->fpsN > 0 && o->fps() < 23.5) info("its own setting is not tried first: below 24 fps");
                     else if ((double) o->w * o->h > 1920.0 * 1080.0) info("its own setting is not tried first: larger than 1920x1080");
-                    else add(o);
+                    else
+                    {
+                        // owner 2026-12-14 ("the resolution of the video is very bad"): a webcam left at a small setting
+                        // (LifeCam Cinema at 640x480 although it offers 1280x720 30 fps) - AMPSURD's best size first,
+                        // the camera's own setting right after it (a virtual / phone camera whose best size gives only
+                        // a flat picture is then skipped there and its own setting is used)
+                        const Format* best = !formats.empty() && formats.front().fps() >= 23.5 ? &formats.front() : nullptr;
+                        if (best != nullptr && (double) best->w * best->h > (double) o->w * o->h)
+                        {
+                            info("its own setting " + o->describe() + " is smaller than " + best->describe() + " - the larger one is tried first");
+                            add(best);
+                        }
+                        add(o);
+                    }
                 }
                 for (const auto& f : formats) add(&f);
                 if (order.empty()) order.push_back(nullptr);

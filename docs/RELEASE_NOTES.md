@@ -21,6 +21,10 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Windows camera: AMPSURD used the camera's own current setting first (since 0.9.38) - a webcam left at 640x480 was
+  recorded at 640x480 although it can do 1280x720. Now AMPSURD's best size (up to 1280x720, 24+ fps) is tried first
+  when it is larger; the camera's own setting comes right after it (phone / virtual cameras that send an empty picture
+  at the larger size still work). A SIZE chosen in the camera window still wins.
 - Player: a DRUMS track (above BACKING) - build a drum rhythm yourself. EDIT DRUMS (or a click on the track) opens
   the drum editor: up to 8 patterns (A-H) of 1-4 bars, a step grid with KICK, SNARE, HI-HAT, OPEN HAT, two TOMs,
   CRASH and RIDE (16 steps a bar in 4/4). Click a step = NORMAL, again = ACCENT, again = off; right-click = SOFT; drag

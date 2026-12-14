@@ -6,6 +6,20 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-14 — Camera recorded at 640x480 although it can do 1280x720 (not released yet) - Claude (Opus 5.5)
+
+- Owner: "the resolution of the video is very bad". His files (linked computer): AMPSURD video 2026-12-14 22-10-29.mp4
+  = 640x480, 2.0 Mbit/s; the camera file Video 2026-12-14 22-07-53.mp4 640x480 (the screen file 1920x1072 is fine).
+  Log: Microsoft LifeCam Cinema advertises YUY2 1280x720 30 fps, its own current setting is 640x480 30 fps, and since
+  0.9.38 (cameras in general) AMPSURD tries the camera's own setting first -> 640x480. The saved video takes the
+  camera's size (no SWAP), so the whole video was 640x480.
+- VideoCapture_win.cpp: when AMPSURD's best ranked format (>= 24 fps, up to 1280x720) is larger than the camera's own
+  setting, it is tried first and the own setting right after it (DroidCam & co.: a flat picture at the larger size is
+  skipped after 2 s, then the own setting). SIZE (user) still first. macOS unchanged (the system picks the format).
+- Workaround until the next version: SIZE 1280x720 in the camera window. Not tested with a camera (CI builds).
+
+---
+
 ## 2026-12-14 — DRUMS track + drum editor (not released yet) - Claude (Opus 5.5)
 
 - Owner: "how hard would it be add a new UI with a midi drum roll where the user can build a basic drum rhythm? The
