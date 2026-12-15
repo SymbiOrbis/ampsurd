@@ -70,7 +70,7 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.41 released 2026-12-10:** video window CLIPS tab (Clipchamp-like timeline: S split, move picture + sound together or alone, trim, fades in 0.5 s steps, SAVE MP4 as a new file); saved videos (also of older takes) open there. Windows files to be signed by the owner.
 
-**Not released yet (2026-12-15):** tempo / meter changes within a song (TEMPO on the CLICK lane), IMPORT MIDI (tempo + time signatures of a MIDI file); drum editor SONG as its own panel; one bar longer / shorter by dragging its song box's right edge; IR ATTACK knob + EXPORT IR (with the ATTACK and the IR EQ when on); player tracks taller (title row merged); X deletes the drum track (asks first). Not tried by a person yet.
+**Public beta v0.9.44 released 2026-12-15:** tempo / meter changes within a song (TEMPO on the CLICK lane), IMPORT MIDI (tempo + time signatures of a MIDI file); drum editor SONG as its own panel; one bar longer / shorter by dragging its song box's right edge; IR ATTACK knob + EXPORT IR (with the ATTACK and the IR EQ when on); player tracks taller (title row merged); X deletes the drum track (asks first). Not tried by a person yet. Windows files to be signed by the owner.
 
 **Public beta v0.9.43 released 2026-12-14:** DRUMS track + drum editor (8 patterns of 1-4 bars, step grid with 8 synthesised drums, 12 factory grooves, swing, song bars; in saved files or not; undo; projects); Windows camera: AMPSURD's best size (up to 1280x720) before a smaller own setting of the camera (the owner's LifeCam recorded 640x480). Not tested with a camera / heard on Windows / Mac yet. Windows files to be signed by the owner.
 

@@ -21,6 +21,10 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+(nothing yet)
+
+## AMPSURD 0.9.44 (beta)
+
 - Tempo and meter changes within a song: TEMPO on the CLICK lane (or a click on the CLICK lane at a bar) adds a change
   from that bar on (BPM + 2/4 ... 12/8, EVEN). The click, the drums, the CLICK / DRUMS lanes and saved files follow
   them; bar 1 is the metronome row. Undo with Ctrl+Z; saved with the project.

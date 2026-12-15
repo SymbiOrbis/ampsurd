@@ -6,6 +6,12 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-15 — Release 0.9.44 - Claude (Opus 5.5)
+
+- Owner: "yes please" to publishing. 0.9.44 = tempo / meter changes + IMPORT MIDI, SONG panel, bar length by dragging,
+  IR ATTACK + EXPORT IR (ATTACK + IR EQ), taller player tracks, X for the drum track. Version bumped (CMakeLists,
+  AMPSURD.iss), RELEASE_NOTES section, released with build-windows.yml publish_release=true.
+
 ## 2026-12-15 — EXPORT IR with the IR EQ; player less dense; delete the drum track - Claude (Opus 5.5)
 
 - Owner: the IR EQ in exported IRs, no choice - "if its on, it should be part of the export". AmpsurdProcessor::

@@ -84,19 +84,19 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
-## 3k15. Tempo / meter changes + IMPORT MIDI (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
+## 3k15. Tempo / meter changes + IMPORT MIDI (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 Changes from a bar on (BPM + meter) on the CLICK lane (TEMPO button / click a bar); click, drums, lanes, saved files follow;
 IMPORT MIDI takes a MIDI file's tempo and time signatures. Later: MIDI drum notes into drum patterns, gradual tempo
 (ritardando) inside a bar, a tempo change shown / edited in the drum editor.
 
-## 3k15b. Bar length by dragging a song box's right edge (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
+## 3k15b. Bar length by dragging a song box's right edge (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 One bar 2-8 beats (a tempo change at it + one back after it). Later maybe: extra beats repeat the groove's start.
 
-## 3k16. IR ATTACK knob + EXPORT IR (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
+## 3k16. IR ATTACK knob + EXPORT IR (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 Phase-only softening of the pick attack (0-5 ms, EQ kept) per amp in the IR editor; EXPORT IR writes the IR as heard.
 Later maybe: ATTACK on the whole-set export, a shape control (which frequencies are delayed).
 
-## 3k14b. Drum SONG panel (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
+## 3k14b. Drum SONG panel (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 SONG framed as its own section, bigger text / boxes. Proposed, waiting: adding bars by clicking the empty space, a SONG
 LENGTH number, INSERT / DUPLICATE.
 
