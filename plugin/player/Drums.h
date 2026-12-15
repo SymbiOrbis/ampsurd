@@ -134,6 +134,12 @@ private:
     int count = 1;
 };
 
+// ONE BAR LONGER / SHORTER (owner 2026-12-15: drag a song box's right edge): song bar `bar` gets `beats` clicks, the
+// bars after it keep what they had (a change at bar + 1 brings it back). Changes that change nothing are dropped.
+// base = the metronome row. Returns normalised changes.
+std::vector<TempoChange> withBarBeats(const Grid& base, std::vector<TempoChange> changes, int bar, int beats);
+int barBeatsRange(const Grid& barGrid, int& minBeats); // max clicks a bar can have in that grid (steps <= 32); min too
+
 // FACTORY GROOVES: name + a 1-bar pattern (4/4; 6/8 BALLAD in 12 steps)
 struct Groove { juce::String name; Pattern pattern; };
 const std::vector<Groove>& factoryGrooves();

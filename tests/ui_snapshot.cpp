@@ -2088,6 +2088,21 @@ int main(int argc, char** argv)
                           << (tempoB != nullptr) << "), drums follow the changes (" << pl->getDrumsLengthSeconds() << " s), undo (" << undoT << ")\n";
                 pl->setMetronome(false, 120.0, 4, false, -12.0f, 0);
             }
+            // BAR LENGTH (owner 2026-12-15): drag the right edge of song box 2 by 10 px = 5 beats; the editor shows it
+            {
+                const auto r = de.songBoxBounds(1);
+                const juce::Point<int> edge { r.getRight() - 2, r.getCentreY() }, to { edge.x + 10, edge.y };
+                de.mouseDown(mev(edge, edge, false));
+                de.mouseDrag(mev(to, edge, true));
+                save(de, out.getChildFile("19k_drums_bar_length_drag.png"));
+                de.mouseUp(mev(to, edge, true));
+                const auto ch = pl->getTempoChanges();
+                const bool five = ch.size() == 2 && ch[0].bar == 1 && ch[0].beats == 5 && ch[1].bar == 2 && ch[1].beats == 4
+                                  && std::abs(pl->getDrumsLengthSeconds() - 8.5) < 0.01 && pl->getDrums().bars.size() == 4;
+                const bool undoE = pl->undo() && pl->getTempoChanges().empty();
+                std::cout << (five && undoE ? "[PASS]" : "[FAIL]") << " BAR LENGTH: dragging song box 2's right edge -> bar 2 has 5 beats ("
+                          << five << ", " << pl->getDrumsLengthSeconds() << " s), one undo takes it back (" << undoE << ")\n";
+            }
             pl->setDrums({}, false);
             e->refreshAll();
             de.setLookAndFeel(nullptr);

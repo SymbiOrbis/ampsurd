@@ -39,6 +39,8 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
+    int songEdgeAt(juce::Point<int>) const;     // the song bar whose right edge is under the mouse (-1 none)
 
 private:
     void timerCallback() override;
@@ -69,6 +71,10 @@ private:
     int paintValue = -1;   // the value the drag sets (-1: not painting)
     int lastPaintInst = -1, lastPaintStep = -1;
     bool songPainting = false;
+    // dragging a song box's right edge: that bar gets more / fewer beats
+    int edgeBar = -1, edgeStartX = 0, edgeOrigBeats = 4, edgeBeats = 4;
+    bool edgeUndoDone = false;
+    std::vector<ampsurd::drums::TempoChange> edgeOrigTempo;
     int playStep = -1, playBar = -1;            // where the song is (shown while playing)
 };
 

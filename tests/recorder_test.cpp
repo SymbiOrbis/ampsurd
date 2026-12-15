@@ -927,6 +927,24 @@ int main()
                   "TEMPO CHANGES: 120 BPM 4/4, from bar 3 60 BPM 3/4 - bars at 0 / 2 / 4 / 7 s (" + juce::String(mapOk ? 1 : 0) + "); clicks in any block size at "
                   + coTxt.trim() + " (accents on bar 1: " + juce::String(accents ? 1 : 0) + "); drums " + koTxt.trim() + "; saved and read back");
 
+            // ONE BAR LONGER / SHORTER (dragging a song box's edge): bar 2 (index 1) 5 beats, then back to 4; again 4 = no changes
+            {
+                const auto v5 = dr::withBarBeats(grid, {}, 1, 5);
+                const dr::TempoMap m5(grid, v5);
+                const bool fiveOk = v5.size() == 2 && v5[0].bar == 1 && v5[0].beats == 5 && v5[1].bar == 2 && v5[1].beats == 4
+                                    && std::abs(m5.barStart(2) - 216000.0) < 1e-6 && std::abs(m5.barStart(3) - 312000.0) < 1e-6;
+                const auto back = dr::withBarBeats(grid, v5, 1, 4);
+                // inside the 3/4 part: bar 5 (index 4) 2 beats -> 2/4, bar 6 back to 3/4; the 3/4 change at bar 3 stays
+                const auto in34 = dr::withBarBeats(grid, ch, 4, 2);
+                const bool in34Ok = in34.size() == 3 && in34[0].bar == 2 && in34[1].bar == 4 && in34[1].beats == 2 && juce::exactlyEqual(in34[1].bpm, 60.0)
+                                    && in34[2].bar == 5 && in34[2].beats == 3;
+                int lo = 0;
+                const int hi44 = dr::barBeatsRange(grid, lo);
+                check(fiveOk && back.empty() && in34Ok && hi44 == 8 && lo == 2,
+                      "BAR LENGTH: dragging bar 2 to 5 beats = a 5/4 bar, bar 3 back in 4/4 (bar 3 at 4.5 s); back to 4 = no changes; "
+                      "a bar inside a 3/4 part -> 2/4 and back to 3/4; 2-8 beats in 4/4");
+            }
+
             // MIDI import: 4/4 120, bar 3 7/8 (quarter = 90: 180 eighths a minute), a tempo of 140 just after bar 5 starts
             juce::MidiFile mf;
             mf.setTicksPerQuarterNote(480);

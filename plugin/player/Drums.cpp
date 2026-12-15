@@ -143,6 +143,61 @@ void TempoMap::build(const Grid& base, const std::vector<TempoChange>& changes) 
     }
 }
 
+namespace
+{
+TempoChange stateAt(const Grid& base, const std::vector<TempoChange>& v, int bar)
+{
+    TempoChange c { 0, base.bpm, base.beats, base.compound && base.beats == 6, base.eighths() ? 8 : 4 };
+    for (const auto& x : v)
+        if (x.bar <= bar) c = x;
+    c.bar = bar;
+    return c;
+}
+bool sameState(const TempoChange& a, const TempoChange& b)
+{
+    return juce::exactlyEqual(a.bpm, b.bpm) && a.beats == b.beats && a.compound == b.compound && a.unit == b.unit;
+}
+} // namespace
+
+int barBeatsRange(const Grid& g, int& minBeats)
+{
+    minBeats = 2; // 1 click a bar is EVEN (4 alike) in a tempo change
+    int best = minBeats;
+    for (int n = 2; n <= 16; ++n)
+    {
+        Grid t = g;
+        t.beats = n;
+        t.compound = g.compound && n == 6;
+        if (t.clicksPerBar() * t.stepsPerClick() <= kMaxStepsPerBar) best = n;
+    }
+    return best;
+}
+
+std::vector<TempoChange> withBarBeats(const Grid& base, std::vector<TempoChange> v, int bar, int beats)
+{
+    v = normalisedTempo(std::move(v));
+    bar = juce::jlimit(0, kMaxSongBars, bar);
+    const auto here = stateAt(base, v, bar), next = stateAt(base, v, bar + 1);
+    auto c = here;
+    c.beats = juce::jlimit(1, 16, beats);
+    c.compound = here.compound && c.beats == 6;
+    if (here.compound && !c.compound) c.unit = 8;
+    v.push_back(c);
+    if (std::none_of(v.begin(), v.end(), [bar](const TempoChange& x) { return x.bar == bar + 1; }))
+        v.push_back(next);
+    v = normalisedTempo(std::move(v));
+    // drop changes that repeat what was already playing (also a bar-0 change equal to the metronome row)
+    std::vector<TempoChange> out;
+    TempoChange prev { 0, base.bpm, base.beats, base.compound && base.beats == 6, base.eighths() ? 8 : 4 };
+    for (const auto& x : v)
+    {
+        if (sameState(x, prev)) continue;
+        out.push_back(x);
+        prev = x;
+    }
+    return out;
+}
+
 TempoMap TempoMap::single(const Grid& g, double anchor) noexcept
 {
     TempoMap m;

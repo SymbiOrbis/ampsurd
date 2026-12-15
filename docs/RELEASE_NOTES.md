@@ -26,6 +26,8 @@ VIDEO in the player).
   them; bar 1 is the metronome row. Undo with Ctrl+Z; saved with the project.
 - IMPORT MIDI (TEMPO menu): takes the tempo and time signatures of a MIDI file - a click track or a song exported from
   your DAW (the notes are ignored). Tempo events inside a bar are moved to the nearest bar start.
+- Drum editor: drag the right edge of a SONG box to give that one bar more or fewer beats (2-8 in 4/4), e.g. a single
+  5/4 bar; the bars after it keep their meter. The box shows its beat count; Ctrl+Z takes it back.
 - Drum editor: SONG is its own framed panel with bigger explanations and bigger, numbered bar boxes.
 
 ## AMPSURD 0.9.43 (beta)

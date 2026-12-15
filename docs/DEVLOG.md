@@ -6,6 +6,18 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-15 — Bar length by dragging a song box's edge; IR attack question - Claude (Opus 5.5)
+
+- Owner: keep "drag the last box to extend the song"; wants to shorten / prolong one bar by any number of beats by
+  dragging the box's right edge. DrumEditor: right 5 px of a song box = resize cursor; dragging 10 px = 1 beat, 2..8 beats
+  in quarters (2..16 eighths, max 32 steps a bar). drums::withBarBeats(base, changes, bar, beats) writes a tempo change
+  at that bar + one at bar + 1 restoring the old meter, then drops changes that repeat the state before them (dragging back
+  removes them). One undo step per drag. Box shows its beat count bottom-right where it differs from bar 1.
+  Extra beats play the pattern's steps there (empty in a 4/4 groove) - not wrapped. Tests: recorder_test BAR LENGTH,
+  ui_snapshot BAR LENGTH (19k).
+- Owner question (ChatGPT text): synthetic IRs with "slower" attack (phase / dispersion keeping the magnitude). Answered
+  with a proposal (ATTACK knob = allpass dispersion on the cab, or 3 IR variants per cab); waiting for his decision.
+
 ## 2026-12-15 — Tempo / meter changes, IMPORT MIDI; SONG panel - Claude (Opus 5.5)
 
 - Owner: the drum SONG was too hidden and its text too small - "separate the song visually as its own thing". DrumEditor:

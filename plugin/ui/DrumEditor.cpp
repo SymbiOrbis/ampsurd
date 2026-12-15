@@ -414,10 +414,12 @@ void DrumEditor::paint(juce::Graphics& g)
     g.drawText(juce::String((int) song.bars.size()) + (song.bars.size() == 1 ? " bar" : " bars") + " - only the bars here are played",
                sp.getX() + 80, sp.getY() + 10, addBarsButton.getX() - sp.getX() - 90, 26, juce::Justification::centredLeft, true);
     g.setColour(text);
-    g.drawText("One box = one bar of the song, the letter = the pattern it plays.  Click a box (or drag across boxes) = pattern "
-                   + letter(shown) + " plays there.  Click + = one more bar.  Right-click a box = more.",
+    g.drawText("One box = one bar, its letter = the pattern it plays.  Click / drag over boxes = pattern " + letter(shown)
+                   + " there.  + = one more bar.  Drag a box's right edge = more / fewer beats.  Right-click = more.",
                sp.getX() + 12, sp.getY() + 44, sp.getWidth() - 24, 20, juce::Justification::centredLeft, true);
     const auto sa = songArea();
+    const auto map = player.tempoMap();
+    const auto beatsOf = [&map](int bar) { return map.gridAtBar(bar).clicksPerBar(); };
     for (int b = 0; b <= (int) song.bars.size(); ++b)
     {
         const auto r = songBoxBounds(b);
@@ -446,6 +448,22 @@ void DrumEditor::paint(juce::Graphics& g)
             g.setColour(p == shown ? onText : text);
             g.setFont(Fonts::get().semibold(juce::jlimit(10.0f, 15.0f, r.getHeight() * 0.45f)));
             g.drawText(letter(p), r, juce::Justification::centred, false);
+        }
+        // a bar with other beats than bar 1 (or being dragged): its beat count
+        const bool dragged = b == edgeBar;
+        if ((dragged || beatsOf(b) != map.segment(0).grid.clicksPerBar()) && r.getHeight() >= 18)
+        {
+            g.setColour(dragged ? accent : (p == shown ? onText.withAlpha(0.8f) : accent.brighter(0.3f)));
+            g.setFont(Fonts::get().semibold(9.5f));
+            g.drawText(juce::String(beatsOf(b)), r.reduced(5, 1), juce::Justification::bottomRight, false);
+        }
+        if (dragged)
+        {
+            g.setColour(accent);
+            g.fillRect(r.getRight() - 3, r.getY(), 3, r.getHeight());
+            g.setFont(Fonts::get().semibold(12.0f));
+            const auto tip = juce::Rectangle<int>(r.getX() - 20, r.getY() - 18, 90, 16);
+            g.drawText(juce::String(edgeBeats) + " beats", tip, juce::Justification::centredLeft, false);
         }
     }
 }
@@ -477,6 +495,16 @@ void DrumEditor::mouseDown(const juce::MouseEvent& e)
             player.auditionDrum(inst, paintValue);
         return;
     }
+    if (const int eb = songEdgeAt(p); eb >= 0 && !e.mods.isPopupMenu())
+    {
+        edgeBar = eb;
+        edgeStartX = p.x;
+        edgeOrigTempo = song.tempo;
+        edgeOrigBeats = edgeBeats = player.tempoMap().gridAtBar(eb).clicksPerBar();
+        edgeUndoDone = false;
+        repaint();
+        return;
+    }
     const int b = songBarAt(p);
     if (b < 0) return;
     if (e.mods.isPopupMenu() && b < (int) song.bars.size()) { songMenu(b); return; }
@@ -501,6 +529,22 @@ void DrumEditor::mouseDrag(const juce::MouseEvent& e)
         edit([this, inst, idx](dr::Song& s) { s.patterns[(size_t) shown].hits[(size_t) inst][(size_t) idx] = (juce::uint8) paintValue; }, false);
         return;
     }
+    if (edgeBar >= 0)
+    {
+        const auto map = player.tempoMap();
+        int lo = 2;
+        const int hi = dr::barBeatsRange(map.gridAtBar(edgeBar), lo);
+        const int want = juce::jlimit(lo, hi, edgeOrigBeats + (int) std::lround((p.x - edgeStartX) / 10.0));
+        if (want == edgeBeats) return;
+        edgeBeats = want;
+        auto v = want == edgeOrigBeats ? edgeOrigTempo
+                                       : dr::withBarBeats(player.drumGrid(), edgeOrigTempo, edgeBar, want);
+        player.setTempoChanges(std::move(v), !edgeUndoDone);
+        edgeUndoDone = true;
+        song = player.getDrums();
+        repaint();
+        return;
+    }
     if (songPainting)
     {
         const int b = songBarAt(p);
@@ -513,8 +557,26 @@ void DrumEditor::mouseDrag(const juce::MouseEvent& e)
     }
 }
 
+void DrumEditor::mouseMove(const juce::MouseEvent& e)
+{
+    setMouseCursor(songEdgeAt(e.getPosition()) >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+}
+
+int DrumEditor::songEdgeAt(juce::Point<int> p) const
+{
+    if (!songArea().expanded(4, 0).contains(p)) return -1;
+    for (int b = 0; b < (int) song.bars.size(); ++b)
+    {
+        const auto r = songBoxBounds(b);
+        if (p.y >= r.getY() && p.y < r.getBottom() && p.x >= r.getRight() - 5 && p.x < r.getRight() + 4) return b;
+        if (r.getY() > p.y) break;
+    }
+    return -1;
+}
+
 void DrumEditor::mouseUp(const juce::MouseEvent&)
 {
+    if (edgeBar >= 0) { edgeBar = -1; repaint(); }
     paintValue = -1;
     lastPaintInst = lastPaintStep = -1;
     songPainting = false;
