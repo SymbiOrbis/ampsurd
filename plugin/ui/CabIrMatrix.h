@@ -62,7 +62,8 @@ public:
     const std::array<int, 9>& getOffsets() const { return offsets; }
     void flush() { timerCallback(); } // tests: send the pending IR now
     // the WAV of a point, levelled like the original set (all equally loud, peak of the original 144's loudest -1 dBFS)
-    static bool writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error, double attackMs = 0.0);
+    static bool writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error, double attackMs = 0.0,
+                            const std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>* eq = nullptr);
 
 private:
     void timerCallback() override;

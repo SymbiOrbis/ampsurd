@@ -675,6 +675,9 @@ public:
     explicit Timeline(PlayerRecorder&);
     // the X before each track: the panel deletes (backing: removeBacking, a recording track: clearTake(track) - UNDO brings it back)
     std::function<void()> onDeleteBacking;
+    std::function<void()> onDeleteDrums;
+    juce::Button& deleteDrumsBox() { return delDrums; }      // tests
+    juce::Button& confirmDeleteButton() { return confirmYes; }
     std::function<void(int track)> onDeleteTrack;
     std::function<void(int track)> onArm;     // the ARM switch of a recording track was clicked (also while recording)
     std::function<void(int track)> onInputSource;        // a track's name was clicked: choose its interface input
@@ -732,7 +735,9 @@ private:
     static constexpr int kBoxW = 22;   // the delete box right before each track
     static constexpr int kLabelW = 272; // left column: the strips (name / input, VOL, PAN, meter, button, ARM, delete)
     juce::Rectangle<int> laneRect(int lane) const { return lane == 0 ? backingLane() : trackLane(lane - 1); }
-    void askDelete(int which);         // 0 backing, 1 + track: shows DELETE / CANCEL over that track
+    void askDelete(int which);         // 0 backing, 1 + track, kConfirmDrums: shows DELETE / CANCEL over that track
+    static constexpr int kConfirmDrums = 100;
+    juce::Rectangle<int> confirmLane() const;
     juce::Rectangle<int> laneArea() const { return getLocalBounds().withTrimmedLeft(kLabelW).withTrimmedBottom(kScrollH + 4); }
     static constexpr int kScrollH = 8; // half of the first version (owner, 2026-10-22)
     void scrollBarMoved(juce::ScrollBar*, double newRangeStart) override;
@@ -757,7 +762,7 @@ private:
     juce::String clickShown;
     juce::Rectangle<int> audioLanesArea() const; // under the ruler and the CLICK lane: BACKING, the tracks
     std::array<ArmButton, kTracks> arms;
-    DeleteBox delBacking;
+    DeleteBox delBacking, delDrums; // delDrums: the whole drum track (patterns + song; the tempo changes stay)
     std::array<DeleteBox, kTracks> delTracks;
     juce::TextButton confirmYes { "DELETE" }, confirmNo { "CANCEL" };
     int confirming = -1;              // which track asks "delete?" (-1 none)

@@ -2375,6 +2375,9 @@ Timeline::Timeline(PlayerRecorder& p) : player(p)
     drumsEdit.onClick = [this] { if (onEditDrums) onEditDrums(-1); };
     addAndMakeVisible(drumsEdit);
 
+    delDrums.setTooltip("Delete the drum track - all patterns and the song - asks first (Ctrl+Z brings it back; tempo changes stay)");
+    delDrums.onClick = [this] { askDelete(kConfirmDrums); };
+    addAndMakeVisible(delDrums);
     delBacking.setTooltip("Delete the backing track - asks first (Ctrl+Z brings it back)");
     delBacking.onClick = [this] { askDelete(0); };
     addAndMakeVisible(delBacking);
@@ -2383,6 +2386,7 @@ Timeline::Timeline(PlayerRecorder& p) : player(p)
     confirmYes.onClick = [this] {
         const int which = confirming;
         askDelete(-1);
+        if (which == kConfirmDrums) { if (onDeleteDrums) onDeleteDrums(); return; }
         if (which == 0 && onDeleteBacking) onDeleteBacking();
         if (which >= 1 && onDeleteTrack) onDeleteTrack(which - 1);
     };
@@ -2536,6 +2540,13 @@ void Timeline::askTempoChange(int bar)
     }), false);
 }
 
+juce::Rectangle<int> Timeline::confirmLane() const
+{
+    // the thin DRUMS lane: the question covers it and the top of BACKING (room for the buttons)
+    if (confirming == kConfirmDrums) return drumsLane().withHeight(28);
+    return confirming == 0 ? backingLane() : trackLane(confirming - 1);
+}
+
 void Timeline::askDelete(int which)
 {
     confirming = which;
@@ -2549,6 +2560,9 @@ void Timeline::refreshDeleteBoxes(bool recording)
 {
     const bool b = !recording && player.hasBacking();
     delBacking.setEnabled(b);
+    const auto& dd = player.getDrums();
+    const bool drumsThere = !recording && (!dd.bars.empty() || std::any_of(dd.patterns.begin(), dd.patterns.end(), [](const auto& p) { return !p.isEmpty(); }));
+    delDrums.setEnabled(drumsThere);
     bool ok[kTracks] {};
     for (int t = 0; t < kTracks; ++t)
     {
@@ -2582,7 +2596,8 @@ void Timeline::refreshDeleteBoxes(bool recording)
     clickNow << (player.isMetronomeOn() ? 1 : 0) << ":" << player.getClickBpm() << ":" << player.getClickBeats();
     for (const auto& c : player.getTempoChanges()) clickNow << ";" << c.bar << ":" << c.bpm << ":" << c.beats << ":" << c.unit;
     if (clickNow != clickShown) { clickShown = clickNow; repaint(); }
-    if ((confirming == 0 && !b) || (confirming >= 1 && !ok[confirming - 1])) askDelete(-1);
+    if ((confirming == 0 && !b) || (confirming == kConfirmDrums && !drumsThere)
+        || (confirming >= 1 && confirming <= kTracks && !ok[confirming - 1])) askDelete(-1);
 }
 
 void Timeline::resized()
@@ -2599,6 +2614,8 @@ void Timeline::resized()
         tempoButton.setBounds(juce::Rectangle<int>(210, cl.getY(), 56, cl.getHeight()));
         const auto dl = drumsLane();
         drumsEdit.setBounds(juce::Rectangle<int>(94, dl.getY(), 112, dl.getHeight()));
+        const int ds = juce::jmin(bs, dl.getHeight());
+        delDrums.setBounds(juce::Rectangle<int>(stripCell(0, 6).getCentreX() - ds / 2, dl.getCentreY() - ds / 2, ds, ds));
     }
     for (int t = 0; t < kTracks; ++t)
     {
@@ -2608,7 +2625,7 @@ void Timeline::resized()
     }
     if (confirming >= 0)
     {
-        const auto lane = confirming == 0 ? bl : trackLane(confirming - 1);
+        const auto lane = confirmLane();
         auto r = lane.withTrimmedLeft(260).withSizeKeepingCentre(lane.getWidth() - 260, juce::jmin(26, lane.getHeight() - 2));
         confirmYes.setBounds(r.removeFromLeft(80));
         r.removeFromLeft(8);
@@ -3616,14 +3633,15 @@ void Timeline::paint(juce::Graphics& g)
     // "delete?" over the track that asks
     if (confirming >= 0)
     {
-        const auto lane = confirming == 0 ? backingLane() : trackLane(confirming - 1);
+        const auto lane = confirmLane();
         g.setColour(background.withAlpha(0.92f));
         g.fillRect(lane);
         g.setColour(accent);
         g.drawRect(lane, 1);
         g.setColour(text);
         g.setFont(Fonts::get().semibold(11.5f));
-        g.drawText(confirming == 0 ? "Delete the backing track?"
+        g.drawText(confirming == kConfirmDrums ? "Delete the drum track? (Ctrl+Z brings it back)"
+                   : confirming == 0 ? "Delete the backing track?"
                                    : "Delete the " + juce::String(confirming == 1 ? "guitar" : "INPUT 2") + " track? (Ctrl+Z brings it back)",
                    lane.withTrimmedLeft(10).withWidth(246), juce::Justification::centredLeft, true);
     }
@@ -3714,6 +3732,13 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     timeline.onInputSource = [this](int t) { if (t == 1) chooseInput2(false); else chooseGuitarInput(); };
     timeline.inputSourceName = [this](int t) { return t == 1 ? input2Name() : guitarInputName(); };
     timeline.meterLevel = [this](int lane) { return lane == 0 ? backLevel : lane == 1 ? takeLevel : input2Level; };
+    timeline.onDeleteDrums = [this] {
+        ampsurd::drums::Song none;
+        none.tempo = player.getDrums().tempo; // the tempo changes belong to the click too: they stay
+        none.gainDb = player.getDrums().gainDb;
+        player.setDrums(none, true);
+        setStatus("Drum track deleted (Ctrl+Z brings it back).");
+    };
     timeline.onDeleteBacking = [this] {
         if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
         player.deleteBacking();
@@ -3972,12 +3997,11 @@ void PlayerPanel::applyMetronome()
 
 void PlayerPanel::resized()
 {
+    // one top row (owner 2026-12-15 "much too dense": the tracks need the height): transport, time + state, zoom, CLOSE
     auto r = getLocalBounds().reduced(16, 10);
-    auto header = r.removeFromTop(24);
-    closeButton.setBounds(header.removeFromRight(72));
-    r.removeFromTop(6);
-
     auto transport = r.removeFromTop(28);
+    closeButton.setBounds(transport.removeFromRight(72));
+    transport.removeFromRight(14);
     for (auto* b : { &startButton, &playButton, &pauseButton, &stopButton, &recButton })
     {
         b->setBounds(transport.removeFromLeft(b == &startButton ? 44 : 84));
@@ -3986,9 +4010,7 @@ void PlayerPanel::resized()
     videoButton.setBounds(transport.removeFromLeft(64));
     transport.removeFromLeft(6);
     editVideoButton.setBounds(transport.removeFromLeft(96));
-    transport.removeFromLeft(6);
-    transport.removeFromLeft(14);
-    transport.removeFromLeft(14);
+    transport.removeFromLeft(20);
     fitButton.setBounds(transport.removeFromRight(52));
     transport.removeFromRight(6);
     zoomInButton.setBounds(transport.removeFromRight(30));
@@ -4001,8 +4023,8 @@ void PlayerPanel::resized()
     auto save = r.removeFromBottom(24);
     r.removeFromBottom(4);
     auto click = r.removeFromBottom(24);
-    r.removeFromBottom(6);
-    r.removeFromTop(2);
+    r.removeFromBottom(4);
+    r.removeFromTop(4);
     timeline.setBounds(r);
 
     // the strips left of the tracks: VOL knobs, LOAD (backing), LISTEN (INPUT 2) - in the timeline's coordinates
@@ -4058,9 +4080,7 @@ void PlayerPanel::paint(juce::Graphics& g)
 {
     g.setColour(line);
     g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(sectionBorder * 0.5f), 3.0f, sectionBorder);
-    auto r = getLocalBounds().reduced(16, 10);
-    auto header = r.removeFromTop(24);
-    drawLabel(g, "PLAYER / RECORDER", header.removeFromLeft(160), accent, juce::Justification::centredLeft, 11.0f);
+    auto header = infoArea; // in the top row, after the transport buttons
 
     using S = PlayerRecorder::State;
     const auto st = player.getState();
@@ -4068,15 +4088,10 @@ void PlayerPanel::paint(juce::Graphics& g)
                                  : st == S::pausedRec ? "RECORDING PAUSED" : "STOPPED";
     g.setColour(text);
     g.setFont(Fonts::get().semibold(17.0f));
-    g.drawText(clock(player.getPositionSeconds()) + "  /  " + clock(player.getLengthSeconds()), header.removeFromLeft(220), juce::Justification::centredLeft, false);
-    drawLabel(g, (st == S::recording ? juce::String::charToString((juce::juce_wchar) 0x25CF) + " " : juce::String()) + stateText,
-              header.removeFromLeft(170), st == S::recording ? text : textDim, juce::Justification::centredLeft);
-    g.setColour(textFaint);
-    g.setFont(Fonts::get().regular(11.5f));
-    g.drawFittedText((player.takeHasVideo() ? juce::String("VIDEO TAKE   ") : juce::String())
-                         + (player.hasBacking() ? "Backing: " + player.getBackingName() + "   " : juce::String())
-                         + "Recordings are lined up automatically (" + juce::String(player.getCompensationMs(), 1) + " ms)",
-                     header.withTrimmedRight(88), juce::Justification::centredRight, 1, 0.8f);
+    g.drawText(clock(player.getPositionSeconds()) + "  /  " + clock(player.getLengthSeconds()), header.removeFromLeft(180), juce::Justification::centredLeft, false);
+    drawLabel(g, (st == S::recording ? juce::String::charToString((juce::juce_wchar) 0x25CF) + " " : juce::String())
+                     + (player.takeHasVideo() && st == S::recording ? "VIDEO " : "") + stateText,
+              header, st == S::recording ? text : textDim, juce::Justification::centredLeft);
 
     // labels of the control rows
     g.setColour(textDim);
@@ -4134,15 +4149,21 @@ void PlayerPanel::paint(juce::Graphics& g)
                             : armedNames.isEmpty() ? juce::String("Nothing is armed: switch on ARM (the circle) next to GUITAR or INPUT 2.")
                             : correction ? "REC (R / Ctrl+R) = punch in a correction (" + armedNames + ") at the playhead. Drag recording edges to move them."
                                          : "REC (R / Ctrl+R) records " + armedNames + " along with the backing track. Space = STOP.";
-    g.drawFittedText(hint, infoArea, juce::Justification::centredLeft, 2, 0.8f);
+    // one line under the buttons' row is gone: the hint shares the status place (a message wins while it is shown)
     const juce::String st2 = player.isBusy() ? "Working... " + juce::String(juce::roundToInt(player.getProgress() * 100.0f)) + " %" : status;
-    g.drawFittedText(st2.isNotEmpty() ? st2 : "Recordings: Documents / AMPSURD / Recordings", statusArea, juce::Justification::centredLeft, 2, 0.8f);
+    g.drawFittedText(st2.isNotEmpty() ? st2 : hint, statusArea, juce::Justification::centredLeft, 2, 0.75f);
 }
 
 void PlayerPanel::refresh()
 {
     using S = PlayerRecorder::State;
     player.poll();
+    {
+        // the automatic line-up (was a line of its own): on OFFSET, which fine-tunes it
+        const auto tip = "Recordings are lined up automatically (" + juce::String(player.getCompensationMs(), 1)
+                         + " ms). OFFSET fine-tunes where they land, if your audio driver reports its latency slightly wrong";
+        if (offset.getTooltip() != tip) offset.setTooltip(tip);
+    }
     const auto st = player.getState();
     const bool rec = st == S::recording || st == S::pausedRec;
     playButton.setToggleState(st == S::playing, juce::dontSendNotification);
@@ -5191,8 +5212,8 @@ IrPanel::IrPanel(AmpsurdProcessor& p) : proc(p), graph(p), copyButton(p)
                           "(tight). 1-2 ms subtle, 3-5 ms clearly smoother. Double-click: 0");
     addAndMakeVisible(attackKnob);
     exportButton.onClick = [this] { exportIr(); };
-    exportButton.setTooltip("Saves this amp's IR as you hear it - with its ATTACK - as a WAV into Documents / AMPSURD / IRs "
-                            "(to use it in any other IR loader)");
+    exportButton.setTooltip("Saves this amp's IR as you hear it - with its ATTACK and, when it is on, its IR EQ - as a WAV into "
+                            "Documents / AMPSURD / IRs (to use it in any other IR loader)");
     ampsurdIrsButton.onClick = [this] { if (slot >= 0 && onAmpsurdIrs) onAmpsurdIrs(slot); };
     ampsurdIrsButton.setTooltip("AMPSURD's own cabinet IRs: a map of 3 speakers x 3 microphones x mic positions - click, drag or "
                                 "just hover to hear them (no file needed)");
@@ -5372,6 +5393,8 @@ void IrPanel::exportIr()
     const double att = proc.getIrAttackMs(slot);
     auto base = juce::File::createLegalFileName(st.fileName.isNotEmpty() ? st.fileName : juce::String("IR amp ") + juce::String(slot + 1));
     if (att >= 0.05) base << " ATTACK " << juce::String(att, 1) << "ms";
+    std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands> eqBands {};
+    if (proc.irEqForExport(slot, eqBands)) base << " + EQ";
     const auto f = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("AMPSURD").getChildFile("IRs")
                        .getNonexistentChildFile(base, ".wav", false);
     juce::String err;

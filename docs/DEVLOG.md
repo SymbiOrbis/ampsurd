@@ -6,6 +6,21 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-15 — EXPORT IR with the IR EQ; player less dense; delete the drum track - Claude (Opus 5.5)
+
+- Owner: the IR EQ in exported IRs, no choice - "if its on, it should be part of the export". AmpsurdProcessor::
+  irEqForExport (EQ ON and not flat) + applyEqToIr (ParametricEq at the bands at once via reset(), AUTO LEVEL included,
+  0.5 s room, cut at -100 dB + 64 samples, faded). exportIr and CabIrMatrix SAVE IR use it; "+ EQ" in the file name.
+  ui_snapshot EXPORT IR + IR EQ: a +8 dB bell at 400 Hz -> 7.75 dB vs 4 kHz in the file (curve 7.91).
+- Owner (screenshot of the player with a video take): "this is much too dense" - the three audio lanes were ~7-14 px.
+  PlayerPanel: the header row is gone - time + state in the transport row after EDIT VIDEO, CLOSE at its right; the hint
+  (REC / armed tracks) now in the status place of the save row (a status message wins); "Recordings are lined up
+  automatically (x ms)" moved to OFFSET's tooltip; backing name: on its lane already; gaps 6/2 -> 4/4. Editor: the player
+  panel takes 10 px more above and 8 px below (narrower gaps). The audio lanes get ~+44 px together.
+- Owner: an X for the drum track, deleting it only after confirmation. Timeline delDrums (DeleteBox in the DRUMS lane's
+  strip, column 6 like the others), askDelete(kConfirmDrums) shows DELETE / CANCEL over the DRUMS lane (28 px high);
+  PlayerPanel::onDeleteDrums keeps the tempo changes and VOL, one undo step. ui_snapshot DELETE DRUMS.
+
 ## 2026-12-15 — IR ATTACK knob + EXPORT IR - Claude (Opus 5.5)
 
 - Owner: "please build the attack knob but ensure that an IR can be exported including this setting".

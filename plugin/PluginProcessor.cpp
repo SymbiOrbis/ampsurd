@@ -1981,6 +1981,15 @@ bool AmpsurdProcessor::exportIr(int slot, const juce::File& file, juce::String& 
     double g = 1.0;
     ampsurd::CabPoint cp;
     if (getCabIrPoint(slot, cp) && e > 0.0) g = ampsurd::CabIrModel::exportGain(src->rate) / std::sqrt(e); // like AMPSURD's IR set
+    std::array<ampsurd::EqBand, kNumBands> eqBands {};
+    if (irEqForExport(slot, eqBands))                                                                     // as heard: with the IR EQ
+    {
+        for (auto& v : ir) v *= g;
+        ir = applyEqToIr(std::move(ir), src->rate, eqBands);
+        g = 1.0;
+        peak = 0.0;
+        for (double v : ir) peak = std::max(peak, std::abs(v));
+    }
     if (peak * g > 0.999) g = 0.999 / peak;                                                               // never clipped
     juce::AudioBuffer<float> b(1, (int) ir.size());
     for (int i = 0; i < (int) ir.size(); ++i) b.setSample(0, i, (float) (ir[(size_t) i] * g));
@@ -1993,6 +2002,34 @@ bool AmpsurdProcessor::exportIr(int slot, const juce::File& file, juce::String& 
     if (w == nullptr) { error = "Cannot write a WAV file"; return false; }
     if (!w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples())) { error = "Writing failed"; return false; }
     return true;
+}
+
+bool AmpsurdProcessor::irEqForExport(int slot, std::array<ampsurd::EqBand, kNumBands>& bands) const
+{
+    if (irEqParams[(size_t) slot].eqOn->load() < 0.5f) return false;
+    bands = getEqBands(irEqTarget(slot));
+    return !ampsurd::ParametricEq::isFlat(bands);
+}
+
+std::vector<double> AmpsurdProcessor::applyEqToIr(std::vector<double> ir, double rate, const std::array<ampsurd::EqBand, kNumBands>& bands)
+{
+    if (ir.empty() || ampsurd::ParametricEq::isFlat(bands)) return ir;
+    const size_t len = ir.size();
+    ir.resize(len + (size_t) (0.5 * rate), 0.0); // room for the EQ's ringing (a low cut / a narrow bell)
+    ampsurd::ParametricEq eq;
+    eq.prepare(rate);
+    eq.setBands(bands);
+    eq.reset(); // at the bands at once (no glide), AUTO LEVEL included
+    for (size_t pos = 0; pos < ir.size(); pos += 512) eq.process(ir.data() + pos, (int) std::min<size_t>(512, ir.size() - pos));
+    double peak = 0.0;
+    for (double v : ir) peak = std::max(peak, std::abs(v));
+    size_t end = ir.size();
+    while (end > len && std::abs(ir[end - 1]) < peak * 1.0e-5) --end; // -100 dB: gone
+    end = std::min(ir.size(), end + 64);
+    ir.resize(end);
+    const size_t fade = std::min<size_t>(64, end);
+    for (size_t i = 0; i < fade; ++i) ir[end - 1 - i] *= (double) i / (double) fade;
+    return ir;
 }
 
 bool AmpsurdProcessor::getCabIrPoint(int slot, ampsurd::CabPoint& p) const

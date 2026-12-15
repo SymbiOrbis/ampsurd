@@ -111,6 +111,10 @@ public:
     // the slot's IR as it sounds (ATTACK included) as a 24-bit mono WAV: a file IR at its own sample rate, an AMPSURD
     // IR at the session rate with the level of AMPSURD's exported set. false + error when there is nothing / writing failed
     bool exportIr(int slot, const juce::File& file, juce::String& error);
+    // the IR EQ goes into exported IRs when it is on and not flat (owner 2026-12-15): its bands then (AUTO LEVEL included)
+    bool irEqForExport(int slot, std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>& bands) const;
+    // an IR through those bands (longer by the EQ's ringing, cut where it has died away)
+    static std::vector<double> applyEqToIr(std::vector<double> ir, double rate, const std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>& bands);
 
     // --- player / recorder: standalone app only (nullptr in a DAW) ---
     PlayerRecorder* getPlayer() { return player.get(); }

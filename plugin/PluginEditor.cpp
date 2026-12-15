@@ -127,7 +127,7 @@ void AmpsurdEditor::Content::resized()
     r.removeFromBottom(14);
     edit.setBounds(r);
     ir.setBounds(r);
-    if (playerPanel) playerPanel->setBounds(r);
+    if (playerPanel) playerPanel->setBounds(r.withTop(r.getY() - 10).withBottom(r.getBottom() + 8)); // the tracks need the height
     globalEq.setBounds(r);
    #if AMPSURD_ROOT
     root.setBounds(r);

@@ -31,7 +31,12 @@ VIDEO in the player).
 - IR ATTACK knob in the IR editor (per amp): softens the pick attack of the cabinet without changing its EQ - the
   highs arrive up to 5 ms later than the lows (phase only). 0 = the IR as it is. Saved in presets and tones.
 - EXPORT IR in the IR editor: saves the amp's IR as you hear it - ATTACK included - as a 24-bit WAV into
-  Documents / AMPSURD / IRs. SAVE IR on the AMPSURD IRs map includes the ATTACK too.
+  Documents / AMPSURD / IRs. When the IR EQ is on, it is part of the file too ("+ EQ" in the name). SAVE IR on the
+  AMPSURD IRs map includes the ATTACK and the IR EQ too.
+- Player: more room for the tracks - the title row is merged into the transport row (time and state next to the
+  buttons, CLOSE at its right), the hints moved to the status place under the timeline.
+- Player: an X on the DRUMS lane deletes the whole drum track (patterns and song) after asking; tempo changes stay;
+  Ctrl+Z brings it back.
 - Drum editor: SONG is its own framed panel with bigger explanations and bigger, numbered bar boxes.
 
 ## AMPSURD 0.9.43 (beta)

@@ -1642,6 +1642,52 @@ int main(int argc, char** argv)
                 same = worst < 1.0e-5;
             }
         }
+        // EXPORT IR with the IR EQ on (owner 2026-12-15): the file = the IR through the EQ; its curve is in the file
+        bool eqOk = false;
+        double eqGot = 0.0, eqWant = 0.0;
+        {
+            const int T = AP::irEqTarget(0);
+            setP(*proc, AP::slotParamId(T, "eqOn"), 1.0f);
+            setP(*proc, AP::bandParamId(T, 3, "freq"), 400.0f);
+            setP(*proc, AP::bandParamId(T, 3, "q"), 1.0f);
+            setP(*proc, AP::bandParamId(T, 3, "gain"), 8.0f);
+            std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands> bands {};
+            const bool on = proc->irEqForExport(0, bands);
+            const auto fEq = out.getChildFile("ir attack eq export.wav");
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            auto readAll = [&](const juce::File& wf) {
+                std::vector<double> v;
+                std::unique_ptr<juce::AudioFormatReader> rd(fm.createReaderFor(wf));
+                if (rd == nullptr) return v;
+                juce::AudioBuffer<float> b(1, (int) rd->lengthInSamples);
+                rd->read(&b, 0, b.getNumSamples(), 0, true, false);
+                for (int i = 0; i < b.getNumSamples(); ++i) v.push_back(b.getSample(0, i));
+                return v;
+            };
+            if (on && proc->exportIr(0, fEq, err))
+            {
+                const auto a = readAll(f), b = readAll(fEq);
+                const int n = 1 << 15;
+                auto magDb = [&](const std::vector<double>& v, double hz) {
+                    std::vector<double> re((size_t) n, 0.0), im((size_t) n, 0.0);
+                    std::copy(v.begin(), v.begin() + (std::ptrdiff_t) std::min<size_t>(v.size(), (size_t) n), re.begin());
+                    ampsurd::Fft(n).forward(re.data(), im.data());
+                    const double sr = proc->getSampleRateForUi();
+                    double e = 0.0;  // a third of an octave around hz
+                    for (int k = (int) (hz / 1.122 * n / sr); k <= (int) (hz * 1.122 * n / sr); ++k)
+                        e += re[(size_t) k] * re[(size_t) k] + im[(size_t) k] * im[(size_t) k];
+                    return 10.0 * std::log10(e);
+                };
+                const double sr = proc->getSampleRateForUi();
+                eqGot = (magDb(b, 400.0) - magDb(a, 400.0)) - (magDb(b, 4000.0) - magDb(a, 4000.0));
+                eqWant = ampsurd::ParametricEq::magnitudeDb(bands, 400.0, sr) - ampsurd::ParametricEq::magnitudeDb(bands, 4000.0, sr);
+                eqOk = b.size() > a.size() && std::abs(eqGot - eqWant) < 0.5 && fEq.getFileName().isNotEmpty();
+            }
+            setP(*proc, AP::bandParamId(T, 3, "gain"), 0.0f);
+            std::cout << (eqOk ? "[PASS]" : "[FAIL]") << " EXPORT IR + IR EQ: a +8 dB bell at 400 Hz is in the exported file ("
+                      << juce::String(eqGot, 2) << " dB vs 4 kHz, EQ curve " << juce::String(eqWant, 2) << " dB)\n";
+        }
         // the tone file keeps it too (s1_irAttack is an amp setting)
         const auto toneF = out.getChildFile("ir attack.ampsurdtone");
         const bool toneOk = proc->saveTone(0, toneF, err) && toneF.loadFileAsString().contains("\"irAttack\"");
@@ -2164,6 +2210,37 @@ int main(int argc, char** argv)
                 std::cout << (five && undoE ? "[PASS]" : "[FAIL]") << " BAR LENGTH: dragging song box 2's right edge -> bar 2 has 5 beats ("
                           << five << ", " << pl->getDrumsLengthSeconds() << " s), one undo takes it back (" << undoE << ")\n";
             }
+            // the DRUMS lane's X (owner 2026-12-15): asks first, then deletes the drum track; the tempo changes stay; Ctrl+Z
+            {
+                pl->setTempoChanges({ { 2, 100.0, 3, false, 4 } }, false);
+                e->refreshAll();
+                ampsurd::ui::Timeline* tl = nullptr;
+                std::function<void(juce::Component&)> findTl = [&](juce::Component& c) {
+                    if (auto* t = dynamic_cast<ampsurd::ui::Timeline*>(&c)) tl = t;
+                    for (auto* ch : c.getChildren()) findTl(*ch);
+                };
+                findTl(*ed);
+                bool asked = false, kept = false, gone = false, back = false, shown = false;
+                if (tl != nullptr)
+                {
+                    shown = tl->deleteDrumsBox().isVisible() && tl->deleteDrumsBox().isEnabled() && !tl->deleteDrumsBox().getBounds().isEmpty();
+                    tl->deleteDrumsBox().onClick(); // (triggerClick is async: no message loop here)
+                    pump(50);
+                    asked = tl->confirmDeleteButton().isVisible();
+                    kept = !pl->getDrums().bars.empty();
+                    save(*ed, out.getChildFile("19l_player_delete_drums.png"));
+                    tl->confirmDeleteButton().onClick();
+                    pump(50);
+                    const auto& d = pl->getDrums();
+                    gone = d.bars.empty() && std::all_of(d.patterns.begin(), d.patterns.end(), [](const auto& p) { return p.isEmpty(); })
+                           && d.tempo.size() == 1;
+                    back = pl->undo() && !pl->getDrums().bars.empty();
+                }
+                std::cout << (shown && asked && kept && gone && back ? "[PASS]" : "[FAIL]") << " DELETE DRUMS: X on the DRUMS lane (" << shown
+                          << ") asks first (" << asked << ", nothing deleted yet " << kept << "), DELETE removes patterns + song, tempo changes stay ("
+                          << gone << "), Ctrl+Z brings it back (" << back << ")\n";
+                pl->setTempoChanges({}, false);
+            }
             pl->setDrums({}, false);
             e->refreshAll();
             de.setLookAndFeel(nullptr);
@@ -2315,7 +2392,7 @@ int main(int argc, char** argv)
             // three tracks: BACKING, GUITAR, INPUT 2 (owner 2026-11-12)
             ampsurd::ui::DeleteBox* guitarBox = nullptr;
             for (auto* b : boxes) if (b->getTooltip().contains("guitar track")) guitarBox = b;
-            bool ok = boxes.size() == 3 && guitarBox != nullptr && hadTake && findButton("CLEAR TAKE") == nullptr;
+            bool ok = boxes.size() == 4 && guitarBox != nullptr && hadTake && findButton("CLEAR TAKE") == nullptr;
             if (ok)
             {
                 guitarBox->onClick(); // GUITAR
@@ -2333,7 +2410,7 @@ int main(int argc, char** argv)
                 ok = ok && pl->hasTake();
             }
             ok = ok && findButton("UNDO") == nullptr; // the player has no own UNDO any more
-            std::cout << (ok ? "[PASS]" : "[FAIL]") << " DELETE BOXES: X before each track, no CLEAR TAKE; X GUITAR asks (CANCEL keeps it, "
+            std::cout << (ok ? "[PASS]" : "[FAIL]") << " DELETE BOXES: X before each track and on DRUMS, no CLEAR TAKE; X GUITAR asks (CANCEL keeps it, "
                       << "DELETE removes it, UNDO brings it back) (boxes " << boxes.size() << ", take " << hadTake << ")\n";
         }
         // ONE history: sound changes and player steps undone / redone in the order they were made

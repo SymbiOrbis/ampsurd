@@ -35,12 +35,21 @@ juce::File irFolder()
 
 } // namespace
 
-bool CabIrMatrix::writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error, double attackMs)
+bool CabIrMatrix::writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error, double attackMs,
+                              const std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>* eq)
 {
     auto ir = ampsurd::softenIrAttack(M::make(p, rate), rate, attackMs); // phase only: the same energy
     double e = 0.0;
     for (double v : ir) e += v * v;
-    const double g = M::exportGain(rate) / std::sqrt(e);
+    double g = M::exportGain(rate) / std::sqrt(e);
+    if (eq != nullptr) // the amp's IR EQ (AUTO LEVEL included), at the set's level
+    {
+        for (auto& v : ir) v *= g;
+        ir = AmpsurdProcessor::applyEqToIr(std::move(ir), rate, *eq);
+        double pk = 0.0;
+        for (double v : ir) pk = std::max(pk, std::abs(v));
+        g = pk > 0.999 ? 0.999 / pk : 1.0;
+    }
     juce::AudioBuffer<float> b(1, (int) ir.size());
     for (int i = 0; i < (int) ir.size(); ++i) b.setSample(0, i, (float) juce::jlimit(-1.0, 1.0, ir[(size_t) i] * g));
     f.getParentDirectory().createDirectory();
@@ -76,7 +85,7 @@ CabIrMatrix::CabIrMatrix(AmpsurdProcessor& p) : proc(p)
     hoverButton.setTooltip("On: moving the mouse over the map lets you hear each point. Leaving the map returns to the "
                            "point you clicked. Off: only clicking / dragging changes the IR");
     snapButton.setTooltip("On: only the centres of the boxes (one IR, not blended). Off: anything in between, too");
-    saveButton.setTooltip("Saves the chosen IR as a WAV into Documents / AMPSURD / IRs (to use it anywhere) - with this amp's IR ATTACK");
+    saveButton.setTooltip("Saves the chosen IR as a WAV into Documents / AMPSURD / IRs (to use it anywhere) - with this amp's IR ATTACK and IR EQ (when on)");
     exportButton.setTooltip("Saves the whole set - 3 speakers x 3 mics x 16 positions - as WAVs into Documents / AMPSURD / IRs");
 }
 
@@ -447,12 +456,15 @@ void CabIrMatrix::saveChosen()
 {
     if (!chosenValid) { setStatus("Choose a point first (click on the map)."); return; }
     const double rate = proc.getSampleRateForUi() > 0.0 ? proc.getSampleRateForUi() : 48000.0;
-    const double attack = slot >= 0 ? (double) proc.getIrAttackMs(slot) : 0.0; // the IR as it sounds: its ATTACK too
-    const auto f = irFolder().getNonexistentChildFile(juce::String(M::fileName(chosen)) + attackSuffix(attack), ".wav", false);
+    const double attack = slot >= 0 ? (double) proc.getIrAttackMs(slot) : 0.0; // the IR as it sounds: its ATTACK and IR EQ too
+    std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands> eq {};
+    const bool withEq = slot >= 0 && proc.irEqForExport(slot, eq);
+    const auto f = irFolder().getNonexistentChildFile(juce::String(M::fileName(chosen)) + attackSuffix(attack) + (withEq ? " + EQ" : ""),
+                                                      ".wav", false);
     setStatus("Saving...");
-    juce::Thread::launch([sp = juce::Component::SafePointer<CabIrMatrix>(this), p = chosen, rate, f, attack] {
+    juce::Thread::launch([sp = juce::Component::SafePointer<CabIrMatrix>(this), p = chosen, rate, f, attack, withEq, eq] {
         juce::String err;
-        const bool ok = writeIrFile(p, rate, f, err, attack);
+        const bool ok = writeIrFile(p, rate, f, err, attack, withEq ? &eq : nullptr);
         juce::MessageManager::callAsync([sp, ok, err, f] {
             if (sp == nullptr) return;
             sp->setStatus(ok ? "Saved: " + f.getFileName() + "  (Documents / AMPSURD / IRs)" : err);
