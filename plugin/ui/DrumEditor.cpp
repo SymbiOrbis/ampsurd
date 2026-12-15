@@ -9,7 +9,8 @@ namespace dr = ampsurd::drums;
 
 namespace
 {
-constexpr int kNameW = 96, kRowH = 30, kMargin = 16, kGridTop = 100;
+constexpr int kNameW = 96, kRowH = 30, kMargin = 16, kGridTop = 108;
+constexpr int kSongHead = 76; // the SONG panel: title + buttons row, the explanation line, then the boxes
 juce::String letter(int p) { return juce::String::charToString((juce::juce_wchar) ('A' + p)); }
 } // namespace
 
@@ -237,12 +238,20 @@ void DrumEditor::resized()
     r2.removeFromRight(8);
     filesButton.setBounds(r2.removeFromRight(130));
 
-    auto bottom = juce::Rectangle<int>(kMargin, getHeight() - 36, getWidth() - 2 * kMargin, 26);
-    addBarsButton.setBounds(bottom.removeFromLeft(100));
-    bottom.removeFromLeft(6);
-    fillButton.setBounds(bottom.removeFromLeft(150));
-    bottom.removeFromLeft(6);
-    clearSongButton.setBounds(bottom.removeFromLeft(110));
+    // the SONG panel's own buttons, on its title row
+    const auto sp = songPanel();
+    auto head = juce::Rectangle<int>(sp.getX() + 12, sp.getY() + 10, sp.getWidth() - 24, 26);
+    clearSongButton.setBounds(head.removeFromRight(110));
+    head.removeFromRight(6);
+    fillButton.setBounds(head.removeFromRight(150));
+    head.removeFromRight(6);
+    addBarsButton.setBounds(head.removeFromRight(100));
+}
+
+juce::Rectangle<int> DrumEditor::songPanel() const
+{
+    const int top = gridArea().getBottom() + 16;
+    return { kMargin, top, getWidth() - 2 * kMargin, getHeight() - 10 - top };
 }
 
 juce::Rectangle<int> DrumEditor::gridArea() const
@@ -252,8 +261,8 @@ juce::Rectangle<int> DrumEditor::gridArea() const
 
 juce::Rectangle<int> DrumEditor::songArea() const
 {
-    const int top = gridArea().getBottom() + 34;
-    return { kMargin + kNameW, top, getWidth() - 2 * kMargin - kNameW, getHeight() - 44 - top };
+    const auto sp = songPanel();
+    return { sp.getX() + 12, sp.getY() + kSongHead, sp.getWidth() - 24, sp.getHeight() - kSongHead - 10 };
 }
 
 int DrumEditor::columns() const
@@ -286,8 +295,8 @@ juce::Rectangle<int> DrumEditor::songBoxBounds(int bar) const
     const auto a = songArea();
     const int per = songPerRow();
     const int rows = juce::jmax(1, ((int) song.bars.size() + 1 + per - 1) / per);
-    const int h = juce::jlimit(6, 24, (a.getHeight() - 2) / rows);
-    return { a.getX() + (bar % per) * songBoxW(), a.getY() + (bar / per) * h, songBoxW() - 2, h - 2 };
+    const int h = juce::jlimit(10, 40, a.getHeight() / rows);
+    return { a.getX() + (bar % per) * songBoxW(), a.getY() + (bar / per) * h, songBoxW() - 4, h - 6 };
 }
 
 int DrumEditor::songBarAt(juce::Point<int> p) const
@@ -328,11 +337,11 @@ void DrumEditor::paint(juce::Graphics& g)
 
     const auto grd = player.drumGrid();
     const int spb = grd.stepsPerBar(), perClick = grd.stepsPerClick();
-    g.setFont(Fonts::get().regular(10.5f));
-    g.setColour(textFaint);
+    g.setFont(Fonts::get().regular(12.5f));
+    g.setColour(textDim);
     const juce::String meter = grd.beats <= 1 ? "4/4" : juce::String(grd.beats) + (grd.eighths() ? "/8" : "/4");
-    g.drawText(juce::String(juce::roundToInt(grd.bpm)) + " BPM, " + meter + " (tempo and beats: the metronome row of the player).   Click a step: "
-                   "NORMAL > ACCENT > off.  Right-click: SOFT.  Drag to paint.  Click a drum's name to hear it.",
+    g.drawText("PATTERN " + letter(shown) + ":  click a step = NORMAL > ACCENT > off,  right-click = SOFT,  drag = paint,  click a drum's name = hear it.   "
+                   + juce::String(juce::roundToInt(grd.bpm)) + " BPM, " + meter + " (the player's metronome row)",
                kMargin, 72, getWidth() - 2 * kMargin, 20, juce::Justification::centredLeft, true);
 
     // the grid
@@ -378,35 +387,51 @@ void DrumEditor::paint(juce::Graphics& g)
         }
     }
 
-    // the song
-    const auto sa = songArea();
+    // the song: a panel of its own
+    const auto sp = songPanel();
+    g.setColour(raised.withAlpha(0.6f));
+    g.fillRect(sp);
+    g.setColour(lineStrong);
+    g.drawRect(sp.toFloat(), sectionBorder);
+    g.setColour(accent);
+    g.setFont(Fonts::get().semibold(15.0f));
+    g.drawText("SONG", sp.getX() + 12, sp.getY() + 10, 80, 26, juce::Justification::centredLeft, false);
     g.setColour(textDim);
-    g.setFont(Fonts::get().label(10.5f));
-    g.drawText("SONG", kMargin, sa.getY() - 26, 80, 20, juce::Justification::centredLeft, false);
-    g.setColour(textFaint);
-    g.setFont(Fonts::get().regular(10.0f));
-    g.drawText("a box per bar: click = pattern " + letter(shown) + " plays there (drag for more bars), right-click = more", kMargin + kNameW,
-               sa.getY() - 26, sa.getWidth(), 20, juce::Justification::centredLeft, true);
+    g.setFont(Fonts::get().regular(12.5f));
+    g.drawText(juce::String((int) song.bars.size()) + (song.bars.size() == 1 ? " bar" : " bars") + " - only the bars here are played",
+               sp.getX() + 80, sp.getY() + 10, addBarsButton.getX() - sp.getX() - 90, 26, juce::Justification::centredLeft, true);
+    g.setColour(text);
+    g.drawText("One box = one bar of the song, the letter = the pattern it plays.  Click a box (or drag across boxes) = pattern "
+                   + letter(shown) + " plays there.  Click + = one more bar.  Right-click a box = more.",
+               sp.getX() + 12, sp.getY() + 44, sp.getWidth() - 24, 20, juce::Justification::centredLeft, true);
+    const auto sa = songArea();
     for (int b = 0; b <= (int) song.bars.size(); ++b)
     {
         const auto r = songBoxBounds(b);
         if (r.getBottom() > sa.getBottom() + 2) break;
         if (b == (int) song.bars.size())
         {
-            g.setColour(textFaint);
-            g.drawRect(r, 1);
-            if (r.getHeight() >= 12) g.drawText("+", r, juce::Justification::centred, false);
+            g.setColour(accent);
+            g.drawRect(r, 2);
+            g.setFont(Fonts::get().semibold(juce::jlimit(10.0f, 22.0f, r.getHeight() * 0.7f)));
+            g.drawText("+", r, juce::Justification::centred, false);
             break;
         }
         const int p = song.bars[(size_t) b];
-        g.setColour(p < 0 ? background : (p == shown ? textDim : raised.brighter(0.25f)));
+        g.setColour(p < 0 ? background : (p == shown ? textDim : raised.brighter(0.3f)));
         g.fillRect(r);
         g.setColour(b == playBar ? accent : line);
         g.drawRect(r, b == playBar ? 2 : 1);
+        if (r.getHeight() >= 18)
+        {
+            g.setColour(p == shown ? onText.withAlpha(0.7f) : textFaint);
+            g.setFont(Fonts::get().regular(9.0f));
+            g.drawText(juce::String(b + 1), r.reduced(3, 1), juce::Justification::topLeft, false);
+        }
         if (p >= 0 && r.getHeight() >= 12)
         {
             g.setColour(p == shown ? onText : text);
-            g.setFont(Fonts::get().semibold(10.0f));
+            g.setFont(Fonts::get().semibold(juce::jlimit(10.0f, 15.0f, r.getHeight() * 0.45f)));
             g.drawText(letter(p), r, juce::Justification::centred, false);
         }
     }

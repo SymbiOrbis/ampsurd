@@ -49,8 +49,9 @@ private:
     bool cellAt(juce::Point<int>, int& instrument, int& step) const;
     juce::Rectangle<int> gridArea() const;
     juce::Rectangle<int> songArea() const;
+    juce::Rectangle<int> songPanel() const;     // the framed SONG section (title, its buttons, explanation, boxes)
     int columns() const;                        // bars of the shown pattern x steps per bar
-    int songBoxW() const { return 26; }
+    int songBoxW() const { return 40; }
     int songPerRow() const;
     double songLengthBars() const;              // the song's length (backing / takes) in drum bars
 
