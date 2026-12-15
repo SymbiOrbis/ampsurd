@@ -2365,7 +2365,13 @@ Timeline::Timeline(PlayerRecorder& p) : player(p)
     };
     addAndMakeVisible(clickFiles);
     drumsEdit.setWantsKeyboardFocus(false);
-    drumsEdit.setTooltip("DRUMS: build a drum rhythm - patterns on a step grid, played with the song (tempo and beats from the metronome row)");
+    drumsEdit.setTooltip("DRUMS: build a drum rhythm - patterns on a step grid, played with the song (tempo and beats from the metronome row "
+                         "and the song's tempo changes)");
+    tempoButton.setWantsKeyboardFocus(false);
+    tempoButton.setTooltip("TEMPO / METER CHANGES within the song: a change at a bar, IMPORT MIDI (takes the tempo and time signatures of a "
+                           "MIDI click track or a song from your DAW), remove them. Bar 1 = the metronome row. Also: click the CLICK lane at a bar");
+    tempoButton.onClick = [this] { tempoMenu(-1); };
+    addAndMakeVisible(tempoButton);
     drumsEdit.onClick = [this] { if (onEditDrums) onEditDrums(-1); };
     addAndMakeVisible(drumsEdit);
 
@@ -2414,6 +2420,122 @@ void ArmButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
     }
 }
 
+// ---- TEMPO / METER CHANGES (owner 2026-12-15) ----
+namespace
+{
+// the meters a change can have: beats (clicks a bar), compound, the click's note value
+struct MeterChoice { const char* name; int beats; bool compound; int unit; };
+constexpr MeterChoice kMeters[] = { { "2/4", 2, false, 4 }, { "3/4", 3, false, 4 }, { "4/4", 4, false, 4 }, { "5/4", 5, false, 4 },
+                                    { "6/4", 6, false, 4 }, { "7/4", 7, false, 4 }, { "3/8", 3, false, 8 }, { "5/8", 5, false, 8 },
+                                    { "6/8", 6, true, 8 },  { "7/8", 7, false, 8 }, { "9/8", 9, false, 8 }, { "12/8", 12, false, 8 },
+                                    { "EVEN", 1, false, 4 } };
+juce::String changeText(const ampsurd::drums::TempoChange& c)
+{
+    return "BAR " + juce::String(c.bar + 1) + ":  " + juce::String(c.bpm, juce::exactlyEqual(c.bpm, std::round(c.bpm)) ? 0 : 1) + " BPM  "
+           + ampsurd::drums::meterText(c.beats, c.compound, c.unit);
+}
+} // namespace
+
+void Timeline::tempoMenu(int bar)
+{
+    using S = PlayerRecorder::State;
+    const bool recording = player.getState() == S::recording || player.getState() == S::pausedRec;
+    const auto changes = player.getTempoChanges();
+    juce::PopupMenu m;
+    m.addSectionHeader("TEMPO / METER CHANGES");
+    const auto it = std::find_if(changes.begin(), changes.end(), [bar](const auto& c) { return c.bar == bar; });
+    if (bar > 0)
+    {
+        m.addItem(1, it != changes.end() ? "Change the tempo / meter at bar " + juce::String(bar + 1) + "..."
+                                         : "New tempo / meter from bar " + juce::String(bar + 1) + "...", !recording);
+        if (it != changes.end()) m.addItem(2, "Remove the change at bar " + juce::String(bar + 1), !recording);
+    }
+    else if (bar == 0)
+        m.addItem(-1, "Bar 1: the tempo and meter of the metronome row (below)", false);
+    else
+        m.addItem(1, "New tempo / meter from bar...", !recording);
+    m.addSeparator();
+    if (changes.empty()) m.addItem(-1, "(no changes - the whole song at the metronome row's tempo)", false);
+    for (size_t i = 0; i < changes.size() && i < 40; ++i)
+        m.addItem(100 + (int) i, changeText(changes[i]) + (changes[i].bar == 0 ? "  (instead of the metronome row)" : ""), !recording);
+    m.addSeparator();
+    m.addItem(3, "IMPORT MIDI... (tempo and time signatures of a MIDI file)", !recording && onImportMidi != nullptr);
+    m.addItem(4, "Remove all tempo / meter changes", !recording && !changes.empty());
+    const auto target = bar >= 0 ? juce::Rectangle<int>(juce::jlimit(kLabelW, getWidth() - 1, (int) timeToX(player.tempoMap().barStart(bar) / player.tempoMap().segment(0).grid.sampleRate)),
+                                                        clickLane().getY(), 1, clickLane().getHeight())
+                                 : tempoButton.getBounds();
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea(localAreaToGlobal(target)),
+                    [this, bar, changes, sp = juce::Component::SafePointer<Timeline>(this)](int r) {
+                        if (sp == nullptr || r == 0) return;
+                        if (r == 1) askTempoChange(bar);
+                        else if (r == 2)
+                        {
+                            auto v = changes;
+                            v.erase(std::remove_if(v.begin(), v.end(), [bar](const auto& c) { return c.bar == bar; }), v.end());
+                            player.setTempoChanges(v, true);
+                        }
+                        else if (r == 3) { if (onImportMidi) onImportMidi(); }
+                        else if (r == 4) player.setTempoChanges({}, true);
+                        else if (r >= 100 && r - 100 < (int) changes.size()) tempoMenu(changes[(size_t) (r - 100)].bar);
+                        repaint();
+                    });
+}
+
+void Timeline::askTempoChange(int bar)
+{
+    const auto changes = player.getTempoChanges();
+    const auto map = player.tempoMap();
+    // start from what plays at that bar now
+    ampsurd::drums::TempoChange now;
+    {
+        const auto& sg = map.segment(map.segmentAtBar(std::max(0, bar)));
+        now.bar = std::max(1, bar);
+        now.bpm = sg.grid.bpm;
+        now.beats = sg.grid.beats;
+        now.compound = sg.grid.compound;
+        now.unit = sg.grid.compound || sg.grid.beats == 7 ? 8 : 4;
+        for (const auto& c : changes)
+            if (c.bar == sg.bar) now.unit = c.unit;
+    }
+    tempoDialog = std::make_unique<juce::AlertWindow>("TEMPO / METER", bar > 0 ? "From bar " + juce::String(bar + 1) + " on (until the next change):"
+                                                                              : "From which bar on (until the next change)?",
+                                                      juce::MessageBoxIconType::NoIcon, this);
+    if (bar <= 0) tempoDialog->addTextEditor("bar", juce::String(std::max(2, (int) std::floor(map.barAt(player.getPositionSeconds() * map.segment(0).grid.sampleRate)) + 1)), "BAR");
+    tempoDialog->addTextEditor("bpm", juce::String(now.bpm, juce::exactlyEqual(now.bpm, std::round(now.bpm)) ? 0 : 1), "BPM (clicks a minute; X/8 = eighths)");
+    juce::StringArray names;
+    int sel = 2;
+    for (int i = 0; i < (int) std::size(kMeters); ++i)
+    {
+        names.add(kMeters[i].name);
+        if (kMeters[i].beats == now.beats && kMeters[i].compound == now.compound && (kMeters[i].unit == now.unit || now.beats == 1)) sel = i;
+    }
+    tempoDialog->addComboBox("meter", names, "METER");
+    if (auto* cb = tempoDialog->getComboBoxComponent("meter")) cb->setSelectedItemIndex(sel, juce::dontSendNotification);
+    tempoDialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    tempoDialog->addButton("CANCEL", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    tempoDialog->enterModalState(true, juce::ModalCallbackFunction::create([this, bar, sp = juce::Component::SafePointer<Timeline>(this)](int r) {
+        if (sp == nullptr || tempoDialog == nullptr) return;
+        if (r == 1)
+        {
+            int at = bar;
+            if (bar <= 0) at = tempoDialog->getTextEditorContents("bar").getIntValue() - 1;
+            const double bpm = tempoDialog->getTextEditorContents("bpm").retainCharacters("0123456789.").getDoubleValue();
+            const int m = tempoDialog->getComboBoxComponent("meter") != nullptr ? tempoDialog->getComboBoxComponent("meter")->getSelectedItemIndex() : 2;
+            if (at >= 1 && bpm >= 20.0 && bpm <= 400.0 && juce::isPositiveAndBelow(m, (int) std::size(kMeters)))
+            {
+                auto v = player.getTempoChanges();
+                v.push_back({ at, bpm, kMeters[m].beats, kMeters[m].compound, kMeters[m].unit });
+                player.setTempoChanges(v, true);
+            }
+            else if (onTempoMessage)
+                onTempoMessage(at < 1 ? "Bar 1 is the metronome row's tempo - a change starts at bar 2 or later."
+                                      : "The tempo must be 20 - 400 BPM.");
+        }
+        tempoDialog.reset();
+        repaint();
+    }), false);
+}
+
 void Timeline::askDelete(int which)
 {
     confirming = which;
@@ -2452,11 +2574,14 @@ void Timeline::refreshDeleteBoxes(bool recording)
         juce::String now;
         for (auto x : d.bars) now << x << ",";
         now << d.lastSoundingBar();
+        for (const auto& c : d.tempo) now << ";" << c.bar << ":" << c.bpm << ":" << c.beats; // the bars move with the tempo
         if (now != drumsShown) { drumsShown = now; repaint(); }
     }
     // the CLICK lane follows the metronome (on / off, tempo, beats per bar)
-    const double clickNow = player.isMetronomeOn() ? player.getClickBpm() * 100.0 + player.getClickBeats() : -1.0;
-    if (!juce::exactlyEqual(clickNow, clickShown)) { clickShown = clickNow; repaint(); }
+    juce::String clickNow;
+    clickNow << (player.isMetronomeOn() ? 1 : 0) << ":" << player.getClickBpm() << ":" << player.getClickBeats();
+    for (const auto& c : player.getTempoChanges()) clickNow << ";" << c.bar << ":" << c.bpm << ":" << c.beats << ":" << c.unit;
+    if (clickNow != clickShown) { clickShown = clickNow; repaint(); }
     if ((confirming == 0 && !b) || (confirming >= 1 && !ok[confirming - 1])) askDelete(-1);
 }
 
@@ -2470,9 +2595,10 @@ void Timeline::resized()
     backPan.setBounds(stripCell(0, 2));
     {
         const auto cl = clickLane();
-        clickFiles.setBounds(juce::Rectangle<int>(94, cl.getY(), 120, cl.getHeight()));
+        clickFiles.setBounds(juce::Rectangle<int>(94, cl.getY(), 112, cl.getHeight()));
+        tempoButton.setBounds(juce::Rectangle<int>(210, cl.getY(), 56, cl.getHeight()));
         const auto dl = drumsLane();
-        drumsEdit.setBounds(juce::Rectangle<int>(94, dl.getY(), 120, dl.getHeight()));
+        drumsEdit.setBounds(juce::Rectangle<int>(94, dl.getY(), 112, dl.getHeight()));
     }
     for (int t = 0; t < kTracks; ++t)
     {
@@ -2647,9 +2773,16 @@ void Timeline::mouseDown(const juce::MouseEvent& e)
     // the DRUMS lane: the drum editor, at the pattern of the bar clicked
     if (drumsLane().contains(e.getPosition()))
     {
-        const auto grd = player.drumGrid();
-        const int bar = (int) std::floor(xToTime((float) e.x) * grd.sampleRate / grd.samplesPerBar());
-        if (onEditDrums) onEditDrums(bar);
+        const auto map = player.tempoMap();
+        const int bar = (int) std::floor(map.barAt(xToTime((float) e.x) * map.segment(0).grid.sampleRate));
+        if (onEditDrums) onEditDrums(std::max(0, bar));
+        return;
+    }
+    // the CLICK lane: tempo / meter changes at the bar clicked
+    if (clickLane().contains(e.getPosition()) && e.x >= kLabelW)
+    {
+        const auto map = player.tempoMap();
+        tempoMenu(std::max(0, (int) std::floor(map.barAt(xToTime((float) e.x) * map.segment(0).grid.sampleRate))));
         return;
     }
     // the VIDEO lane: cuts
@@ -3081,31 +3214,63 @@ void Timeline::paint(juce::Graphics& g)
         }
         else
         {
-            const double spb = 60.0 / std::max(20.0, player.getClickBpm());
-            const int beats = std::max(1, player.getClickBeats());
-            const bool beatsToo = spb / secondsPerPixel >= 5.0, barNumbers = spb * beats / secondsPerPixel >= 28.0;
-            const double barLen = spb * beats;
-            const auto first = (juce::int64) std::floor(v0 / spb);
+            const auto map = player.tempoMap();
+            const auto& changes = player.getTempoChanges();
+            const bool bar0 = !changes.empty() && changes.front().bar == 0; // the song replaces the metronome row (MIDI)
+            auto unitAt = [&](int si) {
+                const auto& sg = map.segment(si);
+                for (const auto& c : changes)
+                    if (c.bar == sg.bar) return c.unit;
+                return sg.grid.compound || sg.grid.beats == 7 ? 8 : 4;
+            };
+            const double rate = map.segment(0).grid.sampleRate;
             const float top = (float) cl.getY() + 2.0f, bot = (float) cl.getBottom() - 2.0f;
             const float dim = player.isClickInFiles() ? 1.0f : 0.6f;
-            g.setFont(Fonts::get().semibold(9.0f));
             int drawn = 0;
-            for (juce::int64 b = std::max<juce::int64>(0, first); (double) b * spb <= v1 && drawn < 4000; ++b)
+            for (int si = map.segmentAtSample(std::max(0.0, v0) * rate); si < map.numSegments() && drawn < 4000; ++si)
             {
-                const bool bar = b % beats == 0;
-                if (!bar && !beatsToo) continue;
-                ++drawn;
-                const float x = timeToX((double) b * spb);
-                if (x < (float) lanes.getX()) continue;
-                g.setColour((bar ? accent : textDim).withMultipliedAlpha(dim));
-                g.drawLine(x, bar ? top : top + (bot - top) * 0.45f, x, bot, bar ? 1.5f : 1.0f);
-                if (bar && barNumbers)
+                const auto& sg = map.segment(si);
+                const double segStart = sg.start / rate, spb = sg.samplesPerClick() / rate;
+                const double segEnd = si + 1 < map.numSegments() ? map.segment(si + 1).start / rate : 1.0e12;
+                if (segStart > v1) break;
+                const int beats = sg.clicksPerBar();
+                const bool beatsToo = spb / secondsPerPixel >= 5.0, barNumbers = spb * beats / secondsPerPixel >= 28.0;
+                g.setFont(Fonts::get().semibold(9.0f));
+                const auto first = (juce::int64) std::max(0.0, std::floor((std::max(v0, segStart) - segStart) / spb));
+                for (juce::int64 b = first; segStart + (double) b * spb < segEnd - 1e-9 && segStart + (double) b * spb <= v1 && drawn < 4000; ++b)
                 {
-                    g.setColour(textFaint);
-                    g.drawText(juce::String((int) (b / beats) + 1), juce::Rectangle<float>(x + 3.0f, top, 30.0f, (bot - top) * 0.6f),
-                               juce::Justification::centredLeft, false);
+                    const bool bar = b % beats == 0;
+                    if (!bar && !beatsToo) { b = (b / beats + 1) * beats - 1; continue; } // to the next bar line
+                    ++drawn;
+                    const float x = timeToX(segStart + (double) b * spb);
+                    if (x < (float) lanes.getX()) continue;
+                    g.setColour((bar ? accent : textDim).withMultipliedAlpha(dim));
+                    g.drawLine(x, bar ? top : top + (bot - top) * 0.45f, x, bot, bar ? 1.5f : 1.0f);
+                    if (bar && barNumbers && !(b == 0 && si > 0))
+                    {
+                        g.setColour(textFaint);
+                        g.drawText(juce::String(sg.bar + (int) (b / beats) + 1), juce::Rectangle<float>(x + 3.0f, top, 30.0f, (bot - top) * 0.6f),
+                                   juce::Justification::centredLeft, false);
+                    }
                 }
-                if (bar && !beatsToo && (double) b * spb > v1 + barLen) break;
+                // where the tempo / meter changes: the new values
+                if (si > 0 || bar0)
+                {
+                    const float x = timeToX(segStart);
+                    if (x >= (float) lanes.getX() - 1.0f && x <= (float) lanes.getRight())
+                    {
+                        juce::String t;
+                        t << "BAR " << (sg.bar + 1) << ": " << juce::String(sg.grid.bpm, juce::exactlyEqual(sg.grid.bpm, std::round(sg.grid.bpm)) ? 0 : 1)
+                          << " BPM " << ampsurd::drums::meterText(sg.grid.beats, sg.grid.compound, unitAt(si));
+                        g.setFont(Fonts::get().semibold(9.5f));
+                        const float w = juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), t) + 8.0f;
+                        const auto r = juce::Rectangle<float>(x + 1.0f, (float) cl.getY() + 1.0f, w, (float) cl.getHeight() - 2.0f);
+                        g.setColour(background);
+                        g.fillRect(r);
+                        g.setColour(accent);
+                        g.drawText(t, r.reduced(4.0f, 0.0f), juce::Justification::centredLeft, false);
+                    }
+                }
             }
         }
     }
@@ -3127,13 +3292,14 @@ void Timeline::paint(juce::Graphics& g)
         }
         else
         {
-            const auto grd = player.drumGrid();
-            const double barSec = grd.samplesPerBar() / grd.sampleRate;
+            const auto map = player.tempoMap();
+            const double rate = map.segment(0).grid.sampleRate;
             g.saveState();
             g.reduceClipRegion(dl.reduced(1));
             for (int b = 0; b < (int) d.bars.size(); ++b)
             {
-                const double t0 = b * barSec, t1 = t0 + barSec;
+                const double t0 = map.barStart(b) / rate, t1 = map.barStart(b + 1) / rate, barSec = t1 - t0;
+                if (t0 > v1) break;
                 if (t1 < v0 || t0 > v1) continue;
                 const int p = d.bars[(size_t) b];
                 if (p < 0) continue;
@@ -3643,6 +3809,8 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     player.setClickInFiles(pf.getBoolValue("clickInFiles", false));
     player.setDrumsInFiles(pf.getBoolValue("drumsInFiles", true));
     timeline.onEditDrums = [this](int bar) { openDrums(bar); };
+    timeline.onImportMidi = [this] { importMidi(); };
+    timeline.onTempoMessage = [this](const juce::String& t) { setStatus(t); };
     timeline.onClickInFiles = [](bool on) {
         juce::PropertiesFile::Options o2;
         o2.applicationName = "AMPSURD"; o2.filenameSuffix = ".settings"; o2.osxLibrarySubFolder = "Application Support";
@@ -3751,6 +3919,46 @@ void PlayerPanel::openDrums(int bar)
     }
     if (bar >= 0) drumWindow->editor().showBar(bar);
     drumWindow->toFront(true);
+}
+
+void PlayerPanel::importMidi()
+{
+    static std::unique_ptr<juce::FileChooser> midiChooser;
+    midiChooser = std::make_unique<juce::FileChooser>("IMPORT MIDI: the tempo and time signatures of a MIDI file",
+                                                  juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.mid;*.midi;*.smf;*.kar");
+    midiChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [sp = juce::Component::SafePointer<PlayerPanel>(this)](const juce::FileChooser& fc) {
+        const auto f = fc.getResult();
+        if (sp == nullptr || !f.existsAsFile()) return;
+        juce::MidiFile mf;
+        juce::FileInputStream in(f);
+        if (!in.openedOk() || !mf.readFrom(in, false)) { sp->setStatus("Not a MIDI file (or it cannot be read): " + f.getFileName()); return; }
+        juce::String report;
+        auto changes = ampsurd::drums::tempoFromMidi(mf, report);
+        if (changes.empty()) { sp->setStatus(report); return; }
+        // bar 1 goes into the metronome row when the row can show it; otherwise the song keeps it as its own first tempo
+        const auto first = changes.front();
+        static constexpr int rowBeats[] = { 2, 3, 4, 5, 6, 7 };
+        int row = -1;
+        for (int i = 0; i < 6; ++i)
+        {
+            const bool compound = i == 4, eighths = i == 4 || i == 5;
+            if (rowBeats[i] == first.beats && compound == first.compound && (eighths ? 8 : 4) == first.unit) row = i;
+        }
+        if (row >= 0 && first.bpm >= 40.0 && first.bpm <= 240.0)
+        {
+            sp->meterBox.setSelectedItemIndex(row, juce::sendNotificationSync);
+            sp->bpmSlider.setValue(first.bpm, juce::sendNotificationSync);
+            changes.erase(changes.begin());
+        }
+        else
+            report << ". Bar 1 (" << ampsurd::drums::meterText(first.beats, first.compound, first.unit)
+                   << ") is kept by the song - the metronome row cannot show it";
+        sp->player.setTempoChanges(changes, true);
+        sp->applyMetronome();
+        sp->setStatus(report + (sp->player.isMetronomeOn() ? "." : ". CLICK (below) switches the metronome on.") + "  Ctrl+Z takes it back.");
+        sp->timeline.repaint();
+    });
 }
 
 void PlayerPanel::applyMetronome()

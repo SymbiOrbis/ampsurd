@@ -84,6 +84,15 @@ preset whose files moved is found again by file name (next to the preset, then i
 
 ## 3k. Metronome in the recorder — IMPLEMENTED 2026-10-17, awaiting test
 
+## 3k15. Tempo / meter changes + IMPORT MIDI (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
+Changes from a bar on (BPM + meter) on the CLICK lane (TEMPO button / click a bar); click, drums, lanes, saved files follow;
+IMPORT MIDI takes a MIDI file's tempo and time signatures. Later: MIDI drum notes into drum patterns, gradual tempo
+(ritardando) inside a bar, a tempo change shown / edited in the drum editor.
+
+## 3k14b. Drum SONG panel (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
+SONG framed as its own section, bigger text / boxes. Proposed, waiting: adding bars by clicking the empty space, a SONG
+LENGTH number, INSERT / DUPLICATE.
+
 ## 3k14. DRUMS track (owner 2026-12-14) — IMPLEMENTED 2026-12-14, released in 0.9.43
 A drum track with a step grid (kick, snare, hi-hats, toms, crash, ride; 16 steps a bar, soft / accent), patterns of
 1-4 bars placed bar by bar, tempo / beats shared with the metronome, sounds synthesised by AMPSURD (own WAV samples

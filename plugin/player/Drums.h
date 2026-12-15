@@ -4,7 +4,8 @@
 // track in the player, above BACKING. Up to 8 PATTERNS (A-H) of 1-4 bars, each a step grid: 8 instruments x 16 steps
 // a bar (4/4; 6/8 and 7/8: 16ths of the eighth-note click), every hit SOFT / NORMAL / ACCENT, SWING on 16ths or 8ths.
 // The SONG is a list of bars: each bar plays a pattern (or nothing); consecutive bars of the same pattern play its
-// bars one after another (a 2-bar pattern over 4 song bars = 1 2 1 2). Tempo and beats per bar = the metronome's.
+// bars one after another (a 2-bar pattern over 4 song bars = 1 2 1 2). Tempo and beats per bar = the metronome row,
+// then the song's tempo / meter changes (TempoMap).
 // The sounds are made by AMPSURD itself (Kit: synthesised once per sample rate, no samples, no licences).
 // Platform-independent (tested on Linux).
 
@@ -27,6 +28,28 @@ constexpr int kMaxBars = 4;         // bars of one pattern
 constexpr int kMaxStepsPerBar = 32; // 4/4 = 16 steps; 7/8 = 14; more beats are cut to 32 steps
 constexpr int kMaxSongBars = 999;
 
+constexpr int kMaxTempoChanges = 256;
+
+// a tempo / meter change of the song (owner 2026-12-15): from song bar `bar` (0 = the first bar) on, the click and the
+// drums go at `bpm` clicks a minute with `beats` clicks a bar (1 = EVEN: 4 clicks a bar, all alike; compound = 6/8,
+// clicks on the eighths). Before the first change: the metronome row of the player. A change at bar 0 replaces the
+// metronome row for the song (only a MIDI import writes one, for a meter / tempo the row cannot show).
+struct TempoChange
+{
+    int bar = 1;
+    double bpm = 120.0;
+    int beats = 4;
+    bool compound = false;
+    int unit = 4;   // the click's note value, only for showing the meter (7/8 = 7 clicks of unit 8)
+    bool operator==(const TempoChange& o) const
+    {
+        return bar == o.bar && juce::exactlyEqual(bpm, o.bpm) && beats == o.beats && compound == o.compound && unit == o.unit;
+    }
+};
+juce::String meterText(int beats, bool compound, int unit); // "4/4", "6/8", "EVEN" ...
+// sorted by bar, one per bar, bars 0..kMaxSongBars, values in range, at most kMaxTempoChanges
+std::vector<TempoChange> normalisedTempo(std::vector<TempoChange>);
+
 enum Velocity : juce::uint8 { off = 0, soft = 1, normal = 2, accent = 3 };
 float velocityGain(int v);
 
@@ -45,13 +68,19 @@ struct Song
     std::array<Pattern, kMaxPatterns> patterns;
     std::vector<int> bars;  // song bar -> pattern (0..7), -1 = silent
     float gainDb = -8.0f;   // drums VOL (room for the guitar)
+    std::vector<TempoChange> tempo; // the song's tempo / meter changes (also for the click without drums)
     bool isEmpty() const;   // no bar plays a pattern with hits
     int lastSoundingBar() const; // -1 = none
     // which bar of its pattern song bar `bar` plays (runs of the same pattern step through the pattern's bars)
     int patternBarAt(int bar) const;
-    bool operator==(const Song& o) const { return patterns == o.patterns && bars == o.bars && juce::exactlyEqual(gainDb, o.gainDb); }
+    bool operator==(const Song& o) const { return patterns == o.patterns && bars == o.bars && juce::exactlyEqual(gainDb, o.gainDb) && tempo == o.tempo; }
     bool operator!=(const Song& o) const { return !(*this == o); }
 };
+
+// MIDI IMPORT: the tempo and time-signature changes of a MIDI file (a click track, or a whole song from a DAW) as
+// tempo changes, bar 0 included (the notes are ignored). Bar = the time signature's length; the click = its
+// denominator (6/8: compound). Tempo events inside a bar are moved to the nearest bar start. report: what was found.
+std::vector<TempoChange> tempoFromMidi(const juce::MidiFile&, juce::String& report);
 
 juce::ValueTree toTree(const Song&);
 Song fromTree(const juce::ValueTree&);
@@ -68,6 +97,41 @@ struct Grid
     int stepsPerBar() const { return juce::jmin(kMaxStepsPerBar, clicksPerBar() * stepsPerClick()); }
     double samplesPerStep() const { return sampleRate * 60.0 / juce::jlimit(20.0, 400.0, bpm) / stepsPerClick(); }
     double samplesPerBar() const { return samplesPerStep() * stepsPerBar(); }
+};
+
+// THE TEMPO MAP: where every bar of the song starts and which grid it has (the metronome row + the song's changes).
+// Segment = a run of bars with one tempo / meter. Samples are timeline samples (0 = the song's start); before 0 and
+// after the last change the first / last segment goes on. build() does not allocate (audio thread).
+class TempoMap
+{
+public:
+    struct Segment
+    {
+        int bar = 0;                // its first bar
+        double start = 0.0;         // the sample where that bar starts
+        juce::int64 firstClick = 0; // clicks before it (the click count of the whole song)
+        Grid grid;
+        double samplesPerClick() const { return grid.samplesPerStep() * grid.stepsPerClick(); }
+        int clicksPerBar() const { return grid.clicksPerBar(); }
+        double samplesPerBar() const { return samplesPerClick() * clicksPerBar(); }
+    };
+    TempoMap() = default;
+    TempoMap(const Grid& base, const std::vector<TempoChange>& changes) noexcept { build(base, changes); }
+    void build(const Grid& base, const std::vector<TempoChange>& changes) noexcept;
+    // one tempo for ever, its click 0 / bar 0 at `anchor` (the count-in, the free-running click)
+    static TempoMap single(const Grid& g, double anchor) noexcept;
+
+    int numSegments() const { return count; }
+    const Segment& segment(int i) const { return segs[(size_t) juce::jlimit(0, count - 1, i)]; }
+    int segmentAtSample(double s) const noexcept;
+    int segmentAtBar(int bar) const noexcept;
+    double barStart(int bar) const noexcept;        // sample (bar may be < 0 or past the end)
+    double barAt(double sample) const noexcept;     // fractional bar
+    const Grid& gridAtBar(int bar) const noexcept { return segment(segmentAtBar(bar)).grid; }
+    bool hasChanges() const { return count > 1; }
+private:
+    std::array<Segment, kMaxTempoChanges + 1> segs {};
+    int count = 1;
 };
 
 // FACTORY GROOVES: name + a 1-bar pattern (4/4; 6/8 BALLAD in 12 steps)
@@ -95,7 +159,7 @@ class Sequencer
 public:
     // adds the drums of timeline samples [s0, s0 + n) to L / R (before the player's limiter); a jump (s0 is not where
     // the last call ended) silences the voices first
-    void render(const Song&, const Kit&, const Grid&, double* L, double* R, int n, juce::int64 s0) noexcept;
+    void render(const Song&, const Kit&, const TempoMap&, double* L, double* R, int n, juce::int64 s0) noexcept;
     void tailsOnly(const Kit&, double gain, double* L, double* R, int n) noexcept; // stopped: let the hits ring out
     void hit(const Kit&, int instrument, int velocity, int offset) noexcept;          // start one hit (also: audition)
     void reset() noexcept;

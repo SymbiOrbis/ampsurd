@@ -2066,6 +2066,28 @@ int main(int argc, char** argv)
                       << " DRUMS EDITOR: click = NORMAL (" << normalOk << "), again = ACCENT (" << accentOk << "), drag paints 4 hi-hats (" << hatsOk
                       << "), right-click = SOFT (" << softOk << "), song boxes: + and drag = 4 bars of A (" << songOk << "), undo (" << undoOk
                       << "), length 4 bars (" << lenOk << ")\n";
+            // TEMPO / METER CHANGES (owner 2026-12-15): shown on the CLICK lane, the DRUMS lane's bars follow
+            {
+                pl->setMetronome(true, 120.0, 4, false, -12.0f, 0);
+                pl->setTempoChanges({ { 2, 160.0, 7, false, 8 }, { 3, 90.0, 3, false, 4 } }, true);
+                e->refreshAll();
+                save(*ed, out.getChildFile("19j_player_tempo_changes.png"));
+                juce::TextButton* tempoB = nullptr;
+                std::function<void(juce::Component&)> findT = [&](juce::Component& c) {
+                    for (auto* ch : c.getChildren())
+                    {
+                        if (auto* tb = dynamic_cast<juce::TextButton*>(ch); tb != nullptr && tb->getButtonText() == "TEMPO") tempoB = tb;
+                        findT(*ch);
+                    }
+                };
+                findT(*ed);
+                // 2 bars of 2 s, bar 3: 7 eighths at 160 = 2.625 s, bar 4: 3 beats at 90 = 2 s
+                const bool lenT = std::abs(pl->getDrumsLengthSeconds() - 8.625) < 0.01;
+                const bool undoT = pl->undo() && pl->getTempoChanges().empty();
+                std::cout << (tempoB != nullptr && tempoB->isVisible() && lenT && undoT ? "[PASS]" : "[FAIL]") << " TEMPO CHANGES: TEMPO button on the CLICK lane ("
+                          << (tempoB != nullptr) << "), drums follow the changes (" << pl->getDrumsLengthSeconds() << " s), undo (" << undoT << ")\n";
+                pl->setMetronome(false, 120.0, 4, false, -12.0f, 0);
+            }
             pl->setDrums({}, false);
             e->refreshAll();
             de.setLookAndFeel(nullptr);

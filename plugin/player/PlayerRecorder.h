@@ -298,7 +298,12 @@ public:
     void setDrumsInFiles(bool on) { drumsInFiles.store(on); }
     bool isDrumsInFiles() const { return drumsInFiles.load(); }
     void auditionDrum(int instrument, int velocity) { auditionReq.store(instrument * 4 + juce::jlimit(1, 3, velocity)); } // heard at once
-    ampsurd::drums::Grid drumGrid() const; // at the session's sample rate
+    ampsurd::drums::Grid drumGrid() const; // at the session's sample rate: the metronome row (= the song's first bar)
+    // TEMPO / METER CHANGES (owner 2026-12-15): part of the song (Drums.h TempoChange), an undo step each; the click,
+    // the drums, the CLICK / DRUMS lanes and the saved files follow them. Before the first change: the metronome row.
+    const std::vector<ampsurd::drums::TempoChange>& getTempoChanges() const { return drums.tempo; }
+    void setTempoChanges(std::vector<ampsurd::drums::TempoChange>, bool undoStep);
+    ampsurd::drums::TempoMap tempoMap() const; // message thread: the metronome row + the changes, at the session rate
     double getDrumsLengthSeconds() const;   // to the end of the last bar that plays something
 
     // the click's sound, one instance per grid (live; each saved file has its own)
@@ -307,7 +312,8 @@ public:
     {
         void restartGrid() noexcept { lastBeatIndex = std::numeric_limits<juce::int64>::min(); }
         // adds the clicks of samples [s0, s0 + n) of the beat grid (0 = the song's start) to out
-        void render(double* out, int n, double s0, const ClickParams&, std::atomic<int>* beatOut) noexcept;
+        // (the tempo map gives where the clicks are: bpm / beats of ClickParams are not used)
+        void render(double* out, int n, double s0, const ClickParams&, const ampsurd::drums::TempoMap&, std::atomic<int>* beatOut) noexcept;
         juce::int64 lastBeatIndex = std::numeric_limits<juce::int64>::min();
         int pos = -1, soundNow = 0;
         double freq = 1000.0, amp = 0.0;
@@ -473,6 +479,13 @@ private:
     std::atomic<bool> drumsInFiles { true };
     std::atomic<int> auditionReq { -1 };
     ClickSynth clickSynth;
+    // the tempo map on the audio thread (rebuilt when the metronome row / the song / the rate changed)
+    ampsurd::drums::TempoMap tempoAudio;
+    const ampsurd::drums::Song* tempoAudioSong = nullptr;
+    double tempoAudioKey[4] {};
+    void updateTempoAudio() noexcept;
+    ampsurd::drums::TempoMap freeMap;    // the free-running click (stopped): the metronome row
+    ampsurd::drums::TempoMap countInMap; // written before countInLeft is set (the audio thread reads it while > 0)
     ClickParams clickParams() const noexcept;
 
     double sampleRate = 48000.0;

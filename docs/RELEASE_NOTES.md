@@ -21,6 +21,13 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Tempo and meter changes within a song: TEMPO on the CLICK lane (or a click on the CLICK lane at a bar) adds a change
+  from that bar on (BPM + 2/4 ... 12/8, EVEN). The click, the drums, the CLICK / DRUMS lanes and saved files follow
+  them; bar 1 is the metronome row. Undo with Ctrl+Z; saved with the project.
+- IMPORT MIDI (TEMPO menu): takes the tempo and time signatures of a MIDI file - a click track or a song exported from
+  your DAW (the notes are ignored). Tempo events inside a bar are moved to the nearest bar start.
+- Drum editor: SONG is its own framed panel with bigger explanations and bigger, numbered bar boxes.
+
 ## AMPSURD 0.9.43 (beta)
 
 - Windows camera: AMPSURD used the camera's own current setting first (since 0.9.38) - a webcam left at 640x480 was

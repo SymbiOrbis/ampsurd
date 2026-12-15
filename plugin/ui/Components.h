@@ -682,6 +682,13 @@ public:
     std::function<void(int bar)> onEditDrums;
     juce::Rectangle<int> drumsLane() const;
     juce::TextButton& getClickFilesButton() { return clickFiles; }
+    // TEMPO / METER CHANGES (owner 2026-12-15): the TEMPO button / a click on the CLICK lane = a menu (a change at that
+    // bar, remove it, IMPORT MIDI, remove all); onImportMidi = the player panel's MIDI import
+    std::function<void()> onImportMidi;
+    std::function<void(const juce::String&)> onTempoMessage; // the status line
+    void tempoMenu(int bar);
+    void askTempoChange(int bar);
+    juce::TextButton& getTempoButton() { return tempoButton; }
     // VIDEO lane (owner 2026-12-04): shown under the tracks when the take has a video. Drag across it = choose a part
     // to cut (picture + sound, or picture only); drag a cut's edges; right-click a cut = remove / change it.
     std::function<void(const juce::String&)> onVideoEdited; // a cut was made / changed / removed (the status text)
@@ -737,8 +744,10 @@ private:
     juce::TextButton clickFiles { "NOT IN FILES" }; // the CLICK track: part of saved files or not
     static constexpr int kClickLaneH = 15, kDrumsLaneH = 15; // thin: the audio tracks keep their room
     juce::TextButton drumsEdit { "EDIT DRUMS" };
+    juce::TextButton tempoButton { "TEMPO" };
+    std::unique_ptr<juce::AlertWindow> tempoDialog;
     juce::String drumsShown;           // what the DRUMS lane shows (repaint when it changes)
-    double clickShown = -2.0;
+    juce::String clickShown;
     juce::Rectangle<int> audioLanesArea() const; // under the ruler and the CLICK lane: BACKING, the tracks
     std::array<ArmButton, kTracks> arms;
     DeleteBox delBacking;
@@ -868,6 +877,7 @@ private:
     std::unique_ptr<CameraWindow> cameraWindow;
     std::unique_ptr<DrumWindow> drumWindow; // DRUMS (owner 2026-12-14)
     void openDrums(int bar);
+    void importMidi(); // IMPORT MIDI (owner 2026-12-15): the tempo / meter changes of a MIDI file
     bool videoRecording = false;
     // saving a video take: the sound is mixed first (videoMixing: the take must stay as it is), then the MP4 is made
     // in the background - a new video take may start meanwhile (owner 2026-11-14: after a 24-minute take REC did

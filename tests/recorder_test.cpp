@@ -797,7 +797,7 @@ int main()
                 one.bars = { 0, 0 };
                 dr::Sequencer seq;
                 const int o = barLen * 3 * (int) gi;
-                for (int p0 = 0; p0 < barLen * 3; p0 += 512) seq.render(one, *kit, gd, L.data() + o + p0, R.data() + o + p0, std::min(512, barLen * 3 - p0), p0);
+                for (int p0 = 0; p0 < barLen * 3; p0 += 512) seq.render(one, *kit, dr::TempoMap(gd, {}), L.data() + o + p0, R.data() + o + p0, std::min(512, barLen * 3 - p0), p0);
             }
             juce::AudioBuffer<float> wav(2, total);
             double pk = 1e-9;
@@ -823,7 +823,8 @@ int main()
         auto renderSong = [&](const dr::Song& sg, int blk, int len) {
             std::vector<double> L((size_t) len, 0.0), R((size_t) len, 0.0);
             dr::Sequencer seq;
-            for (int p0 = 0; p0 < len; p0 += blk) seq.render(sg, *kit, grid, L.data() + p0, R.data() + p0, std::min(blk, len - p0), p0);
+            const dr::TempoMap map(grid, sg.tempo);
+            for (int p0 = 0; p0 < len; p0 += blk) seq.render(sg, *kit, map, L.data() + p0, R.data() + p0, std::min(blk, len - p0), p0);
             return L;
         };
         // onsets: a 5 ms window much louder than the one before; then the first sample above a quarter of its peak
@@ -882,6 +883,76 @@ int main()
         for (auto o : tw) twTxt << o << " ";
         check(runOk && twoOk, "DRUMS: a 2-bar pattern over song bars plays bar 1, 2, 1, 2; a silent bar stays silent (hits at " + twTxt.trim() + ")");
 
+        // TEMPO / METER CHANGES (owner 2026-12-15): 120 BPM 4/4, from bar 3 60 BPM 3/4
+        {
+            const std::vector<dr::TempoChange> ch { { 2, 60.0, 3, false, 4 } };
+            const dr::TempoMap map(grid, ch);
+            const bool mapOk = map.numSegments() == 2 && std::abs(map.barStart(1) - 96000.0) < 1e-6 && std::abs(map.barStart(2) - 192000.0) < 1e-6
+                               && std::abs(map.barStart(3) - 336000.0) < 1e-6 && std::abs(map.barAt(240000.0) - (2.0 + 1.0 / 3.0)) < 1e-9
+                               && map.gridAtBar(5).beats == 3 && map.gridAtBar(1).beats == 4 && std::abs(map.barAt(-48000.0) + 0.5) < 1e-9;
+            // the click: random block sizes, accents on every bar's first click
+            PlayerRecorder::ClickParams cp;
+            cp.sampleRate = sr;
+            cp.volumeDb = 0.0f;
+            const int clen = 400000;
+            std::vector<double> cl((size_t) clen, 0.0);
+            PlayerRecorder::ClickSynth cs;
+            juce::Random rnd(7);
+            for (int p0 = 0; p0 < clen;)
+            {
+                const int nb = std::min(clen - p0, 1 + rnd.nextInt(3000));
+                cs.render(cl.data() + p0, nb, (double) p0, cp, map, nullptr);
+                p0 += nb;
+            }
+            const auto co = onsets(cl);
+            const std::vector<int> want { 0, 24000, 48000, 72000, 96000, 120000, 144000, 168000, 192000, 240000, 288000, 336000, 384000 };
+            bool clicksOk = co.size() == want.size();
+            for (size_t i = 0; clicksOk && i < want.size(); ++i) clicksOk = std::abs(co[i] - want[i]) <= 60;
+            const bool accents = clicksOk && peakAt(cl, co[8]) > peakAt(cl, co[9]) * 1.4 && peakAt(cl, co[11]) > peakAt(cl, co[10]) * 1.4;
+            juce::String coTxt;
+            for (auto o : co) coTxt << o << " ";
+            // the drums: a kick on every beat of 4 bars; the 3/4 bars have 3
+            dr::Song beatSong;
+            for (int st : { 0, 4, 8, 12 }) beatSong.patterns[0].hits[dr::kick][(size_t) st] = dr::normal;
+            beatSong.bars = { 0, 0, 0, 0 };
+            beatSong.tempo = ch;
+            const auto ko = onsets(renderSong(beatSong, 333, 500000));
+            const std::vector<int> kwant { 0, 24000, 48000, 72000, 96000, 120000, 144000, 168000, 192000, 240000, 288000, 336000, 384000, 432000 };
+            bool kicksOk = ko.size() == kwant.size();
+            for (size_t i = 0; kicksOk && i < kwant.size(); ++i) kicksOk = std::abs(ko[i] - kwant[i]) <= 60;
+            juce::String koTxt;
+            for (auto o : ko) koTxt << o << " ";
+            const auto backT = dr::fromTree(dr::toTree(beatSong));
+            check(mapOk && clicksOk && accents && kicksOk && backT == beatSong,
+                  "TEMPO CHANGES: 120 BPM 4/4, from bar 3 60 BPM 3/4 - bars at 0 / 2 / 4 / 7 s (" + juce::String(mapOk ? 1 : 0) + "); clicks in any block size at "
+                  + coTxt.trim() + " (accents on bar 1: " + juce::String(accents ? 1 : 0) + "); drums " + koTxt.trim() + "; saved and read back");
+
+            // MIDI import: 4/4 120, bar 3 7/8 (quarter = 90: 180 eighths a minute), a tempo of 140 just after bar 5 starts
+            juce::MidiFile mf;
+            mf.setTicksPerQuarterNote(480);
+            juce::MidiMessageSequence tr;
+            tr.addEvent(juce::MidiMessage::tempoMetaEvent(500000), 0.0);
+            tr.addEvent(juce::MidiMessage::timeSignatureMetaEvent(4, 4), 0.0);
+            tr.addEvent(juce::MidiMessage::timeSignatureMetaEvent(7, 8), 3840.0);
+            tr.addEvent(juce::MidiMessage::tempoMetaEvent((int) std::lround(60.0e6 / 90.0)), 3840.0);
+            tr.addEvent(juce::MidiMessage::tempoMetaEvent((int) std::lround(60.0e6 / 140.0)), 7200.0 + 100.0);
+            tr.addEvent(juce::MidiMessage::noteOn(10, 37, (juce::uint8) 100), 9000.0);
+            mf.addTrack(tr);
+            juce::MemoryOutputStream mo;
+            mf.writeTo(mo);
+            juce::MidiFile rd;
+            juce::MemoryInputStream mi(mo.getData(), mo.getDataSize(), false);
+            const bool readOk = rd.readFrom(mi, false);
+            juce::String rep;
+            const auto got = dr::tempoFromMidi(rd, rep);
+            const bool midiOk = readOk && got.size() == 3 && got[0].bar == 0 && std::abs(got[0].bpm - 120.0) < 0.01 && got[0].beats == 4 && got[0].unit == 4
+                                && got[1].bar == 2 && std::abs(got[1].bpm - 180.0) < 0.01 && got[1].beats == 7 && got[1].unit == 8
+                                && got[2].bar == 4 && std::abs(got[2].bpm - 280.0) < 0.01 && got[2].beats == 7 && rep.contains("1 change inside a bar");
+            juce::String gotTxt;
+            for (const auto& c : got) gotTxt << "bar " << (c.bar + 1) << " " << c.bpm << " " << dr::meterText(c.beats, c.compound, c.unit) << "; ";
+            check(midiOk, "IMPORT MIDI: tempo + time signatures read (" + gotTxt.trim() + ") - " + rep);
+        }
+
         // saving: toTree / fromTree, factory grooves
         const auto back = dr::fromTree(dr::toTree(two));
         bool groovesOk = dr::factoryGrooves().size() >= 10;
@@ -895,6 +966,11 @@ int main()
         rock.bars = { 0, 0 };
         pl->setDrums(rock, true);
         const bool lenOk = std::abs(pl->getLengthSeconds() - 4.0) < 0.01;
+        pl->setTempoChanges({ { 1, 60.0, 3, false, 4 } }, false); // bar 2 at 60 BPM 3/4: 2 s + 3 s
+        const double lenTempo = pl->getLengthSeconds();
+        pl->setTempoChanges({}, false);
+        check(std::abs(lenTempo - 5.0) < 0.01 && std::abs(pl->getLengthSeconds() - 4.0) < 0.01,
+              "TEMPO CHANGES in the player: 2 bars of drums last " + juce::String(lenTempo, 3) + " s with bar 2 at 60 BPM 3/4 (5 s), 4 s without");
         pl->toStart();
         pl->record();
         const auto heard = run(2.0, nullptr);

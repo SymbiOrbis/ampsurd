@@ -188,11 +188,14 @@ void DrumEditor::timerCallback()
     int step = -1, bar = -1;
     if (running)
     {
-        const auto g = player.drumGrid();
-        const auto k = (juce::int64) std::floor(player.getPositionSeconds() * g.sampleRate / g.samplesPerStep());
-        bar = (int) (k / g.stepsPerBar());
-        if (juce::isPositiveAndBelow(bar, (int) song.bars.size()) && song.bars[(size_t) bar] == shown)
-            step = song.patternBarAt(bar) % juce::jmax(1, song.patterns[(size_t) shown].bars) * g.stepsPerBar() + (int) (k % g.stepsPerBar());
+        const auto map = player.tempoMap();
+        const double s = player.getPositionSeconds() * map.segment(0).grid.sampleRate;
+        bar = (int) std::floor(map.barAt(s));
+        const auto& g = map.gridAtBar(bar);
+        const int inBar = (int) std::floor((s - map.barStart(bar)) / g.samplesPerStep());
+        const int spb = shownGrid().stepsPerBar();
+        if (juce::isPositiveAndBelow(bar, (int) song.bars.size()) && song.bars[(size_t) bar] == shown && juce::isPositiveAndBelow(inBar, spb))
+            step = song.patternBarAt(bar) % juce::jmax(1, song.patterns[(size_t) shown].bars) * spb + inBar;
     }
     if (step != playStep || bar != playBar)
     {
@@ -265,9 +268,18 @@ juce::Rectangle<int> DrumEditor::songArea() const
     return { sp.getX() + 12, sp.getY() + kSongHead, sp.getWidth() - 24, sp.getHeight() - kSongHead - 10 };
 }
 
+dr::Grid DrumEditor::shownGrid() const
+{
+    // the meter of the first song bar that plays the shown pattern (bar 1's if none does)
+    const auto map = player.tempoMap();
+    for (int b = 0; b < (int) song.bars.size(); ++b)
+        if (song.bars[(size_t) b] == shown) return map.gridAtBar(b);
+    return map.gridAtBar(0);
+}
+
 int DrumEditor::columns() const
 {
-    return juce::jlimit(1, dr::kMaxBars, song.patterns[(size_t) shown].bars) * player.drumGrid().stepsPerBar();
+    return juce::jlimit(1, dr::kMaxBars, song.patterns[(size_t) shown].bars) * shownGrid().stepsPerBar();
 }
 
 juce::Rectangle<int> DrumEditor::cellBounds(int inst, int step) const
@@ -309,13 +321,13 @@ int DrumEditor::songBarAt(juce::Point<int> p) const
 
 double DrumEditor::songLengthBars() const
 {
-    const auto g = player.drumGrid();
+    const auto map = player.tempoMap();
     const double other = std::max(player.getBackingLengthSeconds(), [this] {
         double t = 0.0;
         for (int k = 0; k < PlayerRecorder::kTracks; ++k) t = std::max(t, player.getTakeLengthSeconds(k));
         return t;
     }());
-    const double bars = other * g.sampleRate / g.samplesPerBar();
+    const double bars = map.barAt(other * map.segment(0).grid.sampleRate);
     return bars > 0.0 ? bars : 8.0; // nothing recorded yet: 8 bars
 }
 
@@ -335,13 +347,14 @@ void DrumEditor::paint(juce::Graphics& g)
     g.drawText("SWING", kMargin, 44, 50, 24, juce::Justification::centredLeft, false);
     g.drawText("VOL", vol.getX() - 36, 44, 32, 24, juce::Justification::centredLeft, false);
 
-    const auto grd = player.drumGrid();
+    const auto grd = shownGrid();
     const int spb = grd.stepsPerBar(), perClick = grd.stepsPerClick();
     g.setFont(Fonts::get().regular(12.5f));
     g.setColour(textDim);
     const juce::String meter = grd.beats <= 1 ? "4/4" : juce::String(grd.beats) + (grd.eighths() ? "/8" : "/4");
     g.drawText("PATTERN " + letter(shown) + ":  click a step = NORMAL > ACCENT > off,  right-click = SOFT,  drag = paint,  click a drum's name = hear it.   "
-                   + juce::String(juce::roundToInt(grd.bpm)) + " BPM, " + meter + " (the player's metronome row)",
+                   + juce::String(juce::roundToInt(grd.bpm)) + " BPM, " + meter
+                   + (player.getTempoChanges().empty() ? " (the player's metronome row)" : " where it plays first (tempo changes: TEMPO on the CLICK lane)"),
                kMargin, 72, getWidth() - 2 * kMargin, 20, juce::Justification::centredLeft, true);
 
     // the grid
@@ -452,7 +465,7 @@ void DrumEditor::mouseDown(const juce::MouseEvent& e)
     int inst = 0, step = 0;
     if (cellAt(p, inst, step))
     {
-        const int spb = player.drumGrid().stepsPerBar();
+        const int spb = shownGrid().stepsPerBar();
         const int idx = step / spb * dr::kMaxStepsPerBar + step % spb;
         const int cur = song.patterns[(size_t) shown].hits[(size_t) inst][(size_t) idx];
         paintValue = e.mods.isPopupMenu() ? (cur == dr::soft ? dr::off : dr::soft)
@@ -483,7 +496,7 @@ void DrumEditor::mouseDrag(const juce::MouseEvent& e)
         if (!cellAt(p, inst, step) || (inst == lastPaintInst && step == lastPaintStep)) return;
         lastPaintInst = inst;
         lastPaintStep = step;
-        const int spb = player.drumGrid().stepsPerBar();
+        const int spb = shownGrid().stepsPerBar();
         const int idx = step / spb * dr::kMaxStepsPerBar + step % spb;
         edit([this, inst, idx](dr::Song& s) { s.patterns[(size_t) shown].hits[(size_t) inst][(size_t) idx] = (juce::uint8) paintValue; }, false);
         return;

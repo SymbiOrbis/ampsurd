@@ -1,7 +1,7 @@
 #pragma once
 
 // DRUMS editor (owner 2026-12-14: "a midi drum roll where the user can build a basic drum rhythm"): a window of its
-// own (like the camera window), opened from the DRUMS track of the player.
+// own (like the camera window), opened from the DRUMS track of the player. Tempo / meter: the song's tempo map (TEMPO).
 //   PATTERN A-H, BARS 1-4, GROOVES (factory patterns), CLEAR, COPY TO, SWING (+ 8THS = shuffle), VOL, IN SAVED FILES,
 //   PLAY / STOP;
 //   the grid: a row per drum (click its name = hear it), a column per 16th. Click a step: NORMAL -> ACCENT -> off;
@@ -50,7 +50,8 @@ private:
     juce::Rectangle<int> gridArea() const;
     juce::Rectangle<int> songArea() const;
     juce::Rectangle<int> songPanel() const;     // the framed SONG section (title, its buttons, explanation, boxes)
-    int columns() const;                        // bars of the shown pattern x steps per bar
+    int columns() const;
+    ampsurd::drums::Grid shownGrid() const;     // the grid the shown pattern is edited in (where it plays first)                        // bars of the shown pattern x steps per bar
     int songBoxW() const { return 40; }
     int songPerRow() const;
     double songLengthBars() const;              // the song's length (backing / takes) in drum bars

@@ -6,6 +6,34 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-15 — Tempo / meter changes, IMPORT MIDI; SONG panel - Claude (Opus 5.5)
+
+- Owner: the drum SONG was too hidden and its text too small - "separate the song visually as its own thing". DrumEditor:
+  SONG = a framed panel (red title, bar count, its buttons + 4 BARS / FILL TO SONG END / CLEAR SONG on the title row,
+  12.5 px explanation), boxes 40 px wide with bar numbers, a red "+" box. Ideas for adding bars sent (click the empty space,
+  SONG LENGTH number, INSERT / DUPLICATE) - waiting for his choice. His multi-select idea: dropped by him.
+- Owner asked whether the tempo can change within a song and whether a MIDI click track can be imported; proposal
+  (tempo map on the CLICK lane + IMPORT MIDI) approved: "yes please".
+- Drums.h: TempoChange (bar, bpm = clicks a minute, beats, compound, unit for showing the meter) in Song::tempo
+  (published, undo, project with the drums; "tempo" property bar:bpm:beats:unit[:c]); normalisedTempo; TempoMap (the
+  metronome row + the changes: segments with start sample / first click / grid; barStart, barAt, gridAtBar; fixed array,
+  build() does not allocate - audio thread). A change at bar 0 replaces the metronome row (only a MIDI import writes one,
+  when the row cannot show the meter / tempo). tempoFromMidi: tempo + time-signature meta events -> changes per bar
+  (click = the denominator's note, 6/8 compound; tempo events inside a bar moved to the nearest bar start, counted).
+- PlayerRecorder: tempoAudio rebuilt when the metronome row / the song / the rate change; ClickSynth::render and
+  drums Sequencer::render take the map (sequencer: bar by bar, each with its grid); count-in = the tempo / meter of the
+  bar where recording starts (countInMap), the free click = the metronome row (freeMap); MixSpec carries the map (clicks
+  + drums in saved files); drums length via the map; setTempoChanges / getTempoChanges / tempoMap().
+- UI: CLICK lane drawn per segment with "BAR n: BPM meter" markers; TEMPO button in the CLICK strip and a click on the
+  CLICK lane = menu (change at that bar - dialog BPM + 2/4..12/8 / EVEN, remove, the list, IMPORT MIDI..., remove all);
+  DRUMS lane bars follow the map; drum editor: the shown pattern's grid = where it plays first.
+- Tests: recorder_test TEMPO CHANGES (map, clicks in random blocks on 120 4/4 -> 60 3/4 with accents, drums 14 kicks
+  exactly, tree round trip), IMPORT MIDI (4/4 120 -> bar 3 7/8 at 180 eighths -> bar 5 280, one moved event), in the
+  player (length 5 s) - ALL PASS. ui_snapshot TEMPO CHANGES (button, 8.625 s, undo; shot 19j) PASS; the 4 known
+  capture-dependent failures unchanged. Not tested: a real DAW-exported MIDI file, the dialog / file chooser by hand.
+
+---
+
 ## 2026-12-14 — Release 0.9.43 - Claude (Opus 5.5)
 
 - Owner: "yes" (publish the camera size fix + DRUMS as 0.9.43). Windows files to be signed by the owner.

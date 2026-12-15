@@ -385,6 +385,7 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
         const juce::SpinLock::ScopedTryLockType dl(drumsLock); // the newest drums (if the message thread is not just publishing)
         if (dl.isLocked() && drumsAudio != drumsLive) drumsAudio = drumsLive;
     }
+    updateTempoAudio();
     // count-in (REC from STOP): only clicks; the song does not move and nothing is recorded yet
     if (running && countInLeft.load(std::memory_order_relaxed) > 0)
     {
@@ -512,11 +513,7 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
             if (pk > ln.peak.load(std::memory_order_relaxed)) ln.peak.store(pk, std::memory_order_relaxed);
         }
         // 3b. DRUMS (before the limiter, like the backing)
-        if (drumsAudio != nullptr && drumKit != nullptr)
-        {
-            const auto g = drumGrid();
-            drumSeq.render(*drumsAudio, *drumKit, g, L, R, n, pos);
-        }
+        if (drumsAudio != nullptr && drumKit != nullptr) drumSeq.render(*drumsAudio, *drumKit, tempoAudio, L, R, n, pos);
         // 4. metronome (after the guitar was recorded: heard, never in the recording)
         if (clickOn.load(std::memory_order_relaxed)) addClicks(L, R, n, (double) pos, 1);
         juce::int64 expected = pos; // only advance if the message thread did not move the position meanwhile
@@ -604,15 +601,24 @@ int PlayerRecorder::getCountInBeatsLeft() const
 {
     const auto left = countInLeft.load();
     if (left <= 0) return 0;
-    const double spb = sampleRate * 60.0 / clickBpm.load();
-    return (int) std::ceil((double) left / spb - 1e-9);
+    const double spc = countInMap.segment(0).samplesPerClick();
+    return (int) std::ceil((double) left / spc - 1e-9);
 }
 
 void PlayerRecorder::addClicks(double* L, double* R, int n, double s0, int source) noexcept
 {
     juce::ignoreUnused(L, R);
     if (source != clickSource) { clickSource = source; clickSynth.restartGrid(); }
-    clickSynth.render(clickBlock.data(), n, s0, clickParams(), &currentBeat); // mixed after the limiter (mixClicks)
+    // the song: its tempo map; the count-in: the tempo where recording starts; stopped: the metronome row
+    if (source == 0)
+    {
+        const auto g = drumGrid();
+        const auto& f = freeMap.segment(0).grid;
+        if (!juce::exactlyEqual(f.bpm, g.bpm) || f.beats != g.beats || f.compound != g.compound || !juce::exactlyEqual(f.sampleRate, g.sampleRate))
+            freeMap = ampsurd::drums::TempoMap::single(g, 0.0);
+    }
+    const auto& map = source == 1 ? tempoAudio : source == 2 ? countInMap : freeMap;
+    clickSynth.render(clickBlock.data(), n, s0, clickParams(), map, &currentBeat); // mixed after the limiter (mixClicks)
 }
 
 PlayerRecorder::ClickParams PlayerRecorder::clickParams() const noexcept
@@ -627,26 +633,37 @@ PlayerRecorder::ClickParams PlayerRecorder::clickParams() const noexcept
     return p;
 }
 
-void PlayerRecorder::ClickSynth::render(double* out, int n, double s0, const ClickParams& p, std::atomic<int>* beatOut) noexcept
+void PlayerRecorder::ClickSynth::render(double* out, int n, double s0, const ClickParams& p, const ampsurd::drums::TempoMap& map,
+                                        std::atomic<int>* beatOut) noexcept
 {
     const double sr = p.sampleRate;
-    const double spb = sr * 60.0 / p.bpm;
-    const int beats = std::max(1, p.beats);
     const double vol = 0.5 * juce::Decibels::decibelsToGain((double) p.volumeDb, -100.0);
     const int clickLen = (int) (0.045 * sr);
     const double decay = std::exp(-1.0 / (0.009 * sr)), attack = 1.0 / std::max(1.0, 0.001 * sr);
+    int segIndex = map.segmentAtSample(s0);
+    const auto* seg = &map.segment(segIndex);
+    double nextStart = segIndex + 1 < map.numSegments() ? map.segment(segIndex + 1).start : std::numeric_limits<double>::max();
+    double spc = seg->samplesPerClick();
     for (int i = 0; i < n; ++i)
     {
         const double sPos = s0 + i;
-        const auto beat = (juce::int64) std::floor(sPos / spb + 1e-9);
+        while (sPos >= nextStart - 1e-6)
+        {
+            seg = &map.segment(++segIndex);
+            nextStart = segIndex + 1 < map.numSegments() ? map.segment(segIndex + 1).start : std::numeric_limits<double>::max();
+            spc = seg->samplesPerClick();
+        }
+        const auto inSeg = (juce::int64) std::floor((sPos - seg->start) / spc + 1e-9);
+        const auto beat = seg->firstClick + inSeg;
         if (beat != lastBeatIndex)
         {
-            const bool onTheBeat = sPos - (double) beat * spb < 1.0 + 1e-6; // not after a jump into the middle of a beat
+            const bool onTheBeat = sPos - (seg->start + (double) inSeg * spc) < 1.0 + 1e-6; // not after a jump into the middle of a beat
             lastBeatIndex = beat;
             if (onTheBeat)
             {
-                const int inBar = (int) (((beat % beats) + beats) % beats);
-                const bool accent = inBar == 0 && beats > 1, second = p.compound && beats == 6 && inBar == 3; // 1 beat = all clicks alike
+                const int beats = std::max(1, seg->grid.beats), perBar = seg->clicksPerBar();
+                const int inBar = (int) (((inSeg % perBar) + perBar) % perBar);
+                const bool accent = inBar == 0 && beats > 1, second = seg->grid.compound && beats == 6 && inBar == 3; // 1 beat = all clicks alike
                 freq = accent ? 1600.0 : second ? 1250.0 : 1000.0;
                 amp = vol * (accent ? 1.0 : second ? 0.8 : 0.6);
                 pos = 0;
@@ -968,11 +985,13 @@ void PlayerRecorder::record()
             startArmedPasses(false);
             if (countInBars.load() > 0) // the count-in ends exactly on the beat grid at the start position
             {
-                const double spb = sampleRate * 60.0 / clickBpm.load();
+                // in the tempo / meter of the bar where recording starts, on that bar's grid
+                const auto map = tempoMap();
+                const auto& seg = map.segment(map.segmentAtSample((double) songPos.load()));
+                countInMap = ampsurd::drums::TempoMap::single(seg.grid, seg.start);
                 countInEnd = songPos.load();
                 clickSynth.restartGrid();
-                const int perBar = clickBeats.load() > 1 ? clickBeats.load() : 4; // EVEN: a count-in bar = 4 clicks
-                countInLeft.store((juce::int64) std::llround(spb * perBar * countInBars.load()));
+                countInLeft.store((juce::int64) std::llround(seg.samplesPerBar() * countInBars.load()), std::memory_order_release);
             }
             break;
     }
@@ -1067,7 +1086,28 @@ ampsurd::drums::Grid PlayerRecorder::drumGrid() const
 double PlayerRecorder::getDrumsLengthSeconds() const
 {
     const int last = drums.lastSoundingBar();
-    return last < 0 ? 0.0 : (double) (last + 1) * drumGrid().samplesPerBar() / sampleRate;
+    return last < 0 ? 0.0 : tempoMap().barStart(last + 1) / sampleRate;
+}
+
+ampsurd::drums::TempoMap PlayerRecorder::tempoMap() const { return { drumGrid(), drums.tempo }; }
+
+void PlayerRecorder::setTempoChanges(std::vector<ampsurd::drums::TempoChange> v, bool undoStep)
+{
+    auto s = drums;
+    s.tempo = ampsurd::drums::normalisedTempo(std::move(v));
+    setDrums(s, undoStep);
+}
+
+void PlayerRecorder::updateTempoAudio() noexcept
+{
+    const auto g = drumGrid();
+    const double key[4] { g.sampleRate, g.bpm, (double) g.beats, g.compound ? 1.0 : 0.0 };
+    if (tempoAudioSong == drumsAudio.get() && std::equal(key, key + 4, tempoAudioKey, [](double a, double b) { return juce::exactlyEqual(a, b); }))
+        return;
+    static const std::vector<ampsurd::drums::TempoChange> none;
+    tempoAudio.build(g, drumsAudio != nullptr ? drumsAudio->tempo : none);
+    tempoAudioSong = drumsAudio.get();
+    std::copy(key, key + 4, tempoAudioKey);
 }
 
 void PlayerRecorder::setClipsTimeline(const ampsurd::arrange::Arrangement& a, bool undoStep)
@@ -1457,7 +1497,7 @@ struct MixSpec
     bool click = false;                 // the CLICK track is part of the file (owner 2026-12-14)
     std::shared_ptr<const ampsurd::drums::Song> drums; // the DRUMS track is part of the file (null: not)
     std::shared_ptr<const ampsurd::drums::Kit> kit;
-    ampsurd::drums::Grid grid;
+    std::shared_ptr<const ampsurd::drums::TempoMap> tempo; // the song's tempo map (clicks + drums)
     PlayerRecorder::ClickParams clickParams;
 };
 
@@ -1530,14 +1570,14 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
                 }
             }
         }
-        if (m.drums != nullptr && m.kit != nullptr) drumSeq.render(*m.drums, *m.kit, m.grid, L.data(), R.data(), n, pos);
+        if (m.drums != nullptr && m.kit != nullptr) drumSeq.render(*m.drums, *m.kit, *m.tempo, L.data(), R.data(), n, pos);
         lim.process(L.data(), R.data(), n);
         if (m.click)
         {
             // as heard: the clicks after the limiter, into the headroom the music leaves; the limiter's output is
             // `la` samples late, so the clicks are made for the timeline position la samples back
             std::fill(cl.begin(), cl.begin() + n, 0.0);
-            clicks.render(cl.data(), n, (double) (pos - la), m.clickParams, nullptr);
+            clicks.render(cl.data(), n, (double) (pos - la), m.clickParams, *m.tempo, nullptr);
             PlayerRecorder::mixClickInto(L.data(), R.data(), cl.data(), n);
         }
         // drop the limiter's look-ahead at the beginning, so the result starts exactly at `start`
@@ -1577,21 +1617,19 @@ juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float
     m.end = std::max(m.backing ? backingLength.load() : 0, takeEnd);
     m.click = withClick && clickInFiles.load() && clickOn.load();
     m.clickParams = clickParams();
-    if (withDrums && drumsInFiles.load())
+    std::shared_ptr<const ampsurd::drums::Song> live; // (also called from a saving thread: the published copy)
     {
-        std::shared_ptr<const ampsurd::drums::Song> live; // (also called from a saving thread: the published copy)
-        {
-            const juce::SpinLock::ScopedLockType l(drumsLock);
-            live = drumsLive;
-        }
-        if (live != nullptr && live->lastSoundingBar() >= 0)
-        {
-            m.drums = live;
-            m.kit = drumKit;
-            m.grid = drumGrid();
-            m.start = 0; // the drums begin with the song
-            m.end = std::max(m.end, (juce::int64) std::ceil((double) (live->lastSoundingBar() + 1) * m.grid.samplesPerBar()));
-        }
+        const juce::SpinLock::ScopedLockType l(drumsLock);
+        live = drumsLive;
+    }
+    static const std::vector<ampsurd::drums::TempoChange> noChanges;
+    m.tempo = std::make_shared<const ampsurd::drums::TempoMap>(drumGrid(), live != nullptr ? live->tempo : noChanges);
+    if (withDrums && drumsInFiles.load() && live != nullptr && live->lastSoundingBar() >= 0)
+    {
+        m.drums = live;
+        m.kit = drumKit;
+        m.start = 0; // the drums begin with the song
+        m.end = std::max(m.end, (juce::int64) std::ceil(m.tempo->barStart(live->lastSoundingBar() + 1)));
     }
     startOffset = (int) m.start;
     if (m.end <= m.start) return "Nothing to export yet.";
@@ -1630,21 +1668,19 @@ juce::String PlayerRecorder::runExport(const juce::File& dest, ExportOptions o)
     m.end = std::max(m.backing ? backingLength.load() : 0, takeEnd);
     m.click = withClick && clickInFiles.load() && clickOn.load();
     m.clickParams = clickParams();
-    if (withDrums && drumsInFiles.load())
+    std::shared_ptr<const ampsurd::drums::Song> live; // (also called from a saving thread: the published copy)
     {
-        std::shared_ptr<const ampsurd::drums::Song> live; // (also called from a saving thread: the published copy)
-        {
-            const juce::SpinLock::ScopedLockType l(drumsLock);
-            live = drumsLive;
-        }
-        if (live != nullptr && live->lastSoundingBar() >= 0)
-        {
-            m.drums = live;
-            m.kit = drumKit;
-            m.grid = drumGrid();
-            m.start = 0; // the drums begin with the song
-            m.end = std::max(m.end, (juce::int64) std::ceil((double) (live->lastSoundingBar() + 1) * m.grid.samplesPerBar()));
-        }
+        const juce::SpinLock::ScopedLockType l(drumsLock);
+        live = drumsLive;
+    }
+    static const std::vector<ampsurd::drums::TempoChange> noChanges;
+    m.tempo = std::make_shared<const ampsurd::drums::TempoMap>(drumGrid(), live != nullptr ? live->tempo : noChanges);
+    if (withDrums && drumsInFiles.load() && live != nullptr && live->lastSoundingBar() >= 0)
+    {
+        m.drums = live;
+        m.kit = drumKit;
+        m.start = 0; // the drums begin with the song
+        m.end = std::max(m.end, (juce::int64) std::ceil(m.tempo->barStart(live->lastSoundingBar() + 1)));
     }
     if (m.end <= m.start) return "Nothing to export yet.";
 
@@ -1794,7 +1830,7 @@ double PlayerRecorder::videoTakeEndSeconds() const
 
 bool PlayerRecorder::isEmptyProject() const
 {
-    if (backingReady.load() || !clipsTimeline.empty() || !drums.isEmpty()) return false;
+    if (backingReady.load() || !clipsTimeline.empty() || !drums.isEmpty() || !drums.tempo.empty()) return false;
     for (const auto& l : lanes)
         if (!l.clips.empty()) return false;
     return true;

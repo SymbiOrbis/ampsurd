@@ -1,5 +1,6 @@
 #include "Drums.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ampsurd::drums
@@ -61,6 +62,13 @@ juce::ValueTree toTree(const Song& s)
     juce::StringArray b;
     for (auto x : s.bars) b.add(juce::String(x));
     t.setProperty("bars", b.joinIntoString(","), nullptr);
+    if (!s.tempo.empty())
+    {
+        juce::StringArray tc; // bar:bpm:beats:unit[:c]
+        for (const auto& c : s.tempo)
+            tc.add(juce::String(c.bar) + ":" + juce::String(c.bpm, 3) + ":" + juce::String(c.beats) + ":" + juce::String(c.unit) + (c.compound ? ":c" : ""));
+        t.setProperty("tempo", tc.joinIntoString(";"), nullptr);
+    }
     for (int p = 0; p < kMaxPatterns; ++p)
     {
         const auto& pat = s.patterns[(size_t) p];
@@ -81,6 +89,165 @@ juce::ValueTree toTree(const Song& s)
     return t;
 }
 
+juce::String meterText(int beats, bool compound, int unit)
+{
+    if (beats <= 1) return "EVEN";
+    return juce::String(beats) + "/" + juce::String(compound ? 8 : unit);
+}
+
+std::vector<TempoChange> normalisedTempo(std::vector<TempoChange> v)
+{
+    for (auto& c : v)
+    {
+        c.bar = juce::jlimit(0, kMaxSongBars, c.bar);
+        c.bpm = juce::jlimit(20.0, 400.0, c.bpm);
+        c.beats = juce::jlimit(1, 16, c.beats);
+        if (c.beats != 6) c.compound = false;
+        if (c.compound) c.unit = 8;
+        if (c.unit != 1 && c.unit != 2 && c.unit != 8 && c.unit != 16 && c.unit != 32) c.unit = 4;
+    }
+    std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.bar < b.bar; });
+    std::vector<TempoChange> out; // one per bar: the last one given for a bar wins
+    for (const auto& c : v)
+    {
+        if (!out.empty() && out.back().bar == c.bar) out.back() = c;
+        else out.push_back(c);
+    }
+    if ((int) out.size() > kMaxTempoChanges) out.resize((size_t) kMaxTempoChanges);
+    return out;
+}
+
+void TempoMap::build(const Grid& base, const std::vector<TempoChange>& changes) noexcept
+{
+    count = 1;
+    segs[0] = Segment {};
+    segs[0].grid = base;
+    auto apply = [&base](Grid& g, const TempoChange& c) {
+        g = base;
+        g.bpm = juce::jlimit(20.0, 400.0, c.bpm);
+        g.beats = juce::jlimit(1, 16, c.beats);
+        g.compound = c.compound && c.beats == 6;
+    };
+    for (const auto& c : changes)
+    {
+        if (c.bar <= 0) { apply(segs[0].grid, c); continue; } // replaces the metronome row
+        if (count > kMaxTempoChanges) break;
+        const auto& prev = segs[(size_t) (count - 1)];
+        if (c.bar <= prev.bar) continue; // (normalised lists are sorted; be safe)
+        Segment s;
+        s.bar = c.bar;
+        s.start = prev.start + (double) (c.bar - prev.bar) * prev.samplesPerBar();
+        s.firstClick = prev.firstClick + (juce::int64) (c.bar - prev.bar) * prev.clicksPerBar();
+        apply(s.grid, c);
+        segs[(size_t) count++] = s;
+    }
+}
+
+TempoMap TempoMap::single(const Grid& g, double anchor) noexcept
+{
+    TempoMap m;
+    m.segs[0].grid = g;
+    m.segs[0].start = anchor;
+    return m;
+}
+
+int TempoMap::segmentAtSample(double s) const noexcept
+{
+    int lo = 0, hi = count - 1; // the last segment whose start <= s
+    while (lo < hi)
+    {
+        const int mid = (lo + hi + 1) / 2;
+        if (segs[(size_t) mid].start <= s + 1e-6) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
+int TempoMap::segmentAtBar(int bar) const noexcept
+{
+    int lo = 0, hi = count - 1;
+    while (lo < hi)
+    {
+        const int mid = (lo + hi + 1) / 2;
+        if (segs[(size_t) mid].bar <= bar) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
+double TempoMap::barStart(int bar) const noexcept
+{
+    const auto& s = segs[(size_t) segmentAtBar(bar)];
+    return s.start + (double) (bar - s.bar) * s.samplesPerBar();
+}
+
+double TempoMap::barAt(double sample) const noexcept
+{
+    const auto& s = segs[(size_t) segmentAtSample(sample)];
+    return (double) s.bar + (sample - s.start) / s.samplesPerBar();
+}
+
+std::vector<TempoChange> tempoFromMidi(const juce::MidiFile& f, juce::String& report)
+{
+    const int tpq = f.getTimeFormat();
+    if (tpq <= 0) { report = "This MIDI file counts in SMPTE time code (no beats) - AMPSURD needs a file with beats."; return {}; }
+    struct Ev { double tick; bool tempo; double qbpm; int num, den; };
+    std::vector<Ev> evs;
+    juce::MidiMessageSequence tempos, sigs;
+    f.findAllTempoEvents(tempos);
+    f.findAllTimeSigEvents(sigs);
+    for (const auto* e : tempos)
+        if (const double spq = e->message.getTempoSecondsPerQuarterNote(); spq > 0.0) evs.push_back({ e->message.getTimeStamp(), true, 60.0 / spq, 0, 0 });
+    for (const auto* e : sigs)
+    {
+        int n = 4, d = 4;
+        e->message.getTimeSignatureInfo(n, d);
+        if (n > 0 && d > 0) evs.push_back({ e->message.getTimeStamp(), false, 0.0, n, d });
+    }
+    std::stable_sort(evs.begin(), evs.end(), [](const Ev& a, const Ev& b) { return a.tick < b.tick; });
+
+    double qbpm = 120.0;
+    int num = 4, den = 4, moved = 0, cut = 0;
+    std::vector<TempoChange> out;
+    size_t next = 0;
+    double barTick = 0.0;
+    for (int bar = 0; bar <= kMaxSongBars; ++bar)
+    {
+        // a time signature at (or close to) this bar's start, tempo events in the first half of the bar: this bar
+        for (bool again = true; again && next < evs.size();)
+        {
+            const double len = num * tpq * 4.0 / den;
+            const auto& e = evs[next];
+            again = e.tick < barTick + len * 0.5 - 1e-9;
+            if (!again) break;
+            if (std::abs(e.tick - barTick) > 1e-6) ++moved;
+            if (e.tempo) qbpm = e.qbpm; else { num = e.num; den = e.den; }
+            ++next;
+        }
+        TempoChange c;
+        c.bar = bar;
+        c.bpm = qbpm * den / 4.0;       // the click = the denominator's note
+        c.beats = juce::jlimit(1, 16, num);
+        c.compound = num == 6 && den == 8;
+        c.unit = den;
+        if (num > 16 || c.bpm < 20.0 || c.bpm > 400.0) ++cut;
+        c.bpm = juce::jlimit(20.0, 400.0, c.bpm);
+        if (out.empty() || !(juce::exactlyEqual(out.back().bpm, c.bpm) && out.back().beats == c.beats && out.back().compound == c.compound
+                             && out.back().unit == c.unit))
+            out.push_back(c);
+        if (next >= evs.size()) break;
+        barTick += num * tpq * 4.0 / den;
+    }
+    out = normalisedTempo(std::move(out));
+    const auto& first = out.front();
+    report = "MIDI: " + juce::String(first.bpm, juce::exactlyEqual(first.bpm, std::round(first.bpm)) ? 0 : 1) + " BPM "
+             + meterText(first.beats, first.compound, first.unit) + " at bar 1";
+    if (out.size() > 1) report << ", " << (int) out.size() - 1 << (out.size() == 2 ? " change" : " changes") << " later";
+    else report << ", no changes";
+    if (evs.empty()) report = "The MIDI file has no tempo or time signature - nothing to take over.";
+    if (moved > 0) report << ". " << moved << (moved == 1 ? " change inside a bar was" : " changes inside bars were") << " moved to the nearest bar start";
+    if (cut > 0) report << ". Some values were out of range (max 16 beats, 20-400 clicks a minute) and were limited";
+    return evs.empty() ? std::vector<TempoChange> {} : out;
+}
+
 Song fromTree(const juce::ValueTree& t)
 {
     Song s;
@@ -88,6 +255,13 @@ Song fromTree(const juce::ValueTree& t)
     s.gainDb = (float) (double) t.getProperty("gain", -8.0);
     for (auto& x : juce::StringArray::fromTokens(t["bars"].toString(), ",", ""))
         if (x.isNotEmpty() && (int) s.bars.size() < kMaxSongBars) s.bars.push_back(juce::jlimit(-1, kMaxPatterns - 1, x.getIntValue()));
+    for (auto& x : juce::StringArray::fromTokens(t["tempo"].toString(), ";", ""))
+    {
+        const auto f = juce::StringArray::fromTokens(x, ":", "");
+        if (f.size() < 3) continue;
+        s.tempo.push_back({ f[0].getIntValue(), f[1].getDoubleValue(), f[2].getIntValue(), f.contains("c"), f.size() > 3 ? f[3].getIntValue() : 4 });
+    }
+    s.tempo = normalisedTempo(std::move(s.tempo));
     for (const auto& c : t)
     {
         if (!c.hasType("PATTERN")) continue;
@@ -396,31 +570,39 @@ void Sequencer::tailsOnly(const Kit& kit, double gain, double* L, double* R, int
     play(kit, gain, L, R, n);
 }
 
-void Sequencer::render(const Song& song, const Kit& kit, const Grid& grid, double* L, double* R, int n, juce::int64 s0) noexcept
+void Sequencer::render(const Song& song, const Kit& kit, const TempoMap& map, double* L, double* R, int n, juce::int64 s0) noexcept
 {
     if (s0 != expected) reset();
     expected = s0 + n;
-    const double step = grid.samplesPerStep();
-    const int spb = grid.stepsPerBar();
-    const auto first = (juce::int64) std::floor((double) s0 / step) - 1; // a swung step of the step before can fall in here
-    const auto last = (juce::int64) std::floor((double) (s0 + n) / step);
-    for (auto k = std::max<juce::int64>(0, first); k <= last; ++k)
+    const double end = (double) (s0 + n);
+    // from the bar before the one at s0 (a swung last step of it can fall in here)
+    for (int bar = std::max(0, (int) std::floor(map.barAt((double) s0)) - 1); bar < (int) song.bars.size(); ++bar)
     {
-        const int bar = (int) (k / spb), inBar = (int) (k % spb);
-        if (bar >= (int) song.bars.size()) break;
+        const double barStart = map.barStart(bar);
+        if (barStart >= end) break;
         const int p = song.bars[(size_t) bar];
         if (!juce::isPositiveAndBelow(p, kMaxPatterns)) continue;
+        const auto& grid = map.gridAtBar(bar);
+        const double step = grid.samplesPerStep();
+        const int spb = grid.stepsPerBar();
+        if (barStart + (double) (spb + 1) * step < (double) s0) continue;
         const auto& pat = song.patterns[(size_t) p];
-        double t = (double) k * step;
-        if (pat.swing > 0.0f)
+        const int patBar = song.patternBarAt(bar) % juce::jlimit(1, kMaxBars, pat.bars);
+        for (int inBar = 0; inBar < spb; ++inBar)
         {
-            if (!pat.swing8 && (inBar & 1) == 1) t += pat.swing * step / 3.0;            // 16ths: the off-16th later
-            else if (pat.swing8 && inBar % 4 == 2) t += pat.swing * 2.0 * step / 3.0;     // 8ths: the off-8th later
+            double t = barStart + (double) inBar * step;
+            if (pat.swing > 0.0f)
+            {
+                if (!pat.swing8 && (inBar & 1) == 1) t += pat.swing * step / 3.0;            // 16ths: the off-16th later
+                else if (pat.swing8 && inBar % 4 == 2) t += pat.swing * 2.0 * step / 3.0;     // 8ths: the off-8th later
+            }
+            // a step belongs to the block its (rounded down) sample is in, so every hit plays exactly once
+            const double ts = std::floor(t + 1e-6);
+            if (ts < (double) s0 || ts >= end) continue;
+            const int idx = patBar * kMaxStepsPerBar + inBar;
+            for (int i = 0; i < kNumInstruments; ++i)
+                if (const int v = pat.hits[(size_t) i][(size_t) idx]; v != off) hit(kit, i, v, (int) (ts - (double) s0));
         }
-        if (t < (double) s0 || t >= (double) (s0 + n)) continue;
-        const int idx = song.patternBarAt(bar) % juce::jlimit(1, kMaxBars, pat.bars) * kMaxStepsPerBar + inBar;
-        for (int i = 0; i < kNumInstruments; ++i)
-            if (const int v = pat.hits[(size_t) i][(size_t) idx]; v != off) hit(kit, i, v, (int) (t - (double) s0));
     }
     play(kit, juce::Decibels::decibelsToGain((double) song.gainDb, -100.0), L, R, n);
 }
