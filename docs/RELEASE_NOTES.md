@@ -28,6 +28,10 @@ VIDEO in the player).
   your DAW (the notes are ignored). Tempo events inside a bar are moved to the nearest bar start.
 - Drum editor: drag the right edge of a SONG box to give that one bar more or fewer beats (2-8 in 4/4), e.g. a single
   5/4 bar; the bars after it keep their meter. The box shows its beat count; Ctrl+Z takes it back.
+- IR ATTACK knob in the IR editor (per amp): softens the pick attack of the cabinet without changing its EQ - the
+  highs arrive up to 5 ms later than the lows (phase only). 0 = the IR as it is. Saved in presets and tones.
+- EXPORT IR in the IR editor: saves the amp's IR as you hear it - ATTACK included - as a 24-bit WAV into
+  Documents / AMPSURD / IRs. SAVE IR on the AMPSURD IRs map includes the ATTACK too.
 - Drum editor: SONG is its own framed panel with bigger explanations and bigger, numbered bar boxes.
 
 ## AMPSURD 0.9.43 (beta)

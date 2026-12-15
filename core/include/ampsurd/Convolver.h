@@ -83,4 +83,11 @@ struct PreparedIr
 PreparedIr prepareImpulseResponse(const std::vector<double>& fileSamples, double fileRate, double targetRate,
                                   double maxSeconds = 1.0);
 
+// IR ATTACK (owner 2026-12-15): a softer pick attack from the same cabinet. Phase only - the magnitude (the EQ of the
+// cab) stays the same: the highs arrive up to `ms` later than the lows (the extra delay rises smoothly from 0 at 0 Hz to
+// `ms` at 8 kHz and above), so a pick transient is spread over those milliseconds instead of hitting at once. Everything
+// is 0.5 ms later (needed to keep it causal). 0 = the IR unchanged. The result is up to ms + 3.5 ms longer.
+constexpr double kIrAttackMaxMs = 5.0;
+std::vector<double> softenIrAttack(const std::vector<double>& ir, double sampleRate, double ms);
+
 } // namespace ampsurd

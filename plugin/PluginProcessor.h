@@ -104,6 +104,13 @@ public:
     void setIrPreview(bool on) { irPreview.store(on); }        // hovering the IR map: listening, not undo steps
     void removeIr(int slot);
     bool isIrOn(int slot) const { return slotParams[(size_t) slot].irOn->load() > 0.5f; }
+    // IR ATTACK (owner 2026-12-15): 0 = the IR as it is, up to 5 ms = a softer pick attack (phase only - the cab's EQ
+    // stays; core softenIrAttack). Changing it rebuilds the slot's IR off the audio thread (crossfaded).
+    float getIrAttackMs(int slot) const { return slotParams[(size_t) slot].irAttack->load(); }
+    float getIrAttackHeardMs(int slot) const { return irAttackApplied[(size_t) slot].load(); } // what the slot's IR was built with
+    // the slot's IR as it sounds (ATTACK included) as a 24-bit mono WAV: a file IR at its own sample rate, an AMPSURD
+    // IR at the session rate with the level of AMPSURD's exported set. false + error when there is nothing / writing failed
+    bool exportIr(int slot, const juce::File& file, juce::String& error);
 
     // --- player / recorder: standalone app only (nullptr in a DAW) ---
     PlayerRecorder* getPlayer() { return player.get(); }
@@ -430,6 +437,7 @@ private:
         std::atomic<float>* phaseDeg = nullptr;
         std::atomic<float>* pan = nullptr;      // -100 (L) .. 0 .. +100 (R)
         std::atomic<float>* irOn = nullptr;     // IR ON / BYPASS
+        std::atomic<float>* irAttack = nullptr; // IR ATTACK (ms, 0 = unchanged)
         std::atomic<float>* drive = nullptr;    // per-amp INPUT (dB): drives this capture harder / softer
         std::atomic<float>* level = nullptr;    // per-amp OUTPUT (dB): deliberate level change in the mix
         std::array<std::atomic<float>*, ampsurd::kNumPedals> pedalOn {}, pedalLevel {}; // pedal captures before the amp
@@ -619,7 +627,10 @@ private:
     std::array<std::shared_ptr<const ampsurd::ToneStack>, kNumSlots> toneStacks {}; // statusLock
     std::array<juce::String, kNumSlots> toneShown;                               // knobs the tone filter was made for
     void updateToneStacks();                                                      // message thread (timer)
-    void adoptIr(int slot, std::shared_ptr<IrSource> src, std::vector<double> prepared, const IrStatus& status); // configMutex held
+    void adoptIr(int slot, std::shared_ptr<const IrSource> src, std::vector<double> prepared, const IrStatus& status); // configMutex held
+    void updateIrAttack();                                                        // message thread (timer)
+    std::array<std::atomic<float>, kNumSlots> irAttackApplied {};                 // the ATTACK the slot's IR was built with
+    std::array<std::atomic<bool>, kNumSlots> irAttackBusy {};
     std::array<std::shared_ptr<const std::vector<double>>, kNumSlots> irPrepared {};
     std::array<std::shared_ptr<const std::vector<double>>, kNumSlots> rawRenders {};
     std::array<std::atomic<int>, kNumSlots> irGeneration {};

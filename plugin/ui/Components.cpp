@@ -5179,8 +5179,20 @@ IrPanel::IrPanel(AmpsurdProcessor& p) : proc(p), graph(p), copyButton(p)
 {
     addAndMakeVisible(copyButton);
     addAndMakeVisible(graph);
-    for (auto* b : { &ampsurdIrsButton, &loadButton, &irOnButton, &removeButton, &eqOnButton, &flatButton, &closeButton })
+    for (auto* b : { &ampsurdIrsButton, &loadButton, &irOnButton, &removeButton, &eqOnButton, &flatButton, &closeButton, &exportButton })
         addAndMakeVisible(*b);
+    attackKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    attackKnob.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+    attackKnob.setPopupDisplayEnabled(true, true, nullptr);
+    attackKnob.setDoubleClickReturnValue(true, 0.0);
+    attackKnob.setWantsKeyboardFocus(false);
+    attackKnob.setTooltip("IR ATTACK: softens the pick attack of this cabinet without changing its EQ - the highs arrive up to "
+                          "5 ms later than the lows, so a hard pick is spread out instead of hitting at once. 0 = the IR as it is "
+                          "(tight). 1-2 ms subtle, 3-5 ms clearly smoother. Double-click: 0");
+    addAndMakeVisible(attackKnob);
+    exportButton.onClick = [this] { exportIr(); };
+    exportButton.setTooltip("Saves this amp's IR as you hear it - with its ATTACK - as a WAV into Documents / AMPSURD / IRs "
+                            "(to use it in any other IR loader)");
     ampsurdIrsButton.onClick = [this] { if (slot >= 0 && onAmpsurdIrs) onAmpsurdIrs(slot); };
     ampsurdIrsButton.setTooltip("AMPSURD's own cabinet IRs: a map of 3 speakers x 3 microphones x mic positions - click, drag or "
                                 "just hover to hear them (no file needed)");
@@ -5215,6 +5227,8 @@ void IrPanel::setSlot(int s)
     slot = s;
     irOnAtt.reset();
     eqOnAtt.reset();
+    attackAtt.reset();
+    exportMessage.clear();
     graph.setSlot(s >= 0 ? AmpsurdProcessor::irEqTarget(s) : -1);
     copyButton.setTarget(s >= 0 ? AmpsurdProcessor::irEqTarget(s) : -1);
     if (s >= 0)
@@ -5222,6 +5236,9 @@ void IrPanel::setSlot(int s)
         irOnAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(proc.params, AmpsurdProcessor::slotParamId(s, "irOn"), irOnButton);
         eqOnAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             proc.params, AmpsurdProcessor::slotParamId(AmpsurdProcessor::irEqTarget(s), "eqOn"), eqOnButton);
+        attackAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.params, AmpsurdProcessor::slotParamId(s, "irAttack"), attackKnob);
+        attackKnob.textFromValueFunction = [](double v) { return v < 0.05 ? juce::String("0 ms (tight)") : juce::String(v, 1) + " ms softer"; };
+        attackKnob.onValueChange = [this] { repaint(); };
     }
     shown = {};
     refresh();
@@ -5255,10 +5272,16 @@ void IrPanel::resized()
     irOnButton.setBounds(buttons.removeFromLeft(bw));
     buttons.removeFromLeft(8);
     removeButton.setBounds(buttons);
+    // above them: ATTACK knob + EXPORT IR
+    left.removeFromBottom(10);
+    auto att = left.removeFromBottom(52);
+    attackKnob.setBounds(att.removeFromLeft(52));
+    exportButton.setBounds(att.removeFromRight(bw).withSizeKeepingCentre(bw, 28));
 }
 
 void IrPanel::paint(juce::Graphics& g)
 {
+    using S0 = AmpsurdProcessor::IrState;
     g.setColour(line);
     g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(sectionBorder * 0.5f), 3.0f, sectionBorder);
     if (slot < 0) return;
@@ -5277,7 +5300,20 @@ void IrPanel::paint(juce::Graphics& g)
     drawLabel(g, "IR EQ", r.removeFromTop(26).withTrimmedRight(150), irActive ? text : textFaint, juce::Justification::centredLeft, 11.0f);
 
     // left: the IR
-    left.removeFromBottom(28 + 14);
+    left.removeFromBottom(28 + 10);
+    {
+        auto att = left.removeFromBottom(52).withTrimmedLeft(60);
+        att.removeFromRight(exportButton.getWidth() + 8);
+        const bool has = shown.state == S0::loaded;
+        drawLabel(g, "ATTACK", att.removeFromTop(22), has ? text : textFaint, juce::Justification::bottomLeft, 11.0f);
+        g.setColour(has ? textDim : textFaint);
+        g.setFont(Fonts::get().regular(12.5f));
+        const double v = attackKnob.getValue();
+        g.drawText(exportMessage.isNotEmpty() ? exportMessage
+                   : v < 0.05 ? juce::String("0 ms - tight (the IR as it is)") : juce::String(v, 1) + " ms - softer pick attack, same EQ",
+                   att, juce::Justification::topLeft, true);
+    }
+    left.removeFromBottom(14);
     drawLabel(g, "CABINET IR", left.removeFromTop(18), textDim);
     left.removeFromTop(8);
     using S = AmpsurdProcessor::IrState;
@@ -5317,6 +5353,8 @@ void IrPanel::refresh()
         loadButton.setButtonText(has ? "REPLACE IR" : "LOAD IR");
         irOnButton.setEnabled(st.state == AmpsurdProcessor::IrState::loaded);
         removeButton.setEnabled(has);
+        attackKnob.setEnabled(st.state == AmpsurdProcessor::IrState::loaded);
+        exportButton.setEnabled(st.state == AmpsurdProcessor::IrState::loaded);
         const bool eqUsable = st.state == AmpsurdProcessor::IrState::loaded && on;
         eqOnButton.setEnabled(eqUsable);
         flatButton.setEnabled(st.state == AmpsurdProcessor::IrState::loaded);
@@ -5325,6 +5363,25 @@ void IrPanel::refresh()
         repaint();
     }
     graph.refreshIfChanged();
+}
+
+void IrPanel::exportIr()
+{
+    if (slot < 0) return;
+    const auto st = proc.getIrStatus(slot);
+    const double att = proc.getIrAttackMs(slot);
+    auto base = juce::File::createLegalFileName(st.fileName.isNotEmpty() ? st.fileName : juce::String("IR amp ") + juce::String(slot + 1));
+    if (att >= 0.05) base << " ATTACK " << juce::String(att, 1) << "ms";
+    const auto f = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("AMPSURD").getChildFile("IRs")
+                       .getNonexistentChildFile(base, ".wav", false);
+    juce::String err;
+    const bool ok = proc.exportIr(slot, f, err);
+    exportMessage = ok ? "Saved: " + f.getFileName() + "  (Documents / AMPSURD / IRs)" : err;
+    repaint();
+    if (ok) f.revealToUser();
+    juce::Timer::callAfterDelay(6000, [sp = juce::Component::SafePointer<IrPanel>(this)] {
+        if (sp != nullptr) { sp->exportMessage.clear(); sp->repaint(); }
+    });
 }
 
 void IrPanel::chooseFile()

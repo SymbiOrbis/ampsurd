@@ -92,8 +92,9 @@ IMPORT MIDI takes a MIDI file's tempo and time signatures. Later: MIDI drum note
 ## 3k15b. Bar length by dragging a song box's right edge (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
 One bar 2-8 beats (a tempo change at it + one back after it). Later maybe: extra beats repeat the groove's start.
 
-## 3k16. IR ATTACK / transient softness (owner question 2026-12-15) — PROPOSED, waiting for the owner
-Phase-only dispersion (allpass chain, magnitude kept) to soften pick attack: a knob on the cab vs 3 IR variants per cab.
+## 3k16. IR ATTACK knob + EXPORT IR (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
+Phase-only softening of the pick attack (0-5 ms, EQ kept) per amp in the IR editor; EXPORT IR writes the IR as heard.
+Later maybe: ATTACK on the whole-set export, a shape control (which frequencies are delayed).
 
 ## 3k14b. Drum SONG panel (owner 2026-12-15) — IMPLEMENTED 2026-12-15, not released yet
 SONG framed as its own section, bigger text / boxes. Proposed, waiting: adding bars by clicking the empty space, a SONG

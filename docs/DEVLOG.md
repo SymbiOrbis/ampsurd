@@ -6,6 +6,24 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-15 — IR ATTACK knob + EXPORT IR - Claude (Opus 5.5)
+
+- Owner: "please build the attack knob but ensure that an IR can be exported including this setting".
+- core softenIrAttack(ir, fs, ms) (Convolver.h): phase only in the FFT domain, group delay = 0.5 ms + ms x
+  (1 - cos(pi f / 8 kHz)) / 2 (8 kHz and above: + ms). First try (0 delay for the lows, log-shaped 250 Hz - 5 kHz) rang
+  before t = 0 (not causal) and lost up to 4 dB of lows when cut - the 0.5 ms common delay + the smooth linear shape make it
+  causal: magnitude within 0.003 dB in third octaves (ir_test), a bright pick through a cab at 4 ms: peak -10.9 dB, same
+  energy. 0 ms = the IR untouched (no extra delay). IR up to ms + 3.5 ms longer.
+- Parameter sN_irAttack (0-5 ms, 0.1 steps, default 0) - in presets and .ampsurdtone automatically. adoptIr applies it to
+  every IR (file / AMPSURD / sample-rate change); the timer (updateIrAttack) rebuilds the slot's IR on the loader thread when
+  the knob differs from what was built (one job at a time per slot; crossfaded by IrSlot; the slot is re-measured).
+- IrPanel: ATTACK knob (double-click 0) with its value text, EXPORT IR button -> AmpsurdProcessor::exportIr: the source IR
+  (file: its own rate; AMPSURD IR: session rate at the exported set's level - setGain moved to CabIrModel::exportGain) with
+  the ATTACK, 24-bit mono WAV, "<name> ATTACK 3.0ms.wav" in Documents / AMPSURD / IRs, never clipped. CabIrMatrix SAVE IR
+  also applies the amp's ATTACK. Whole-set EXPORT stays the original set.
+- Tests: ir_test IR ATTACK (2 checks), ui_snapshot IR ATTACK (rebuilt with 3 ms, UI, export = softened IR within 1.2e-7,
+  tone file keeps it). Not heard by a person yet.
+
 ## 2026-12-15 — Bar length by dragging a song box's edge; IR attack question - Claude (Opus 5.5)
 
 - Owner: keep "drag the last box to extend the song"; wants to shorten / prolong one bar by any number of beats by

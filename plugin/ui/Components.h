@@ -435,7 +435,9 @@ public:
     void resized() override;
     void refresh();
     std::function<void()> onClose;
-    std::function<void(int)> onAmpsurdIrs; // AMPSURD IRs: the editor shows the IR map for this amp
+    std::function<void(int)> onAmpsurdIrs;
+    juce::Slider& getAttackKnob() { return attackKnob; }      // tests
+    juce::TextButton& getExportButton() { return exportButton; } // AMPSURD IRs: the editor shows the IR map for this amp
 
     bool isInterestedInFileDrag(const juce::StringArray&) override;
     void filesDropped(const juce::StringArray&, int, int) override;
@@ -445,10 +447,15 @@ private:
     AmpsurdProcessor& proc;
     int slot = -1;
     EqGraph graph;
+    void exportIr();
     juce::TextButton ampsurdIrsButton { "AMPSURD IRs" }, loadButton { "LOAD IR" }, irOnButton { "IR ON" }, removeButton { "REMOVE IR" },
-                     eqOnButton { "EQ ON" }, flatButton { "FLAT" }, closeButton { "CLOSE" };
+                     eqOnButton { "EQ ON" }, flatButton { "FLAT" }, closeButton { "CLOSE" }, exportButton { "EXPORT IR" };
     EqCopyButton copyButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> irOnAtt, eqOnAtt;
+    // IR ATTACK (owner 2026-12-15): 0 = the IR as it is ... 5 ms = a softer pick attack
+    juce::Slider attackKnob;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attackAtt;
+    juce::String exportMessage;
     std::unique_ptr<juce::FileChooser> chooser;
     AmpsurdProcessor::IrStatus shown;
     juce::String namName;

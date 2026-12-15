@@ -19,6 +19,8 @@
 #include "ampsurd/CaptureAnalyzer.h"
 #include "ampsurd/ThreadCpuClock.h"
 #include "ampsurd/ParallelRunner.h"
+#include "ampsurd/CabIrModel.h"
+#include "ampsurd/Convolver.h"
 
 static void pump(int ms)
 {
@@ -1591,6 +1593,65 @@ int main(int argc, char** argv)
         proc->unloadCapture(3);
         run(500);
         dir.deleteRecursively();
+    }
+
+    // IR ATTACK (owner 2026-12-15): the knob rebuilds the IR (phase only); EXPORT IR writes it as heard, ATTACK included
+    {
+        using AP = AmpsurdProcessor;
+        auto run = [&](int ms) { for (int t = 0; t < ms / 20; ++t) { buf.clear(); proc->processBlock(buf, midi); proc->runHousekeeping(); pump(20); } };
+        const ampsurd::CabPoint cp { 4.5, 52.5 };
+        proc->loadCabIr(0, cp);
+        for (int t = 0; t < 200 && proc->getIrStatus(0).state != AP::IrState::loaded; ++t) run(20);
+        run(400);
+        setP(*proc, AP::slotParamId(0, "irAttack"), 3.0f);
+        run(1500);
+        ampsurd::ui::LookAndFeel ilnf;
+        auto irp = std::make_unique<ampsurd::ui::IrPanel>(*proc);
+        irp->setLookAndFeel(&ilnf);
+        irp->setSize(760, 330);
+        irp->setSlot(0);
+        irp->refresh();
+        save(*irp, out.getChildFile("09b_ir_attack.png"), 2.0f);
+        const bool uiOk = std::abs(proc->getIrAttackHeardMs(0) - 3.0f) < 1e-4f && irp->getAttackKnob().isVisible() && irp->getAttackKnob().isEnabled()
+                          && std::abs(irp->getAttackKnob().getValue() - 3.0) < 1e-6 && irp->getExportButton().isEnabled();
+        irp->setLookAndFeel(nullptr);
+        irp.reset();
+        const auto f = out.getChildFile("ir attack export.wav");
+        juce::String err;
+        const bool exported = proc->exportIr(0, f, err);
+        bool same = false;
+        double worst = 1.0;
+        int len = 0;
+        if (exported)
+        {
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd(fm.createReaderFor(f));
+            const double sr = proc->getSampleRateForUi();
+            auto want = ampsurd::softenIrAttack(ampsurd::CabIrModel::make(cp, sr), sr, 3.0);
+            double en = 0.0;
+            for (double x : want) en += x * x;
+            const double g = ampsurd::CabIrModel::exportGain(sr) / std::sqrt(en);
+            if (rd != nullptr && (int) rd->lengthInSamples == (int) want.size() && std::abs(rd->sampleRate - sr) < 0.5)
+            {
+                len = (int) rd->lengthInSamples;
+                juce::AudioBuffer<float> b(1, len);
+                rd->read(&b, 0, len, 0, true, false);
+                worst = 0.0;
+                for (int i = 0; i < len; ++i) worst = std::max(worst, std::abs(b.getSample(0, i) - want[(size_t) i] * g));
+                same = worst < 1.0e-5;
+            }
+        }
+        // the tone file keeps it too (s1_irAttack is an amp setting)
+        const auto toneF = out.getChildFile("ir attack.ampsurdtone");
+        const bool toneOk = proc->saveTone(0, toneF, err) && toneF.loadFileAsString().contains("\"irAttack\"");
+        setP(*proc, AP::slotParamId(0, "irAttack"), 0.0f);
+        run(600);
+        std::cout << (uiOk && exported && same && toneOk ? "[PASS]" : "[FAIL]") << " IR ATTACK: the IR rebuilt with 3 ms, knob + EXPORT IR on the IR editor (" << uiOk
+                  << "), 3 ms exported as heard (" << exported << ", " << len << " samples, largest difference " << worst
+                  << "), kept in the tone file (" << toneOk << ")" << (err.isNotEmpty() ? " " + err : juce::String()) << "\n";
+        proc->removeIr(0);
+        run(300);
     }
 
     // AMPSURD TONES (.ampsurdtone, owner 2026-10-30): one amp's sound - capture, pedal, IR, EQs, INPUT / OUTPUT -

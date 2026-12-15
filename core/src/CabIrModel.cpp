@@ -7,6 +7,8 @@
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 
 namespace ampsurd
 {
@@ -479,6 +481,31 @@ std::vector<double> CabIrModel::make(CabPoint p, double fs)
     for (int i = 0; i < fade; ++i)
         ir[(size_t) (kIrLength - fade + i)] *= 0.5 - 0.5 * std::cos(2.0 * kPi * (fade + i) / (2.0 * fade - 1.0));
     return ir;
+}
+
+// The original set's level: each IR at unit energy, then one common gain so the loudest peak of the original 144
+// (25 .. 100 mm) is -1 dBFS - the same gain also for 0 .. 20 mm (added 0.9.31), so the original files stay as they were.
+double CabIrModel::exportGain(double rate)
+{
+    static std::mutex m;
+    static std::map<double, double> cache;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (auto it = cache.find(rate); it != cache.end()) return it->second;
+    }
+    double peak = 0.0;
+    for (int row = 0; row < kRows; ++row)
+        for (double mm = kSetMinMm; mm <= kMaxMm + 1e-9; mm += kStepMm)
+        {
+            const auto ir = make({ (double) row, mm }, rate);
+            double e = 0.0, pk = 0.0;
+            for (double v : ir) { e += v * v; pk = std::max(pk, std::abs(v)); }
+            peak = std::max(peak, pk / std::sqrt(e));
+        }
+    const double g = std::pow(10.0, -1.0 / 20.0) / peak;
+    std::lock_guard<std::mutex> l(m);
+    cache[rate] = g;
+    return g;
 }
 
 } // namespace ampsurd

@@ -400,4 +400,47 @@ PreparedIr prepareImpulseResponse(const std::vector<double>& x, double fileRate,
     return r;
 }
 
+std::vector<double> softenIrAttack(const std::vector<double>& ir, double fs, double ms)
+{
+    ms = std::clamp(ms, 0.0, kIrAttackMaxMs);
+    if (ir.empty() || ms < 0.01 || fs <= 0.0) return ir;
+    // group delay tau(f) = pre + d x (1 - cos(pi f / 8 kHz)) / 2 (8 kHz and above: pre + d). A phase-only change with
+    // no delay at all for the lows would ring before the IR starts (not causal); 0.5 ms for everything makes it causal
+    // - its magnitude is then flat within 0.05 dB (ir_test).
+    const double d = ms * 1.0e-3 * fs, pre = 0.5e-3 * fs; // samples
+    const size_t outLen = ir.size() + (size_t) std::ceil(pre + d + 3.0e-3 * fs);
+    int n = 1024;
+    while ((size_t) n < 2 * outLen) n *= 2; // room on both sides: nothing wraps around
+    std::vector<double> re((size_t) n, 0.0), im((size_t) n, 0.0);
+    std::copy(ir.begin(), ir.end(), re.begin());
+    Fft fft(n);
+    fft.forward(re.data(), im.data());
+    const double twoPi = 6.283185307179586, pi = 3.141592653589793;
+    auto tau = [&](int k) {
+        const double u = std::min(1.0, (double) k * fs / n / 8000.0);
+        return pre + d * 0.5 * (1.0 - std::cos(pi * u));
+    };
+    double phi = 0.0;
+    for (int k = 0; k <= n / 2; ++k)
+    {
+        if (k > 0) phi += twoPi * 0.5 * (tau(k - 1) + tau(k)) / n; // phase = 2 pi x the integral of the group delay
+        const double c = std::cos(phi), sn = std::sin(phi);
+        const double a = re[(size_t) k], b = im[(size_t) k];
+        re[(size_t) k] = a * c + b * sn;                               // X x e^(-i phi)
+        im[(size_t) k] = b * c - a * sn;
+        if (k > 0 && k < n / 2)
+        {
+            re[(size_t) (n - k)] = re[(size_t) k];
+            im[(size_t) (n - k)] = -im[(size_t) k];
+        }
+    }
+    im[(size_t) (n / 2)] = 0.0;
+    fft.inverse(re.data(), im.data());
+    std::vector<double> out(re.begin(), re.begin() + (std::ptrdiff_t) outLen);
+    const size_t fade = std::min<size_t>(64, outLen);
+    for (size_t i = 0; i < fade; ++i) out[outLen - 1 - i] *= (double) i / (double) fade;
+    return out;
+}
+
 } // namespace ampsurd
+

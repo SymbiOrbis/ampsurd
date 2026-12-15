@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "Theme.h"
+#include "ampsurd/Convolver.h"
 
 namespace ampsurd::ui
 {
@@ -21,43 +22,25 @@ void label(juce::Graphics& g, const juce::String& t, juce::Rectangle<int> r, juc
     g.drawText(t, r, j, false);
 }
 
+// exported file names: " ATTACK 2.5ms" when the IR has a softened attack
+juce::String attackSuffix(double ms)
+{
+    return ms < 0.05 ? juce::String() : " ATTACK " + juce::String(ms, 1) + "ms";
+}
+
 juce::File irFolder()
 {
     return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("AMPSURD").getChildFile("IRs");
 }
 
-// The original set's level: each IR at unit energy, then one common gain so the loudest peak of the original 144
-// (25 .. 100 mm) is -1 dBFS - the same gain also for 0 .. 20 mm (added 0.9.31), so the original files stay as they were.
-double setGain(double rate)
-{
-    static std::mutex m;
-    static std::map<double, double> cache;
-    {
-        std::lock_guard<std::mutex> l(m);
-        if (auto it = cache.find(rate); it != cache.end()) return it->second;
-    }
-    double peak = 0.0;
-    for (int row = 0; row < M::kRows; ++row)
-        for (double mm = M::kSetMinMm; mm <= M::kMaxMm + 1e-9; mm += M::kStepMm)
-        {
-            const auto ir = M::make({ (double) row, mm }, rate);
-            double e = 0.0, pk = 0.0;
-            for (double v : ir) { e += v * v; pk = std::max(pk, std::abs(v)); }
-            peak = std::max(peak, pk / std::sqrt(e));
-        }
-    const double g = std::pow(10.0, -1.0 / 20.0) / peak;
-    std::lock_guard<std::mutex> l(m);
-    cache[rate] = g;
-    return g;
-}
 } // namespace
 
-bool CabIrMatrix::writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error)
+bool CabIrMatrix::writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error, double attackMs)
 {
-    auto ir = M::make(p, rate);
+    auto ir = ampsurd::softenIrAttack(M::make(p, rate), rate, attackMs); // phase only: the same energy
     double e = 0.0;
     for (double v : ir) e += v * v;
-    const double g = setGain(rate) / std::sqrt(e);
+    const double g = M::exportGain(rate) / std::sqrt(e);
     juce::AudioBuffer<float> b(1, (int) ir.size());
     for (int i = 0; i < (int) ir.size(); ++i) b.setSample(0, i, (float) juce::jlimit(-1.0, 1.0, ir[(size_t) i] * g));
     f.getParentDirectory().createDirectory();
@@ -93,7 +76,7 @@ CabIrMatrix::CabIrMatrix(AmpsurdProcessor& p) : proc(p)
     hoverButton.setTooltip("On: moving the mouse over the map lets you hear each point. Leaving the map returns to the "
                            "point you clicked. Off: only clicking / dragging changes the IR");
     snapButton.setTooltip("On: only the centres of the boxes (one IR, not blended). Off: anything in between, too");
-    saveButton.setTooltip("Saves the chosen IR as a WAV into Documents / AMPSURD / IRs (to use it anywhere)");
+    saveButton.setTooltip("Saves the chosen IR as a WAV into Documents / AMPSURD / IRs (to use it anywhere) - with this amp's IR ATTACK");
     exportButton.setTooltip("Saves the whole set - 3 speakers x 3 mics x 16 positions - as WAVs into Documents / AMPSURD / IRs");
 }
 
@@ -464,11 +447,12 @@ void CabIrMatrix::saveChosen()
 {
     if (!chosenValid) { setStatus("Choose a point first (click on the map)."); return; }
     const double rate = proc.getSampleRateForUi() > 0.0 ? proc.getSampleRateForUi() : 48000.0;
-    const auto f = irFolder().getNonexistentChildFile(juce::String(M::fileName(chosen)), ".wav", false);
+    const double attack = slot >= 0 ? (double) proc.getIrAttackMs(slot) : 0.0; // the IR as it sounds: its ATTACK too
+    const auto f = irFolder().getNonexistentChildFile(juce::String(M::fileName(chosen)) + attackSuffix(attack), ".wav", false);
     setStatus("Saving...");
-    juce::Thread::launch([sp = juce::Component::SafePointer<CabIrMatrix>(this), p = chosen, rate, f] {
+    juce::Thread::launch([sp = juce::Component::SafePointer<CabIrMatrix>(this), p = chosen, rate, f, attack] {
         juce::String err;
-        const bool ok = writeIrFile(p, rate, f, err);
+        const bool ok = writeIrFile(p, rate, f, err, attack);
         juce::MessageManager::callAsync([sp, ok, err, f] {
             if (sp == nullptr) return;
             sp->setStatus(ok ? "Saved: " + f.getFileName() + "  (Documents / AMPSURD / IRs)" : err);

@@ -325,6 +325,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmpsurdProcessor::createLayo
         addEqBandParams(*group, s, n);
         // cabinet IR of this slot and its own EQ (same ten bands)
         group->addChild(std::make_unique<AudioParameterBool>(ParameterID { slotParamId(s, "irOn"), 1 }, n + "IR On", true));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { slotParamId(s, "irAttack"), 1 }, n + "IR Attack",
+                                                              NormalisableRange<float>(0.0f, (float) ampsurd::kIrAttackMaxMs, 0.1f), 0.0f,
+                                                              AudioParameterFloatAttributes().withLabel("ms")));
         group->addChild(std::make_unique<AudioParameterBool>(ParameterID { slotParamId(irEqTarget(s), "eqOn"), 1 }, n + "IR EQ On", true));
         addEqBandParams(*group, irEqTarget(s), n + "IR ");
         layout.add(std::move(group));
@@ -536,6 +539,7 @@ AmpsurdProcessor::AmpsurdProcessor()
         sp.phaseDeg = params.getRawParameterValue(slotParamId(s, "phase"));
         sp.pan = params.getRawParameterValue(slotParamId(s, "pan"));
         sp.irOn = params.getRawParameterValue(slotParamId(s, "irOn"));
+        sp.irAttack = params.getRawParameterValue(slotParamId(s, "irAttack"));
         sp.eco = params.getRawParameterValue(slotParamId(s, "eco"));
         sp.drive = params.getRawParameterValue(slotParamId(s, "drive"));
         sp.level = params.getRawParameterValue(slotParamId(s, "level"));
@@ -686,6 +690,9 @@ void AmpsurdProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
                 if (const auto src = irSources[(size_t) sl])
                 {
                     auto prep = ampsurd::prepareImpulseResponse(src->samples, src->rate, sampleRate);
+                    const float att = slotParams[(size_t) sl].irAttack->load();
+                    prep.samples = ampsurd::softenIrAttack(prep.samples, sampleRate, att);
+                    irAttackApplied[(size_t) sl].store(att);
                     irPrepared[(size_t) sl] = std::make_shared<const std::vector<double>>(prep.samples);
                     engine.getIrSlot(sl).replaceNow(std::make_unique<ampsurd::Convolver>(std::move(prep.samples)));
                 }
@@ -1643,9 +1650,12 @@ void AmpsurdProcessor::irJob(int slot, juce::File file, int gen)
 }
 
 // configMutex held: the prepared IR goes to the engine (crossfaded), then the slot is re-measured with it
-void AmpsurdProcessor::adoptIr(int slot, std::shared_ptr<IrSource> src, std::vector<double> prepared, const IrStatus& status)
+void AmpsurdProcessor::adoptIr(int slot, std::shared_ptr<const IrSource> src, std::vector<double> prepared, const IrStatus& status)
 {
     const double sr = currentSampleRate.load();
+    const float att = slotParams[(size_t) slot].irAttack->load();
+    prepared = ampsurd::softenIrAttack(prepared, sr, att);
+    irAttackApplied[(size_t) slot].store(att);
     irSources[(size_t) slot] = src;
     irPrepared[(size_t) slot] = std::make_shared<const std::vector<double>>(prepared);
     engine.getIrSlot(slot).submit(std::make_unique<ampsurd::Convolver>(std::move(prepared)));
@@ -1930,6 +1940,59 @@ void AmpsurdProcessor::loadCabIr(int slot, ampsurd::CabPoint p)
                                 + juce::String(ampsurd::CabIrModel::kIrLength) + " samples at " + juce::String(sr / 1000.0, 1) + " kHz";
         adoptIr(slot, src, std::move(prep.samples), { IrState::loaded, ref, name, info });
     });
+}
+
+void AmpsurdProcessor::updateIrAttack()
+{
+    for (int s = 0; s < kNumSlots; ++s)
+    {
+        if (irAttackBusy[(size_t) s].load() || getIrStatus(s).state != IrState::loaded) continue;
+        if (std::abs(slotParams[(size_t) s].irAttack->load() - irAttackApplied[(size_t) s].load()) < 1.0e-4f) continue;
+        irAttackBusy[(size_t) s].store(true);
+        auto aliveFlag = alive;
+        loaderPool.addJob([this, s, aliveFlag] {
+            if (!aliveFlag->load()) return;
+            {
+                ampsurd::EventLog::Scope busy(eventLog, "IR ATTACK of amp " + juce::String(s + 1));
+                std::lock_guard<std::mutex> lock(configMutex);
+                if (const auto src = irSources[(size_t) s])
+                {
+                    const double sr = currentSampleRate.load();
+                    auto prep = ampsurd::prepareImpulseResponse(src->samples, src->rate, sr);
+                    if (!prep.samples.empty()) adoptIr(s, src, std::move(prep.samples), getIrStatus(s)); // ATTACK applied there
+                }
+            }
+            irAttackBusy[(size_t) s].store(false); // the timer looks again (the knob may have moved on)
+        });
+    }
+}
+
+bool AmpsurdProcessor::exportIr(int slot, const juce::File& file, juce::String& error)
+{
+    std::shared_ptr<const IrSource> src;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        src = irSources[(size_t) slot];
+    }
+    if (src == nullptr || src->samples.empty()) { error = "No IR in this amp to export."; return false; }
+    auto ir = ampsurd::softenIrAttack(src->samples, src->rate, getIrAttackMs(slot));
+    double e = 0.0, peak = 0.0;
+    for (double v : ir) { e += v * v; peak = std::max(peak, std::abs(v)); }
+    double g = 1.0;
+    ampsurd::CabPoint cp;
+    if (getCabIrPoint(slot, cp) && e > 0.0) g = ampsurd::CabIrModel::exportGain(src->rate) / std::sqrt(e); // like AMPSURD's IR set
+    if (peak * g > 0.999) g = 0.999 / peak;                                                               // never clipped
+    juce::AudioBuffer<float> b(1, (int) ir.size());
+    for (int i = 0; i < (int) ir.size(); ++i) b.setSample(0, i, (float) (ir[(size_t) i] * g));
+    file.getParentDirectory().createDirectory();
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> os = file.createOutputStream();
+    if (os == nullptr) { error = "Cannot write " + file.getFullPathName(); return false; }
+    juce::WavAudioFormat wav;
+    auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(src->rate).withNumChannels(1).withBitsPerSample(24));
+    if (w == nullptr) { error = "Cannot write a WAV file"; return false; }
+    if (!w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples())) { error = "Writing failed"; return false; }
+    return true;
 }
 
 bool AmpsurdProcessor::getCabIrPoint(int slot, ampsurd::CabPoint& p) const
@@ -2394,6 +2457,7 @@ void AmpsurdProcessor::timerCallback()
 
     for (int s = 0; s < kNumSlots; ++s) engine.getToneStack(s).collectGarbage();
     updateToneStacks();
+    updateIrAttack();
     updateCovariance(false);
     updateLatency();
     handleMidiEvents();

@@ -5,9 +5,11 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
 #include <vector>
 
+#include "ampsurd/CabIrModel.h"
 #include "ampsurd/Convolver.h"
 #include "ampsurd/IrSlot.h"
 
@@ -233,6 +235,72 @@ int main()
         check(exactBypass, "IR SLOT: bypassed -> output bit-identical to the input and the convolver is idle");
         const double c = curvature(z, 1);
         check(c <= steady * 1.05, "IR SLOT: load, replace, bypass, un-bypass and remove while playing are click-free (largest curvature %.4f vs %.4f steady)", c, steady);
+    }
+
+    // IR ATTACK: phase only (same magnitude), the highs later, a pick transient's peak lower; 0 ms = unchanged
+    {
+        const double fs = 48000.0;
+        const auto ir = CabIrModel::make(CabPoint {}, fs); // a real AMPSURD cab (BRIT 30, DYN, 25 mm)
+        const bool same0 = softenIrAttack(ir, fs, 0.0) == ir;
+        const auto soft = softenIrAttack(ir, fs, 3.0);
+        const int n = 8192;
+        auto spectrum = [&](const std::vector<double>& v, std::vector<double>& re, std::vector<double>& im) {
+            re.assign((size_t) n, 0.0);
+            im.assign((size_t) n, 0.0);
+            std::copy(v.begin(), v.end(), re.begin());
+            Fft(n).forward(re.data(), im.data());
+        };
+        std::vector<double> ar, ai, br, bi;
+        spectrum(ir, ar, ai);
+        spectrum(soft, br, bi);
+        double worstDb = 0.0; // third-octave bands (a single bin in a cab's notch says nothing)
+        for (double f = 63.0; f < 16000.0; f *= std::pow(2.0, 1.0 / 3.0))
+        {
+            double ea = 0.0, eb = 0.0;
+            for (int k = (int) (f / std::pow(2.0, 1.0 / 6.0) * n / fs); k <= (int) (f * std::pow(2.0, 1.0 / 6.0) * n / fs); ++k)
+            {
+                ea += ar[(size_t) k] * ar[(size_t) k] + ai[(size_t) k] * ai[(size_t) k];
+                eb += br[(size_t) k] * br[(size_t) k] + bi[(size_t) k] * bi[(size_t) k];
+            }
+            if (ea > 0.0) worstDb = std::max(worstDb, std::abs(10.0 * std::log10((eb + 1e-30) / ea)));
+        }
+        // group delay of the change itself: impulse in, phase slope out
+        std::vector<double> imp(16, 0.0);
+        imp[0] = 1.0;
+        spectrum(softenIrAttack(imp, fs, 3.0), br, bi);
+        auto gd = [&](double f) {
+            const int k = (int) (f * n / fs);
+            const double p0 = std::atan2(bi[(size_t) k], br[(size_t) k]), p1 = std::atan2(bi[(size_t) k + 1], br[(size_t) k + 1]);
+            double dp = p1 - p0;
+            while (dp > kPi) dp -= 2 * kPi;
+            while (dp < -kPi) dp += 2 * kPi;
+            return -dp * n / (2 * kPi) / fs * 1000.0; // ms
+        };
+        const double gLow = gd(100.0), gHigh = gd(8000.0);
+        // a pick: a short bright click through the cab -> lower peak, same energy
+        std::vector<double> pick(64, 0.0);
+        for (int i = 0; i < 8; ++i) pick[(size_t) i] = (i % 2 == 0 ? 1.0 : -1.0) * (1.0 - i / 8.0);
+        auto conv = [](const std::vector<double>& x, const std::vector<double>& h) {
+            std::vector<double> y(x.size() + h.size(), 0.0);
+            for (size_t i = 0; i < x.size(); ++i)
+                for (size_t j = 0; j < h.size(); ++j) y[i + j] += x[i] * h[j];
+            return y;
+        };
+        auto peakE = [](const std::vector<double>& y, double& e) {
+            double p = 0.0;
+            e = 0.0;
+            for (double v : y) { p = std::max(p, std::abs(v)); e += v * v; }
+            return p;
+        };
+        double e0 = 0, e1 = 0;
+        const double p0 = peakE(conv(pick, ir), e0), p1 = peakE(conv(pick, softenIrAttack(ir, fs, 4.0)), e1);
+        const double peakDropDb = 20.0 * std::log10(p0 / p1), energyDb = 10.0 * std::log10(e1 / e0);
+        check(same0 && worstDb < 0.05 && std::abs(gLow - 0.5) < 0.1 && std::abs(gHigh - 3.5) < 0.1,
+              "IR ATTACK: 3 ms keeps the magnitude (largest change %.3f dB in third octaves, 63 Hz-16 kHz), lows at %.2f ms, highs (8 kHz) at %.2f ms; 0 ms = unchanged (%.0f)",
+              worstDb, gLow, gHigh, same0 ? 1.0 : 0.0);
+        check(peakDropDb > 1.5 && std::abs(energyDb) < 0.1 && soft.size() <= ir.size() + (size_t) (48 * 7.5) + 1,
+              "IR ATTACK: a pick through the cab at 4 ms: peak %.1f dB lower, same energy (%.2f dB); IR %.0f samples longer",
+              peakDropDb, energyDb, (double) (soft.size() - ir.size()));
     }
 
     std::printf(failures == 0 ? "\nALL PASS\n" : "\n%d FAILURE(S)\n", failures);

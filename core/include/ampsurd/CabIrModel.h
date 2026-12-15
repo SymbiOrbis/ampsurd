@@ -94,6 +94,8 @@ public:
 
     // The IR at `fs` (any rate: it is designed there, no resampling).
     static std::vector<double> make(CabPoint p, double fs);
+    // exported WAVs: each IR at unit energy x this gain = the original set's level (its loudest peak -1 dBFS)
+    static double exportGain(double fs);
 
 private:
     struct RateCache
