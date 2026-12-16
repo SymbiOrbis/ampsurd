@@ -25,6 +25,11 @@ float velocityGain(int v)
     }
 }
 
+float Song::levelGain(int i) const
+{
+    return juce::isPositiveAndBelow(i, (int) kNumInstruments) ? juce::Decibels::decibelsToGain(levelDb[(size_t) i], -100.0f) : 1.0f;
+}
+
 bool Pattern::isEmpty() const
 {
     for (const auto& row : hits)
@@ -62,6 +67,10 @@ juce::ValueTree toTree(const Song& s)
 {
     juce::ValueTree t("DRUMS");
     t.setProperty("gain", s.gainDb, nullptr);
+    bool anyLevel = false;
+    juce::StringArray lv;
+    for (auto x : s.levelDb) { lv.add(juce::String(x, 1)); anyLevel = anyLevel || !juce::exactlyEqual(x, 0.0f); }
+    if (anyLevel) t.setProperty("levels", lv.joinIntoString(","), nullptr); // each drum's level (older files: all 0 dB)
     juce::StringArray b;
     for (auto x : s.bars) b.add(juce::String(x));
     t.setProperty("bars", b.joinIntoString(","), nullptr);
@@ -311,6 +320,11 @@ Song fromTree(const juce::ValueTree& t)
     Song s;
     if (!t.isValid()) return s;
     s.gainDb = (float) (double) t.getProperty("gain", -8.0);
+    {
+        const auto lv = juce::StringArray::fromTokens(t["levels"].toString(), ",", "");
+        for (int i = 0; i < kNumInstruments && i < lv.size(); ++i)
+            s.levelDb[(size_t) i] = juce::jlimit(kLevelMinDb, kLevelMaxDb, lv[i].getFloatValue());
+    }
     for (auto& x : juce::StringArray::fromTokens(t["bars"].toString(), ",", ""))
         if (x.isNotEmpty() && (int) s.bars.size() < kMaxSongBars) s.bars.push_back(juce::jlimit(-1, kMaxPatterns - 1, x.getIntValue()));
     for (auto& x : juce::StringArray::fromTokens(t["tempo"].toString(), ";", ""))
@@ -712,7 +726,7 @@ void Sequencer::reset() noexcept
     expected = -1;
 }
 
-void Sequencer::hit(const Kit& kit, int inst, int velocity, int offset) noexcept
+void Sequencer::hit(const Kit& kit, int inst, int velocity, int offset, float level) noexcept
 {
     juce::ignoreUnused(kit);
     if (!juce::isPositiveAndBelow(inst, (int) kNumInstruments) || velocity == off) return;
@@ -731,7 +745,7 @@ void Sequencer::hit(const Kit& kit, int inst, int velocity, int offset) noexcept
     }
     slot->instrument = inst;
     slot->pos = 0;
-    slot->gain = velocityGain(velocity);
+    slot->gain = velocityGain(velocity) * level;
     slot->startIn = std::max(0, offset);
     slot->fade = 1.0f;
     slot->fadeStep = 0.0f;
@@ -796,7 +810,7 @@ void Sequencer::render(const Song& song, const Kit& kit, const TempoMap& map, do
             if (ts < (double) s0 || ts >= end) continue;
             const int idx = patBar * kMaxStepsPerBar + inBar;
             for (int i = 0; i < kNumInstruments; ++i)
-                if (const int v = pat.hits[(size_t) i][(size_t) idx]; v != off) hit(kit, i, v, (int) (ts - (double) s0));
+                if (const int v = pat.hits[(size_t) i][(size_t) idx]; v != off) hit(kit, i, v, (int) (ts - (double) s0), song.levelGain(i));
         }
     }
     play(kit, juce::Decibels::decibelsToGain((double) song.gainDb, -100.0), L, R, n);

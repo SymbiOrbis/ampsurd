@@ -182,7 +182,7 @@ private:
 
 // ---------------------------------------------------------------------------------------------
 // 10-band parametric EQ graph, monochrome. Drag a node: horizontal = frequency, vertical = gain.
-// Mouse wheel = Q. Double-click a node = reset that band.
+// Mouse wheel = Q. Double-click a node = reset that band. VOLUME fader at the right: the whole curve up / down.
 class EqGraph final : public juce::Component
 {
 public:
@@ -217,11 +217,18 @@ private:
     AmpsurdProcessor& proc;
     int slot = -1;
     int hoverBand = -1, activeBand = -1;
-    std::array<float, 3 * ampsurd::ParametricEq::kNumBands + 2> lastSeen {};
+    std::array<float, 3 * ampsurd::ParametricEq::kNumBands + 3> lastSeen {};
     std::array<float, 3 * ampsurd::ParametricEq::kNumBands + 1> lastGlobal {};
     juce::ComboBox bandsBox; // how many bands this EQ shows (2 ... 10)
     float controlsTrim(juce::Rectangle<float> plot) const;
     juce::TextButton presetsButton { "EQ PRESETS" }; // factory curves, the user's own, save as (owner 2026-10-28)
+    // VOLUME (owner 2026-12-16): a fader at the right that raises / lowers the whole curve
+    juce::Slider volume;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volumeAtt;
+    float outDb() const;
+public:
+    juce::Slider& getVolumeFader() { return volume; } // tests
+private:
     void showPresetMenu();
     void saveAsDialog();
 };
@@ -454,7 +461,10 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> irOnAtt, eqOnAtt;
     // IR ATTACK (owner 2026-12-15): 0 = the IR as it is ... 5 ms = a softer pick attack
     juce::Slider attackKnob;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attackAtt;
+    // the knob shows the attack (owner 2026-12-16): right = 0 ms (full attack, the default), left = 5 ms (softest);
+    // its value is 5 - ms, linked to the irAttack parameter by hand
+    std::unique_ptr<juce::ParameterAttachment> attackAtt;
+    double attackMs() const;
     juce::String exportMessage;
     std::unique_ptr<juce::FileChooser> chooser;
     AmpsurdProcessor::IrStatus shown;

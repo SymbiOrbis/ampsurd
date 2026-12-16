@@ -55,6 +55,7 @@ struct SlotSettings
     bool mute = false;
     bool solo = false;
     bool eqEnabled = true;
+    float eqOutDb = 0.0f;       // the EQ's VOLUME (owner 2026-12-16): the whole curve up / down
     std::array<EqBand, ParametricEq::kNumBands> eq = ParametricEq::defaultBands();
     double delaySamples = 0.0;  // total alignment delay applied to this path (>= 0)
     double polarity = 1.0;      // +1 / -1
@@ -64,6 +65,7 @@ struct SlotSettings
     double inputTrim = 1.0;     // input calibration: drives this capture at the level it was recorded at (linear)
     bool irEnabled = true;      // IR ON / BYPASS (only matters when an IR is loaded)
     bool irEqEnabled = true;    // the IR's own EQ (bypassed together with the IR)
+    float irEqOutDb = 0.0f;     // its VOLUME
     std::array<EqBand, ParametricEq::kNumBands> irEq = ParametricEq::defaultBands();
     double ampGain = -1.0;      // AMPSURD amp: its GAIN knob (0..10); -1 = a plain capture
     std::array<bool, kNumPedals> pedalOn {};          // a pedal capture before the amp (only if one is loaded)
@@ -82,6 +84,7 @@ struct EngineSettings
     std::array<SlotSettings, kNumSlots> slots {};
     FrankensteinSettings frankenstein {};   // frequency-split blending replaces the fader blend when enabled
     bool globalEqEnabled = false;           // final tone-shaping EQ on the blended signal
+    float globalEqOutDb = 0.0f;             // its VOLUME
     std::array<EqBand, ParametricEq::kNumBands> globalEq = ParametricEq::defaultBands();
     bool rotationActive = false; // true when any path uses phase rotation
     // TWO PLAYERS: each amp plays its player's guitar (SlotSettings::player); each player's amps are mixed on their

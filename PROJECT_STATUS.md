@@ -70,7 +70,7 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.41 released 2026-12-10:** video window CLIPS tab (Clipchamp-like timeline: S split, move picture + sound together or alone, trim, fades in 0.5 s steps, SAVE MP4 as a new file); saved videos (also of older takes) open there. Windows files to be signed by the owner.
 
-**Not released yet (2026-12-16):** DRUMS play the owner's CC0 "Big Rusty" samples (stereo, resampled per rate; the synthesised kit as fallback). Not heard in AMPSURD by a person yet.
+**Public beta v0.9.45 released 2026-12-16:** DRUMS play the owner's CC0 "Big Rusty" samples (stereo, resampled per rate; the synthesised kit as fallback) with a level knob per drum; a VOLUME fader on every EQ; the IR ATTACK knob reversed (right = full attack). Not tried by a person yet. Windows files to be signed by the owner.
 
 **Public beta v0.9.44 released 2026-12-15:** tempo / meter changes within a song (TEMPO on the CLICK lane), IMPORT MIDI (tempo + time signatures of a MIDI file); drum editor SONG as its own panel; one bar longer / shorter by dragging its song box's right edge; IR ATTACK knob + EXPORT IR (with the ATTACK and the IR EQ when on); player tracks taller (title row merged); X deletes the drum track (asks first). Not tried by a person yet. Windows files to be signed by the owner.
 

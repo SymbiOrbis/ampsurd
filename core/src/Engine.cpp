@@ -314,6 +314,7 @@ void Engine::processPath(int i, const EngineSettings& s, const double* in, int n
     const bool irEqActive = ir.hasIr() && ss.irEnabled && ss.irEqEnabled;
     auto& ieq = irEqs[(size_t) i];
     ieq.setBands(irEqActive ? ss.irEq : ParametricEq::neutralised(ss.irEq));
+    ieq.setOutputGainDb(irEqActive ? ss.irEqOutDb : 0.0);
     ieq.process(buf, n);
     double t4 = nowMs();
     tm[BlockTimes::cabinet] = (float) (t4 - t3);
@@ -324,6 +325,7 @@ void Engine::processPath(int i, const EngineSettings& s, const double* in, int n
 
     auto& eq = eqs[(size_t) i];
     eq.setBands(ss.eqEnabled ? ss.eq : ParametricEq::neutralised(ss.eq)); // OFF also releases the cuts
+    eq.setOutputGainDb(ss.eqEnabled ? ss.eqOutDb : 0.0);
     eq.process(buf, n);
 
     // the amp's own noise gate (off: nothing runs once it is fully open)
@@ -677,18 +679,23 @@ void Engine::process(const double* in, double* out, double* outR, int n, const E
 
     // 6. Global EQ on the complete blend (same EQ as the paths; OFF glides to flat, then costs nothing).
     const auto geq = s.globalEqEnabled ? s.globalEq : ParametricEq::neutralised(s.globalEq);
+    const double geqOut = s.globalEqEnabled ? (double) s.globalEqOutDb : 0.0;
     globalEq.setBands(geq);
+    globalEq.setOutputGainDb(geqOut);
     globalEq.process(out, n);
     if (outR != nullptr)
     {
         globalEqR.setBands(geq);
+        globalEqR.setOutputGainDb(geqOut);
         globalEqR.process(outR, n);
     }
     if (two)
     {
         globalEq2.setBands(geq);
+        globalEq2.setOutputGainDb(geqOut);
         globalEq2.process(out2, n);
         globalEq2R.setBands(geq);
+        globalEq2R.setOutputGainDb(geqOut);
         globalEq2R.process(out2R, n);
     }
     times.mix = std::max(0.0f, (float) (nowMs() - tStart) - times.paths); // everything but the paths

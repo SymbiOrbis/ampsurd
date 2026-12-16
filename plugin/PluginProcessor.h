@@ -112,9 +112,10 @@ public:
     // IR at the session rate with the level of AMPSURD's exported set. false + error when there is nothing / writing failed
     bool exportIr(int slot, const juce::File& file, juce::String& error);
     // the IR EQ goes into exported IRs when it is on and not flat (owner 2026-12-15): its bands then (AUTO LEVEL included)
-    bool irEqForExport(int slot, std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>& bands) const;
+    bool irEqForExport(int slot, std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>& bands, float* outDb = nullptr) const;
     // an IR through those bands (longer by the EQ's ringing, cut where it has died away)
-    static std::vector<double> applyEqToIr(std::vector<double> ir, double rate, const std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>& bands);
+    static std::vector<double> applyEqToIr(std::vector<double> ir, double rate, const std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>& bands,
+                                           double outDb = 0.0); // outDb: the EQ's VOLUME
 
     // --- player / recorder: standalone app only (nullptr in a DAW) ---
     PlayerRecorder* getPlayer() { return player.get(); }
@@ -154,6 +155,7 @@ public:
     // --- Global EQ ---
     bool isGlobalEqOn() const { return globalEqParams.eqOn->load() > 0.5f; }
     std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands> getEqBands(int target) const; // any EQ target
+    float getEqOutDb(int target) const; // that EQ's VOLUME (owner 2026-12-16), dB
 
     // --- slots (message thread) ---
     enum class SlotState { empty, loading, loaded, missing, error };
@@ -460,6 +462,7 @@ private:
     };
     EqParams globalEqParams;
     std::array<std::atomic<float>*, kNumEqTargets> bandCountParams {};
+    std::array<std::atomic<float>*, kNumEqTargets> eqOutParams {}; // each EQ's VOLUME
     float paramValueRaw(const juce::String& id) const;
     std::array<EqParams, kNumSlots> irEqParams;
 
@@ -675,7 +678,7 @@ private:
         int source = -1;
         unsigned pasted = 0; // EQs this copy was pasted into (their button shows COPY again)
         double copiedAt = 0.0;
-        float eqOn = 1.0f, bands = 10.0f;
+        float eqOn = 1.0f, bands = 10.0f, out = 0.5f; // out: VOLUME (normalised, 0.5 = 0 dB)
         std::array<float, kNumBands> freq {}, gain {}, q {};
     } eqClip;
 

@@ -28,6 +28,7 @@ constexpr int kMaxPatterns = 8;
 constexpr int kMaxBars = 4;         // bars of one pattern
 constexpr int kMaxStepsPerBar = 32; // 4/4 = 16 steps; 7/8 = 14; more beats are cut to 32 steps
 constexpr int kMaxSongBars = 999;
+constexpr float kLevelMinDb = -30.0f, kLevelMaxDb = 6.0f; // one drum's level knob
 
 constexpr int kMaxTempoChanges = 256;
 
@@ -69,12 +70,14 @@ struct Song
     std::array<Pattern, kMaxPatterns> patterns;
     std::vector<int> bars;  // song bar -> pattern (0..7), -1 = silent
     float gainDb = -8.0f;   // drums VOL (room for the guitar)
+    std::array<float, kNumInstruments> levelDb {}; // each drum's level (owner 2026-12-16), 0 dB = as sampled
+    float levelGain(int instrument) const;          // that level as a gain
     std::vector<TempoChange> tempo; // the song's tempo / meter changes (also for the click without drums)
     bool isEmpty() const;   // no bar plays a pattern with hits
     int lastSoundingBar() const; // -1 = none
     // which bar of its pattern song bar `bar` plays (runs of the same pattern step through the pattern's bars)
     int patternBarAt(int bar) const;
-    bool operator==(const Song& o) const { return patterns == o.patterns && bars == o.bars && juce::exactlyEqual(gainDb, o.gainDb) && tempo == o.tempo; }
+    bool operator==(const Song& o) const { return patterns == o.patterns && bars == o.bars && juce::exactlyEqual(gainDb, o.gainDb) && levelDb == o.levelDb && tempo == o.tempo; }
     bool operator!=(const Song& o) const { return !(*this == o); }
 };
 
@@ -174,7 +177,7 @@ public:
     // the last call ended) silences the voices first
     void render(const Song&, const Kit&, const TempoMap&, double* L, double* R, int n, juce::int64 s0) noexcept;
     void tailsOnly(const Kit&, double gain, double* L, double* R, int n) noexcept; // stopped: let the hits ring out
-    void hit(const Kit&, int instrument, int velocity, int offset) noexcept;          // start one hit (also: audition)
+    void hit(const Kit&, int instrument, int velocity, int offset, float level = 1.0f) noexcept; // start one hit (also: audition); level = that drum's knob
     void reset() noexcept;
 private:
     struct Voice { int instrument = -1; juce::int64 pos = 0; float gain = 0.0f; int startIn = 0; float fade = 1.0f; float fadeStep = 0.0f; int fadeFrom = 0; };

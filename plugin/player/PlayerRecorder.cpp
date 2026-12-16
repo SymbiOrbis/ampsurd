@@ -542,7 +542,7 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
     if (!running && drumKit != nullptr) // stopped / paused: the last hits ring out (and an auditioned drum)
         drumSeq.tailsOnly(*drumKit, drumsAudio != nullptr ? juce::Decibels::decibelsToGain((double) drumsAudio->gainDb, -100.0) : 1.0, L, R, n);
     if (const int a = auditionReq.exchange(-1, std::memory_order_relaxed); a >= 0 && drumKit != nullptr)
-        drumSeq.hit(*drumKit, a / 4, a % 4, 0); // heard from the next block on
+        drumSeq.hit(*drumKit, a / 4, a % 4, 0, drumsAudio != nullptr ? drumsAudio->levelGain(a / 4) : 1.0f); // heard from the next block on (at its level)
     // a saved video's own sound while it is watched (the song is stopped then)
     if (fileSoundOn.load(std::memory_order_acquire))
     {

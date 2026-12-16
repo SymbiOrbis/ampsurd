@@ -129,6 +129,38 @@ int main(int argc, char** argv)
         eq.process(y.data(), (int) y.size());
         check(x == y, "EQ: default settings (cuts at their end stops, bells flat) -> output bit-identical to input");
         {
+            // VOLUME (owner 2026-12-16): the whole curve up / down, on top of AUTO LEVEL; back to 0 = bit-identical again
+            auto bb = ParametricEq::defaultBands();
+            bb[3] = { 1000.0f, 6.0f, 1.0f };
+            ParametricEq a, v;
+            a.prepare(sr); v.prepare(sr);
+            a.setBands(bb); v.setBands(bb);
+            v.setOutputGainDb(6.0);
+            a.reset(); v.reset();
+            auto xa = sine(300, sr, 48000), xv = xa;
+            a.process(xa.data(), (int) xa.size());
+            v.process(xv.data(), (int) xv.size());
+            double ea = 0, ev = 0;
+            for (size_t i = 24000; i < xa.size(); ++i) { ea += xa[i] * xa[i]; ev += xv[i] * xv[i]; }
+            const double diff = 10 * std::log10(ev / ea);
+            ParametricEq z; z.prepare(sr);
+            z.setOutputGainDb(-4.0);
+            z.setOutputGainDb(0.0);
+            auto x0 = sine(440, sr, 4800), y0 = x0;
+            z.process(y0.data(), (int) y0.size());
+            ParametricEq fl; fl.prepare(sr);
+            fl.setBands(ParametricEq::defaultBands());
+            fl.setOutputGainDb(-6.0);
+            fl.reset();
+            auto xf = sine(440, sr, 48000), yf = xf;
+            fl.process(yf.data(), (int) yf.size());
+            double ef = 0, eo = 0;
+            for (size_t i = 24000; i < xf.size(); ++i) { ef += yf[i] * yf[i]; eo += xf[i] * xf[i]; }
+            const double flatDiff = 10 * std::log10(ef / eo);
+            check(std::abs(diff - 6.0) < 0.01 && x0 == y0 && std::abs(flatDiff + 6.0) < 0.01,
+                  "EQ VOLUME: +6 dB on a curve = %+.3f dB, -6 dB on a flat EQ = %+.3f dB, back at 0 dB = bit-identical", diff, flatDiff);
+        }
+        {
             auto b2 = ParametricEq::defaultBands();
             b2[0].freqHz = 100.0f;
             const double at50 = ParametricEq::magnitudeDb(b2, 50.0, sr), at25 = ParametricEq::magnitudeDb(b2, 25.0, sr);

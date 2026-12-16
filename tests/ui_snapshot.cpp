@@ -42,6 +42,12 @@ static void setP(AmpsurdProcessor& p, const juce::String& id, float v)
     if (auto* rp = p.params.getParameter(id)) rp->setValueNotifyingHost(rp->convertTo0to1(v));
 }
 
+static float paramValue(AmpsurdProcessor& p, const juce::String& id)
+{
+    auto* rp = p.params.getParameter(id);
+    return rp != nullptr ? rp->convertFrom0to1(rp->getValue()) : 0.0f;
+}
+
 
 // ------------------------------------------------------------------------------------------------
 // Website screenshots (AMPSURD_WEB_SHOTS=1): a demo rig, the whole window and precise crops of the main
@@ -1613,7 +1619,16 @@ int main(int argc, char** argv)
         irp->refresh();
         save(*irp, out.getChildFile("09b_ir_attack.png"), 2.0f);
         const bool uiOk = std::abs(proc->getIrAttackHeardMs(0) - 3.0f) < 1e-4f && irp->getAttackKnob().isVisible() && irp->getAttackKnob().isEnabled()
-                          && std::abs(irp->getAttackKnob().getValue() - 3.0) < 1e-6 && irp->getExportButton().isEnabled();
+                          && std::abs(irp->getAttackKnob().getValue() - (ampsurd::kIrAttackMaxMs - 3.0)) < 1e-6 && irp->getExportButton().isEnabled(); // right = 0 ms
+        // turning the knob: fully right = 0 ms, a quarter from the left = 3.75 ms; then back to 3 ms
+        irp->getAttackKnob().setValue(ampsurd::kIrAttackMaxMs, juce::sendNotificationSync);
+        const bool rightOk = std::abs(paramValue(*proc, AP::slotParamId(0, "irAttack"))) < 1e-4f;
+        irp->getAttackKnob().setValue(1.25, juce::sendNotificationSync);
+        const bool leftOk = std::abs(paramValue(*proc, AP::slotParamId(0, "irAttack")) - 3.75f) < 0.06f;
+        setP(*proc, AP::slotParamId(0, "irAttack"), 3.0f);
+        const bool followOk = std::abs(irp->getAttackKnob().getValue() - 2.0) < 1e-4;
+        std::cout << "[INFO] IR ATTACK knob direction: right = 0 ms " << rightOk << ", 1.25 = 3.75 ms " << leftOk << ", follows the parameter " << followOk << "\n";
+        const bool dirOk = rightOk && leftOk && followOk;
         irp->setLookAndFeel(nullptr);
         irp.reset();
         const auto f = out.getChildFile("ir attack export.wav");
@@ -1693,7 +1708,7 @@ int main(int argc, char** argv)
         const bool toneOk = proc->saveTone(0, toneF, err) && toneF.loadFileAsString().contains("\"irAttack\"");
         setP(*proc, AP::slotParamId(0, "irAttack"), 0.0f);
         run(600);
-        std::cout << (uiOk && exported && same && toneOk ? "[PASS]" : "[FAIL]") << " IR ATTACK: the IR rebuilt with 3 ms, knob + EXPORT IR on the IR editor (" << uiOk
+        std::cout << (uiOk && dirOk && exported && same && toneOk ? "[PASS]" : "[FAIL]") << " IR ATTACK: knob right = 0 ms (" << dirOk << "), the IR rebuilt with 3 ms, knob + EXPORT IR on the IR editor (" << uiOk
                   << "), 3 ms exported as heard (" << exported << ", " << len << " samples, largest difference " << worst
                   << "), kept in the tone file (" << toneOk << ")" << (err.isNotEmpty() ? " " + err : juce::String()) << "\n";
         proc->removeIr(0);
@@ -2173,6 +2188,17 @@ int main(int argc, char** argv)
                       << " DRUMS EDITOR: click = NORMAL (" << normalOk << "), again = ACCENT (" << accentOk << "), drag paints 4 hi-hats (" << hatsOk
                       << "), right-click = SOFT (" << softOk << "), song boxes: + and drag = 4 bars of A (" << songOk << "), undo (" << undoOk
                       << "), length 4 bars (" << lenOk << ")\n";
+            // LEVEL KNOBS (owner 2026-12-16): one per drum, an undo step, shown under the name
+            {
+                auto& k = de.levelKnob(dr::snare);
+                const bool shownK = k.isVisible() && k.getRight() <= de.cellBounds(dr::snare, 0).getX() && k.getWidth() >= 20;
+                k.setValue(-6.0, juce::sendNotificationSync);
+                const bool setOk = juce::exactlyEqual(pl->getDrums().levelDb[dr::snare], -6.0f) && juce::exactlyEqual(pl->getDrums().levelDb[dr::kick], 0.0f);
+                save(de, out.getChildFile("19m_drums_levels.png"));
+                const bool undoK = pl->undo() && juce::exactlyEqual(pl->getDrums().levelDb[dr::snare], 0.0f);
+                std::cout << (shownK && setOk && undoK ? "[PASS]" : "[FAIL]") << " DRUM LEVELS: a knob per drum next to its name (" << shownK
+                          << "), SNARE -6 dB set (" << setOk << "), undo (" << undoK << ")\n";
+            }
             // TEMPO / METER CHANGES (owner 2026-12-15): shown on the CLICK lane, the DRUMS lane's bars follow
             {
                 pl->setMetronome(true, 120.0, 4, false, -12.0f, 0);
@@ -3003,6 +3029,37 @@ int main(int argc, char** argv)
             const auto factory = AP::listFactoryEqPresets();
             bool factoryOk = true;
             for (auto& name : factory) factoryOk = factoryOk && p2.loadFactoryEqPreset(2, name);
+            // VOLUME (owner 2026-12-16): a fader on every EQ; saved in EQ presets (older presets: 0 dB), pasted with COPY
+            bool volOk = false;
+            {
+                setP(p2, AP::slotParamId(1, "eqOut"), 4.5f);
+                const auto fv = AP::getEqPresetFolder().getChildFile("ui_snapshot test volume.ampsurdeq");
+                const bool sv = p2.saveEqPreset(1, fv);
+                setP(p2, AP::slotParamId(1, "eqOut"), 0.0f);
+                const bool lv = p2.loadEqPreset(1, fv) && std::abs(p2.getEqOutDb(1) - 4.5f) < 0.06f;
+                fv.deleteFile();
+                p2.copyEq(1);
+                const bool pv = p2.pasteEq(AP::irEqTarget(2)) && std::abs(p2.getEqOutDb(AP::irEqTarget(2)) - 4.5f) < 0.06f;
+                juce::XmlElement old("AMPSURD_EQ"); // an EQ preset from before: no volume attribute
+                old.setAttribute("version", 1);
+                old.setAttribute("bands", 10);
+                old.createNewChildElement("BAND")->setAttribute("freq", 20.0);
+                const auto fo = AP::getEqPresetFolder().getChildFile("ui_snapshot test old.ampsurdeq");
+                old.writeTo(fo);
+                const bool ov = p2.loadEqPreset(1, fo) && std::abs(p2.getEqOutDb(1)) < 0.06f;
+                fo.deleteFile();
+                ampsurd::ui::EqGraph eg(p2);
+                eg.setSize(700, 260);
+                eg.setSlot(AP::kGlobalEq);
+                eg.getVolumeFader().setValue(-3.0, juce::sendNotificationSync);
+                const bool fader = eg.getVolumeFader().isVisible() && std::abs(p2.getEqOutDb(AP::kGlobalEq) + 3.0f) < 0.06f;
+                setP(p2, AP::slotParamId(AP::kGlobalEq, "eqOut"), 0.0f);
+                setP(p2, AP::slotParamId(AP::irEqTarget(2), "eqOut"), 0.0f);
+                volOk = sv && lv && pv && ov && fader;
+                std::cout << (volOk ? "[PASS]" : "[FAIL]") << " EQ VOLUME: saved in an EQ preset (" << sv << lv << "), pasted with COPY (" << pv
+                          << "), older presets at 0 dB (" << ov << "), the fader on the Global EQ sets it (" << fader << ")\n";
+                settle();
+            }
             std::cout << (saved && loaded && same && undone && toGlobal && factoryOk ? "[PASS]" : "[FAIL]")
                       << " EQ PRESETS: save under a name, load back identical (" << saved << loaded << same << "), one undo step ("
                       << undone << "), into the Global EQ (" << toGlobal << "), " << factory.size() << " factory curve(s) load ("

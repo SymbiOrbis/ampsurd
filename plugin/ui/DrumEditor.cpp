@@ -9,7 +9,7 @@ namespace dr = ampsurd::drums;
 
 namespace
 {
-constexpr int kNameW = 96, kRowH = 30, kMargin = 16, kGridTop = 108;
+constexpr int kNameW = 136, kRowH = 30, kMargin = 16, kGridTop = 108;
 constexpr int kSongHead = 76; // the SONG panel: title + buttons row, the explanation line, then the boxes
 juce::String letter(int p) { return juce::String::charToString((juce::juce_wchar) ('A' + p)); }
 } // namespace
@@ -93,6 +93,25 @@ DrumEditor::DrumEditor(PlayerRecorder& p) : player(p)
     };
     vol.onDragStart = [this] { player.beginDrumsChange(); };
     addAndMakeVisible(vol);
+    for (int i = 0; i < dr::kNumInstruments; ++i)
+    {
+        auto& k = levels[(size_t) i];
+        k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        k.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        k.setRange(dr::kLevelMinDb, dr::kLevelMaxDb, 0.5);
+        k.setDoubleClickReturnValue(true, 0.0);
+        k.setPopupDisplayEnabled(true, true, this);
+        k.setTextValueSuffix(" dB");
+        k.setTooltip(dr::instrumentName(i) + " level: " + juce::String((int) dr::kLevelMinDb) + " ... +" + juce::String((int) dr::kLevelMaxDb)
+                     + " dB (double-click = 0 dB). In every pattern; VOL is all drums together");
+        k.onDragStart = [this] { player.beginDrumsChange(); }; // one undo step for the whole drag
+        k.onValueChange = [this, i] {
+            const float v = (float) levels[(size_t) i].getValue();
+            if (juce::exactlyEqual(v, song.levelDb[(size_t) i])) return;
+            edit([i, v](dr::Song& s) { s.levelDb[(size_t) i] = v; }, !levels[(size_t) i].isMouseButtonDown());
+        };
+        addAndMakeVisible(k);
+    }
     filesButton.setClickingTogglesState(false);
     filesButton.setTooltip("IN SAVED FILES: SAVE AS (audio) and saved videos contain the drums. NOT IN FILES: you hear them, they are never "
                            "saved. BOUNCE never takes them (they stay their own track)");
@@ -168,6 +187,8 @@ void DrumEditor::refreshControls()
     if (!swing.isMouseButtonDown()) swing.setValue(pat.swing * 100.0, juce::dontSendNotification);
     swing8Button.setToggleState(pat.swing8, juce::dontSendNotification);
     if (!vol.isMouseButtonDown()) vol.setValue(song.gainDb, juce::dontSendNotification);
+    for (int i = 0; i < dr::kNumInstruments; ++i)
+        if (!levels[(size_t) i].isMouseButtonDown()) levels[(size_t) i].setValue(song.levelDb[(size_t) i], juce::dontSendNotification);
     filesButton.setToggleState(player.isDrumsInFiles(), juce::dontSendNotification);
     filesButton.setButtonText(player.isDrumsInFiles() ? "IN SAVED FILES" : "NOT IN FILES");
 }
@@ -240,6 +261,10 @@ void DrumEditor::resized()
     playButton.setBounds(r2.removeFromRight(80));
     r2.removeFromRight(8);
     filesButton.setBounds(r2.removeFromRight(130));
+
+    // each drum's level knob, at the right of its name
+    for (int i = 0; i < dr::kNumInstruments; ++i)
+        levels[(size_t) i].setBounds(kMargin + kNameW - 36, kGridTop + i * kRowH + 2, 28, kRowH - 4);
 
     // the SONG panel's own buttons, on its title row
     const auto sp = songPanel();
@@ -365,7 +390,16 @@ void DrumEditor::paint(juce::Graphics& g)
     {
         g.setColour(text);
         g.setFont(Fonts::get().semibold(10.5f));
-        g.drawText(dr::instrumentName(i), kMargin, ga.getY() + i * kRowH, kNameW - 8, kRowH, juce::Justification::centredLeft, false);
+        g.drawText(dr::instrumentName(i), kMargin, ga.getY() + i * kRowH, kNameW - 44, kRowH, juce::Justification::centredLeft, false);
+        if (const float lv = song.levelDb[(size_t) i]; !juce::exactlyEqual(lv, 0.0f)) // a changed level: its dB under the name
+        {
+            g.setColour(text.withAlpha(0.55f));
+            g.setFont(Fonts::get().regular(9.0f));
+            g.drawText((lv > 0.0f ? "+" : "") + juce::String(lv, 1) + " dB", kMargin, ga.getY() + i * kRowH + kRowH - 11, kNameW - 44, 10,
+                       juce::Justification::centredLeft, false);
+            g.setColour(text);
+            g.setFont(Fonts::get().semibold(10.5f));
+        }
         for (int s = 0; s < n; ++s)
         {
             const auto c = cellBounds(i, s).reduced(1);

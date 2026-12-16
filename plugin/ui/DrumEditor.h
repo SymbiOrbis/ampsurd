@@ -4,7 +4,7 @@
 // own (like the camera window), opened from the DRUMS track of the player. Tempo / meter: the song's tempo map (TEMPO).
 //   PATTERN A-H, BARS 1-4, GROOVES (factory patterns), CLEAR, COPY TO, SWING (+ 8THS = shuffle), VOL, IN SAVED FILES,
 //   PLAY / STOP;
-//   the grid: a row per drum (click its name = hear it), a column per 16th. Click a step: NORMAL -> ACCENT -> off;
+//   the grid: a row per drum (click its name = hear it; its knob = its level), a column per 16th. Click a step: NORMAL -> ACCENT -> off;
 //   right-click: SOFT. Drag across steps to paint (or erase) more of them;
 //   SONG: a box per bar with the pattern it plays. Click = the shown pattern, right-click = a menu (silent, remove,
 //   fill...), + 4 BARS, FILL TO SONG END, CLEAR SONG.
@@ -36,6 +36,7 @@ public:
     // tests: the grid cell under a step / the song box of a bar (editor coordinates)
     juce::Rectangle<int> cellBounds(int instrument, int step) const;
     juce::Rectangle<int> songBoxBounds(int bar) const;
+    juce::Slider& levelKnob(int instrument) { return levels[(size_t) instrument]; }
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -67,6 +68,7 @@ private:
                      filesButton { "IN SAVED FILES" }, playButton { "PLAY" }, addBarsButton { "+ 4 BARS" }, fillButton { "FILL TO SONG END" },
                      clearSongButton { "CLEAR SONG" };
     juce::Slider swing, vol;
+    std::array<juce::Slider, ampsurd::drums::kNumInstruments> levels; // each drum's level knob (owner 2026-12-16)
     // painting with the mouse
     int paintValue = -1;   // the value the drag sets (-1: not painting)
     int lastPaintInst = -1, lastPaintStep = -1;

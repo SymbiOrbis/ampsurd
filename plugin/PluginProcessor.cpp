@@ -96,6 +96,11 @@ std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands> AmpsurdProcessor::
     return b;
 }
 
+float AmpsurdProcessor::getEqOutDb(int target) const
+{
+    return juce::isPositiveAndBelow(target, (int) kNumEqTargets) && eqOutParams[(size_t) target] != nullptr ? eqOutParams[(size_t) target]->load() : 0.0f;
+}
+
 int AmpsurdProcessor::getEqBandCount(int target) const
 {
     if (target < 0 || target >= kNumEqTargets || bandCountParams[(size_t) target] == nullptr) return kNumBands;
@@ -168,6 +173,10 @@ static void addEqBandParams(juce::AudioProcessorParameterGroup& group, int targe
     group.addChild(std::make_unique<AudioParameterInt>(ParameterID { AmpsurdProcessor::slotParamId(target, "bands"), 1 },
                                                        namePrefix + "EQ Bands", 2, ampsurd::ParametricEq::kNumBands,
                                                        ampsurd::ParametricEq::kNumBands));
+    // VOLUME (owner 2026-12-16): the whole curve up / down, after AUTO LEVEL
+    group.addChild(std::make_unique<AudioParameterFloat>(ParameterID { AmpsurdProcessor::slotParamId(target, "eqOut"), 1 }, namePrefix + "EQ Volume",
+                                                         NormalisableRange<float>(ampsurd::ParametricEq::kMinOutDb, ampsurd::ParametricEq::kMaxOutDb, 0.1f), 0.0f,
+                                                         AudioParameterFloatAttributes().withLabel("dB")));
     for (int b = 0; b < ampsurd::ParametricEq::kNumBands; ++b)
     {
         const auto type = ampsurd::ParametricEq::bandType(b);
@@ -633,7 +642,10 @@ AmpsurdProcessor::AmpsurdProcessor()
 
     globalEqParams.eqOn = params.getRawParameterValue(slotParamId(kGlobalEq, "eqOn"));
     for (int t = 0; t < kNumEqTargets; ++t)
+    {
         bandCountParams[(size_t) t] = params.getRawParameterValue(slotParamId(t, "bands"));
+        eqOutParams[(size_t) t] = params.getRawParameterValue(slotParamId(t, "eqOut"));
+    }
     for (int b = 0; b < kNumBands; ++b)
     {
         globalEqParams.freq[(size_t) b] = params.getRawParameterValue(bandParamId(kGlobalEq, b, "freq"));
@@ -852,10 +864,12 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         ss.solo = sp.solo->load() > 0.5f;
         ss.eqEnabled = sp.eqOn->load() > 0.5f;
         ss.eq = getEqBands(s);
+        ss.eqOutDb = getEqOutDb(s);
         ss.pan = sp.pan->load() / 100.0f;
         ss.irEnabled = sp.irOn->load() > 0.5f;
         ss.irEqEnabled = irEqParams[(size_t) s].eqOn->load() > 0.5f;
         ss.irEq = getEqBands(irEqTarget(s));
+        ss.irEqOutDb = getEqOutDb(irEqTarget(s));
         const auto a = effectiveAlign(s, sr);
         ss.delaySamples = a.delaySamples;
         ss.polarity = a.polarity;
@@ -897,6 +911,7 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
    #endif
     settings.globalEqEnabled = isGlobalEqOn();
     settings.globalEq = getEqBands(kGlobalEq);
+    settings.globalEqOutDb = getEqOutDb(kGlobalEq);
 
     // the guitar's input channel (setting); the other input is only measured, for the editor's hint
     const int inCh = (guitarInput.load(std::memory_order_relaxed) == 1 && numIn > 1) ? 1 : 0;
@@ -1982,10 +1997,11 @@ bool AmpsurdProcessor::exportIr(int slot, const juce::File& file, juce::String& 
     ampsurd::CabPoint cp;
     if (getCabIrPoint(slot, cp) && e > 0.0) g = ampsurd::CabIrModel::exportGain(src->rate) / std::sqrt(e); // like AMPSURD's IR set
     std::array<ampsurd::EqBand, kNumBands> eqBands {};
-    if (irEqForExport(slot, eqBands))                                                                     // as heard: with the IR EQ
+    float eqOut = 0.0f;
+    if (irEqForExport(slot, eqBands, &eqOut))                                                             // as heard: with the IR EQ (+ VOLUME)
     {
         for (auto& v : ir) v *= g;
-        ir = applyEqToIr(std::move(ir), src->rate, eqBands);
+        ir = applyEqToIr(std::move(ir), src->rate, eqBands, eqOut);
         g = 1.0;
         peak = 0.0;
         for (double v : ir) peak = std::max(peak, std::abs(v));
@@ -2004,22 +2020,31 @@ bool AmpsurdProcessor::exportIr(int slot, const juce::File& file, juce::String& 
     return true;
 }
 
-bool AmpsurdProcessor::irEqForExport(int slot, std::array<ampsurd::EqBand, kNumBands>& bands) const
+bool AmpsurdProcessor::irEqForExport(int slot, std::array<ampsurd::EqBand, kNumBands>& bands, float* outDb) const
 {
     if (irEqParams[(size_t) slot].eqOn->load() < 0.5f) return false;
     bands = getEqBands(irEqTarget(slot));
-    return !ampsurd::ParametricEq::isFlat(bands);
+    const float out = getEqOutDb(irEqTarget(slot));
+    if (outDb != nullptr) *outDb = out;
+    return !ampsurd::ParametricEq::isFlat(bands) || std::abs(out) >= 0.05f;
 }
 
-std::vector<double> AmpsurdProcessor::applyEqToIr(std::vector<double> ir, double rate, const std::array<ampsurd::EqBand, kNumBands>& bands)
+std::vector<double> AmpsurdProcessor::applyEqToIr(std::vector<double> ir, double rate, const std::array<ampsurd::EqBand, kNumBands>& bands, double outDb)
 {
-    if (ir.empty() || ampsurd::ParametricEq::isFlat(bands)) return ir;
+    if (ir.empty() || (ampsurd::ParametricEq::isFlat(bands) && std::abs(outDb) < 1e-9)) return ir;
+    if (ampsurd::ParametricEq::isFlat(bands)) // VOLUME alone: a plain gain
+    {
+        const double g = std::pow(10.0, std::clamp(outDb, (double) ampsurd::ParametricEq::kMinOutDb, (double) ampsurd::ParametricEq::kMaxOutDb) / 20.0);
+        for (auto& v : ir) v *= g;
+        return ir;
+    }
     const size_t len = ir.size();
     ir.resize(len + (size_t) (0.5 * rate), 0.0); // room for the EQ's ringing (a low cut / a narrow bell)
     ampsurd::ParametricEq eq;
     eq.prepare(rate);
     eq.setBands(bands);
-    eq.reset(); // at the bands at once (no glide), AUTO LEVEL included
+    eq.setOutputGainDb(outDb);
+    eq.reset(); // at the bands at once (no glide), AUTO LEVEL + VOLUME included
     for (size_t pos = 0; pos < ir.size(); pos += 512) eq.process(ir.data() + pos, (int) std::min<size_t>(512, ir.size() - pos));
     double peak = 0.0;
     for (double v : ir) peak = std::max(peak, std::abs(v));

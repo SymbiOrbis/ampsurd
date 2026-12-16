@@ -55,6 +55,8 @@ void ParametricEq::prepare(double sampleRate)
     levelCoef = 1.0 - std::exp(-1.0 / (0.030 * fs));
     haveTargets = false;
     levelTarget = level = 1.0;
+    autoGain = 1.0;
+    outDb = 0.0;
     const auto d = defaultBands();
     for (int i = 0; i < kNumBands; ++i)
     {
@@ -100,6 +102,14 @@ double ParametricEq::autoLevelDb(const std::array<EqBand, kNumBands>& b, double 
     return std::clamp(db, -kMaxAutoCutDb, kMaxAutoBoostDb);
 }
 
+void ParametricEq::setOutputGainDb(double db) noexcept
+{
+    db = std::clamp(db, (double) kMinOutDb, (double) kMaxOutDb);
+    if (db == outDb) return;
+    outDb = db;
+    levelTarget = outDb == 0.0 ? autoGain : autoGain * std::pow(10.0, outDb / 20.0);
+}
+
 void ParametricEq::setBands(const std::array<EqBand, kNumBands>& t) noexcept
 {
     bool changed = !haveTargets;
@@ -110,7 +120,8 @@ void ParametricEq::setBands(const std::array<EqBand, kNumBands>& t) noexcept
     {
         lastTargets = t;
         haveTargets = true;
-        levelTarget = std::pow(10.0, autoLevelDb(t, fs) / 20.0); // only when the bands change
+        autoGain = std::pow(10.0, autoLevelDb(t, fs) / 20.0); // only when the bands change
+        levelTarget = outDb == 0.0 ? autoGain : autoGain * std::pow(10.0, outDb / 20.0);
     }
     for (int i = 0; i < kNumBands; ++i)
     {

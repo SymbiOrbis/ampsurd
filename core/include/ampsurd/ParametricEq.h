@@ -15,7 +15,10 @@
 // from the curve's average power over a typical guitar spectrum (autoLevelDb), recomputed only when
 // the bands change, smoothed like the bands. A flat EQ is untouched (bit-identical).
 //
-// prepare(): non-RT. setBands()/process(): audio thread (no allocation).
+// VOLUME (owner 2026-12-16): a deliberate gain after AUTO LEVEL that raises / lowers the whole curve
+// (setOutputGainDb, -12 ... +12 dB, smoothed like AUTO LEVEL). 0 dB and flat = untouched.
+//
+// prepare(): non-RT. setBands()/setOutputGainDb()/process(): audio thread (no allocation).
 
 #include <array>
 
@@ -65,6 +68,8 @@ public:
 
     // Audio thread: targets for the next process() call.
     void setBands(const std::array<EqBand, kNumBands>& targets) noexcept;
+    void setOutputGainDb(double db) noexcept; // VOLUME: the whole curve up / down
+    static constexpr float kMinOutDb = -12.0f, kMaxOutDb = 12.0f;
 
     void process(double* x, int n) noexcept;
 
@@ -96,6 +101,7 @@ private:
     std::array<EqBand, kNumBands> lastTargets {};
     bool haveTargets = false;
     double levelTarget = 1.0, level = 1.0, levelCoef = 0.0;
+    double autoGain = 1.0, outDb = 0.0; // levelTarget = autoGain x VOLUME
     std::array<State, kNumBands> bands {};
 };
 

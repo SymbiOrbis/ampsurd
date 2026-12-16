@@ -910,6 +910,19 @@ EqGraph::EqGraph(AmpsurdProcessor& p) : proc(p)
     presetsButton.setWantsKeyboardFocus(false);
     presetsButton.setTooltip("EQ presets: AMPSURD's curves and your own - load one, or save this EQ under any name");
     presetsButton.onClick = [this] { showPresetMenu(); };
+    volume.setSliderStyle(juce::Slider::LinearVertical);
+    volume.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+    volume.setPopupDisplayEnabled(true, true, this);
+    volume.setDoubleClickReturnValue(true, 0.0);
+    volume.setWantsKeyboardFocus(false);
+    volume.setTooltip("VOLUME: raises or lowers the whole EQ curve (-12 ... +12 dB, after AUTO LEVEL). Double-click: 0 dB");
+    volume.onValueChange = [this] { repaint(); };
+    addChildComponent(volume);
+}
+
+float EqGraph::outDb() const
+{
+    return slot >= 0 ? proc.getEqOutDb(slot) : 0.0f;
 }
 
 void EqGraph::showPresetMenu()
@@ -973,6 +986,13 @@ void EqGraph::setSlot(int s)
     activeBand = hoverBand = -1;
     presetsButton.setVisible(s >= 0);
     bandsBox.setVisible(s >= 0);
+    volumeAtt.reset();
+    volume.setVisible(s >= 0);
+    if (s >= 0)
+    {
+        volumeAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.params, AmpsurdProcessor::slotParamId(s, "eqOut"), volume);
+        volume.textFromValueFunction = [](double v) { return "VOLUME " + juce::String(v > 0.0 ? "+" : "") + juce::String(v, 1) + " dB"; };
+    }
     if (s >= 0) bandsBox.setSelectedId(proc.getEqBandCount(s), juce::dontSendNotification);
     repaint();
 }
@@ -980,6 +1000,7 @@ void EqGraph::setSlot(int s)
 void EqGraph::resized()
 {
     const auto r = plotArea();
+    volume.setBounds((int) r.getRight() + 6, (int) r.getY() + 14, 26, (int) r.getHeight() - 14);
     bandsBox.setBounds((int) r.getRight() - 140, (int) r.getY() + 4, 132, 22); // top right: the readout is top left
     presetsButton.setBounds(bandsBox.getX() - 8 - 100, bandsBox.getY(), 100, 22);
 }
@@ -1000,7 +1021,7 @@ std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands> EqGraph::bands() c
     return b;
 }
 
-juce::Rectangle<float> EqGraph::plotArea() const { return getLocalBounds().toFloat().reduced(1.0f).withTrimmedBottom(16.0f); }
+juce::Rectangle<float> EqGraph::plotArea() const { return getLocalBounds().toFloat().reduced(1.0f).withTrimmedBottom(16.0f).withTrimmedRight(38.0f); }
 
 float EqGraph::xForFreq(float f) const
 {
@@ -1030,7 +1051,7 @@ juce::Point<float> EqGraph::nodePos(int i, const std::array<ampsurd::EqBand, amp
 {
     // cut bands have no gain: their point sits on the 0 dB line at the corner frequency
     const bool bell = ampsurd::ParametricEq::bandType(i) == ampsurd::ParametricEq::BandType::bell;
-    return { xForFreq(b[(size_t) i].freqHz), yForGain(bell ? b[(size_t) i].gainDb : 0.0f) };
+    return { xForFreq(b[(size_t) i].freqHz), yForGain((bell ? b[(size_t) i].gainDb : 0.0f) + outDb()) }; // VOLUME moves the whole curve
 }
 
 int EqGraph::bandAt(juce::Point<float> p, float maxDistance) const
@@ -1088,6 +1109,17 @@ void EqGraph::paint(juce::Graphics& g)
 
     if (slot < 0) return;
 
+    // the VOLUME fader's column: VOL on top, its value under it while not 0
+    {
+        const float v = outDb();
+        g.setColour(textDim);
+        g.setFont(Fonts::get().semibold(10.0f));
+        g.drawText("VOL", juce::Rectangle<float>(r.getRight() + 2.0f, r.getY(), 34.0f, 13.0f), juce::Justification::centred, false);
+        g.setFont(Fonts::get().regular(10.0f));
+        g.drawText(std::abs(v) < 0.05f ? juce::String("0 dB") : (v > 0.0f ? "+" : "") + juce::String(v, 1),
+                   juce::Rectangle<float>(r.getRight() + 0.0f, r.getBottom() + 2.0f, 38.0f, 13.0f), juce::Justification::centred, false);
+    }
+
     const auto b = bands();
     const bool eqOn = paramValue(proc, AmpsurdProcessor::slotParamId(slot, "eqOn")) > 0.5f;
     const double sr = juce::jmax(44100.0, proc.getSampleRateForUi());
@@ -1115,13 +1147,14 @@ void EqGraph::paint(juce::Graphics& g)
         }
     }
 
-    // curve
+    // curve (VOLUME included: the whole curve moves up / down)
     juce::Path curve;
     const int steps = (int) r.getWidth();
+    const float vol = outDb();
     for (int i = 0; i <= steps; ++i)
     {
         const float x = r.getX() + (float) i;
-        const float db = (float) ampsurd::ParametricEq::magnitudeDb(b, freqForX(x), sr);
+        const float db = (float) ampsurd::ParametricEq::magnitudeDb(b, freqForX(x), sr) + vol;
         const float y = juce::jlimit(r.getY(), r.getBottom(), yForGain(db));
         if (i == 0) curve.startNewSubPath(x, y); else curve.lineTo(x, y);
     }
@@ -1205,7 +1238,7 @@ void EqGraph::paint(juce::Graphics& g)
 void EqGraph::refreshIfChanged()
 {
     if (slot < 0) return;
-    std::array<float, 3 * ampsurd::ParametricEq::kNumBands + 2> now {};
+    std::array<float, 3 * ampsurd::ParametricEq::kNumBands + 3> now {};
     const auto b = bands();
     for (int i = 0; i < ampsurd::ParametricEq::kNumBands; ++i)
     {
@@ -1213,6 +1246,7 @@ void EqGraph::refreshIfChanged()
         now[(size_t) (3 * i + 1)] = b[(size_t) i].gainDb;
         now[(size_t) (3 * i + 2)] = b[(size_t) i].q;
     }
+    now[now.size() - 3] = outDb();
     now[now.size() - 2] = paramValue(proc, AmpsurdProcessor::slotParamId(slot, "eqOn"));
     now.back() = (float) proc.getEqBandCount(slot);
     if (bandsBox.getSelectedId() != proc.getEqBandCount(slot)) bandsBox.setSelectedId(proc.getEqBandCount(slot), juce::dontSendNotification);
@@ -1273,7 +1307,7 @@ void EqGraph::mouseDrag(const juce::MouseEvent& e)
     }
     if (auto* gp = bandParam(activeBand, "gain"))
     {
-        float gdb = juce::jlimit(-18.0f, 18.0f, gainForY(y));
+        float gdb = juce::jlimit(-18.0f, 18.0f, gainForY(y) - outDb()); // the curve is drawn with the VOLUME
         if (std::abs(gdb) < 0.25f) gdb = 0.0f; // easy return to flat
         gp->setValueNotifyingHost(gp->convertTo0to1(gdb));
     }
@@ -1599,6 +1633,7 @@ EditPanel::EditPanel(AmpsurdProcessor& p) : proc(p), graph(p), align(p), level(p
             setParamValue(proc, AmpsurdProcessor::bandParamId(slot, b, "freq"), d[(size_t) b].freqHz);
             setParamValue(proc, AmpsurdProcessor::bandParamId(slot, b, "q"), d[(size_t) b].q);
         }
+        setParamValue(proc, AmpsurdProcessor::slotParamId(slot, "eqOut"), 0.0f); // and its VOLUME
     };
     removeButton.onClick = [this] { if (slot >= 0) proc.unloadCapture(slot); };
     removeButton.setTooltip("Remove the capture (and its IR) from this slot");
@@ -2230,6 +2265,7 @@ GlobalEqPanel::GlobalEqPanel(AmpsurdProcessor& p) : proc(p), tuner(p), graph(p),
             setParamValue(proc, AmpsurdProcessor::bandParamId(AmpsurdProcessor::kGlobalEq, b, "freq"), d[(size_t) b].freqHz);
             setParamValue(proc, AmpsurdProcessor::bandParamId(AmpsurdProcessor::kGlobalEq, b, "q"), d[(size_t) b].q);
         }
+        setParamValue(proc, AmpsurdProcessor::slotParamId(AmpsurdProcessor::kGlobalEq, "eqOut"), 0.0f); // and its VOLUME
     };
 }
 
@@ -3736,6 +3772,7 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
         ampsurd::drums::Song none;
         none.tempo = player.getDrums().tempo; // the tempo changes belong to the click too: they stay
         none.gainDb = player.getDrums().gainDb;
+        none.levelDb = player.getDrums().levelDb; // the drums' levels are the kit's setting: they stay
         player.setDrums(none, true);
         setStatus("Drum track deleted (Ctrl+Z brings it back).");
     };
@@ -5196,6 +5233,11 @@ void PlayerPanel::saveAs()
 // =============================================================================================
 // IrPanel
 // =============================================================================================
+double IrPanel::attackMs() const
+{
+    return juce::jlimit(0.0, (double) ampsurd::kIrAttackMaxMs, (double) ampsurd::kIrAttackMaxMs - attackKnob.getValue());
+}
+
 IrPanel::IrPanel(AmpsurdProcessor& p) : proc(p), graph(p), copyButton(p)
 {
     addAndMakeVisible(copyButton);
@@ -5205,11 +5247,28 @@ IrPanel::IrPanel(AmpsurdProcessor& p) : proc(p), graph(p), copyButton(p)
     attackKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     attackKnob.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
     attackKnob.setPopupDisplayEnabled(true, true, nullptr);
-    attackKnob.setDoubleClickReturnValue(true, 0.0);
+    attackKnob.setRange(0.0, (double) ampsurd::kIrAttackMaxMs, 0.1);
+    attackKnob.setValue((double) ampsurd::kIrAttackMaxMs, juce::dontSendNotification);
+    attackKnob.setDoubleClickReturnValue(true, (double) ampsurd::kIrAttackMaxMs);
     attackKnob.setWantsKeyboardFocus(false);
-    attackKnob.setTooltip("IR ATTACK: softens the pick attack of this cabinet without changing its EQ - the highs arrive up to "
-                          "5 ms later than the lows, so a hard pick is spread out instead of hitting at once. 0 = the IR as it is "
-                          "(tight). 1-2 ms subtle, 3-5 ms clearly smoother. Double-click: 0");
+    attackKnob.setTooltip("IR ATTACK: fully right = the full pick attack (0 ms, the IR as it is). Turned left, the attack gets softer "
+                          "without changing the EQ - the highs arrive up to 5 ms later than the lows, so a hard pick is spread out "
+                          "instead of hitting at once. 1-2 ms subtle, 3-5 ms clearly smoother. Double-click: full attack");
+    attackKnob.textFromValueFunction = [](double v) {
+        const double ms = (double) ampsurd::kIrAttackMaxMs - v;
+        return ms < 0.05 ? juce::String("0 ms (full attack)") : juce::String(ms, 1) + " ms softer";
+    };
+    attackKnob.onDragStart = [this] { if (attackAtt) attackAtt->beginGesture(); };
+    attackKnob.onDragEnd = [this] { if (attackAtt) attackAtt->endGesture(); };
+    attackKnob.onValueChange = [this] {
+        if (attackAtt)
+        {
+            const float ms = (float) attackMs();
+            if (attackKnob.isMouseButtonDown()) attackAtt->setValueAsPartOfGesture(ms);
+            else attackAtt->setValueAsCompleteGesture(ms);
+        }
+        repaint();
+    };
     addAndMakeVisible(attackKnob);
     exportButton.onClick = [this] { exportIr(); };
     exportButton.setTooltip("Saves this amp's IR as you hear it - with its ATTACK and, when it is on, its IR EQ - as a WAV into "
@@ -5232,6 +5291,7 @@ IrPanel::IrPanel(AmpsurdProcessor& p) : proc(p), graph(p), copyButton(p)
             setParamValue(proc, AmpsurdProcessor::bandParamId(t, b, "freq"), d[(size_t) b].freqHz);
             setParamValue(proc, AmpsurdProcessor::bandParamId(t, b, "q"), d[(size_t) b].q);
         }
+        setParamValue(proc, AmpsurdProcessor::slotParamId(t, "eqOut"), 0.0f); // and its VOLUME
     };
     loadButton.setTooltip("Load a cabinet impulse response (WAV, AIFF or FLAC) - or drop the file here");
     irOnButton.setTooltip("IR ON / bypass (bypassing the IR also bypasses its EQ)");
@@ -5257,9 +5317,14 @@ void IrPanel::setSlot(int s)
         irOnAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(proc.params, AmpsurdProcessor::slotParamId(s, "irOn"), irOnButton);
         eqOnAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
             proc.params, AmpsurdProcessor::slotParamId(AmpsurdProcessor::irEqTarget(s), "eqOn"), eqOnButton);
-        attackAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(proc.params, AmpsurdProcessor::slotParamId(s, "irAttack"), attackKnob);
-        attackKnob.textFromValueFunction = [](double v) { return v < 0.05 ? juce::String("0 ms (tight)") : juce::String(v, 1) + " ms softer"; };
-        attackKnob.onValueChange = [this] { repaint(); };
+        if (auto* prm = proc.params.getParameter(AmpsurdProcessor::slotParamId(s, "irAttack")))
+        {
+            attackAtt = std::make_unique<juce::ParameterAttachment>(*prm, [this](float ms) {
+                attackKnob.setValue((double) ampsurd::kIrAttackMaxMs - (double) ms, juce::dontSendNotification);
+                repaint();
+            });
+            attackAtt->sendInitialUpdate();
+        }
     }
     shown = {};
     refresh();
@@ -5329,9 +5394,9 @@ void IrPanel::paint(juce::Graphics& g)
         drawLabel(g, "ATTACK", att.removeFromTop(22), has ? text : textFaint, juce::Justification::bottomLeft, 11.0f);
         g.setColour(has ? textDim : textFaint);
         g.setFont(Fonts::get().regular(12.5f));
-        const double v = attackKnob.getValue();
+        const double v = attackMs();
         g.drawText(exportMessage.isNotEmpty() ? exportMessage
-                   : v < 0.05 ? juce::String("0 ms - tight (the IR as it is)") : juce::String(v, 1) + " ms - softer pick attack, same EQ",
+                   : v < 0.05 ? juce::String("0 ms - full attack (the IR as it is)") : juce::String(v, 1) + " ms - softer pick attack, same EQ",
                    att, juce::Justification::topLeft, true);
     }
     left.removeFromBottom(14);

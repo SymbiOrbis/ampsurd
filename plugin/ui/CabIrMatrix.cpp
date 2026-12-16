@@ -36,7 +36,7 @@ juce::File irFolder()
 } // namespace
 
 bool CabIrMatrix::writeIrFile(CabPoint p, double rate, const juce::File& f, juce::String& error, double attackMs,
-                              const std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>* eq)
+                              const std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands>* eq, double eqOutDb)
 {
     auto ir = ampsurd::softenIrAttack(M::make(p, rate), rate, attackMs); // phase only: the same energy
     double e = 0.0;
@@ -45,7 +45,7 @@ bool CabIrMatrix::writeIrFile(CabPoint p, double rate, const juce::File& f, juce
     if (eq != nullptr) // the amp's IR EQ (AUTO LEVEL included), at the set's level
     {
         for (auto& v : ir) v *= g;
-        ir = AmpsurdProcessor::applyEqToIr(std::move(ir), rate, *eq);
+        ir = AmpsurdProcessor::applyEqToIr(std::move(ir), rate, *eq, eqOutDb);
         double pk = 0.0;
         for (double v : ir) pk = std::max(pk, std::abs(v));
         g = pk > 0.999 ? 0.999 / pk : 1.0;
@@ -458,13 +458,14 @@ void CabIrMatrix::saveChosen()
     const double rate = proc.getSampleRateForUi() > 0.0 ? proc.getSampleRateForUi() : 48000.0;
     const double attack = slot >= 0 ? (double) proc.getIrAttackMs(slot) : 0.0; // the IR as it sounds: its ATTACK and IR EQ too
     std::array<ampsurd::EqBand, ampsurd::ParametricEq::kNumBands> eq {};
-    const bool withEq = slot >= 0 && proc.irEqForExport(slot, eq);
+    float eqOut = 0.0f;
+    const bool withEq = slot >= 0 && proc.irEqForExport(slot, eq, &eqOut);
     const auto f = irFolder().getNonexistentChildFile(juce::String(M::fileName(chosen)) + attackSuffix(attack) + (withEq ? " + EQ" : ""),
                                                       ".wav", false);
     setStatus("Saving...");
-    juce::Thread::launch([sp = juce::Component::SafePointer<CabIrMatrix>(this), p = chosen, rate, f, attack, withEq, eq] {
+    juce::Thread::launch([sp = juce::Component::SafePointer<CabIrMatrix>(this), p = chosen, rate, f, attack, withEq, eq, eqOut] {
         juce::String err;
-        const bool ok = writeIrFile(p, rate, f, err, attack, withEq ? &eq : nullptr);
+        const bool ok = writeIrFile(p, rate, f, err, attack, withEq ? &eq : nullptr, (double) eqOut);
         juce::MessageManager::callAsync([sp, ok, err, f] {
             if (sp == nullptr) return;
             sp->setStatus(ok ? "Saved: " + f.getFileName() + "  (Documents / AMPSURD / IRs)" : err);

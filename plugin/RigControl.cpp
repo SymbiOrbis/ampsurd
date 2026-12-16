@@ -195,6 +195,7 @@ void AmpsurdProcessor::copyEq(int target)
     auto norm = [this](const juce::String& id) { auto* p = params.getParameter(id); return p != nullptr ? p->getValue() : 0.0f; };
     eqClip.eqOn = norm(slotParamId(target, "eqOn"));
     eqClip.bands = norm(slotParamId(target, "bands"));
+    eqClip.out = norm(slotParamId(target, "eqOut"));
     for (int b = 0; b < kNumBands; ++b)
     {
         eqClip.freq[(size_t) b] = norm(bandParamId(target, b, "freq"));
@@ -214,6 +215,7 @@ bool AmpsurdProcessor::pasteEq(int target)
         if (auto* p = params.getParameter(id)) { p->beginChangeGesture(); p->setValueNotifyingHost(v); p->endChangeGesture(); }
     };
     set(slotParamId(target, "bands"), eqClip.bands);
+    set(slotParamId(target, "eqOut"), eqClip.out);
     for (int b = 0; b < kNumBands; ++b)
     {
         set(bandParamId(target, b, "freq"), eqClip.freq[(size_t) b]);
@@ -282,6 +284,7 @@ bool AmpsurdProcessor::saveEqPreset(int target, const juce::File& file, juce::St
     xml.setAttribute("version", 1);
     xml.setAttribute("eqOn", value(slotParamId(target, "eqOn")) > 0.5f ? 1 : 0);
     xml.setAttribute("bands", juce::roundToInt(value(slotParamId(target, "bands"))));
+    xml.setAttribute("volume", value(slotParamId(target, "eqOut"))); // VOLUME (older presets: 0 dB)
     for (int b = 0; b < kNumBands; ++b)
     {
         auto* e = xml.createNewChildElement("BAND");
@@ -309,6 +312,7 @@ bool AmpsurdProcessor::applyEqPreset(int target, const juce::XmlElement& xml)
         }
     };
     set(slotParamId(target, "bands"), xml.getIntAttribute("bands", kNumBands));
+    set(slotParamId(target, "eqOut"), xml.getDoubleAttribute("volume", 0.0));
     int b = 0;
     for (auto* e : xml.getChildWithTagNameIterator("BAND"))
     {

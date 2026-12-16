@@ -6,6 +6,28 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-16 — Drum levels, EQ VOLUME, ATTACK knob direction; release 0.9.45 - Claude (Opus 5.5)
+
+- Owner: "a volume knob to each drum" -> drums::Song.levelDb (8 values, saved as "levels", older songs 0 dB),
+  Sequencer::hit(..., level), the audition plays at the level; DrumEditor: a rotary knob right of each name (name
+  column 136 px), -30 ... +6 dB, one undo step per drag, the changed dB under the name. The drum track's X keeps the
+  levels (like VOL). Tests: recorder_test DRUM LEVELS (-6 dB = -6.00 dB, saved), ui_snapshot DRUM LEVELS (19m shot).
+- Owner asked whether AMPSURD has two intensities: answered (three: SOFT 45 %, NORMAL 75 %, ACCENT 100 %, today one
+  sample scaled) and offered soft / hard samples from the pack for SOFT / ACCENT - waiting for the files / his OK.
+- Owner: "add to every parametric EQ on the right side a volume fader with which the whole EQ curve can be raised or
+  lowered" -> ParametricEq::setOutputGainDb (after AUTO LEVEL, smoothed, -12 ... +12 dB; 0 dB + flat still
+  bit-identical); parameter <eq>_eqOut for all 11 EQs (amp, IR, Global; Engine eqOutDb / irEqOutDb / globalEqOutDb,
+  0 when the EQ is off); EqGraph: a vertical fader (VOL) right of the plot, the curve and its points drawn with it;
+  EQ presets ("volume", older files 0 dB), COPY / PASTE, FLAT, EXPORT IR / SAVE IR (applyEqToIr outDb); Theme draws
+  vertical sliders. Tests: engine_test EQ VOLUME (+6.000 dB, -6.000 dB flat, back to 0 = bit-identical), ui_snapshot
+  EQ VOLUME (preset, paste, old preset, fader).
+- Owner: the ATTACK knob reversed - right = 0 ms (full attack, the default), left = softest. IrPanel: knob value =
+  5 - ms via juce::ParameterAttachment (the parameter is unchanged, old presets / tones keep their sound). ui_snapshot
+  IR ATTACK checks the direction.
+- Release 0.9.45 (owner: "please implement everything and publish"): the CC0 drum samples + the above.
+- Tested on Linux: engine_test, recorder_test, ir_test ALL PASS; ui_snapshot 60 PASS, 2 FAIL (AMPSURD AMP, ENHANCE -
+  the same with and without these changes, capture-dependent). Not tried by a person; Windows / Mac via CI.
+
 ## 2026-12-16 — DRUMS: the owner's CC0 samples - Claude (Opus 5.5)
 
 - Owner sent 8 "Big Rusty" one-shots (medium, 48 kHz / 24-bit stereo, CC0): "please use these". Stored losslessly as

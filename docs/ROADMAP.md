@@ -92,6 +92,13 @@ IMPORT MIDI takes a MIDI file's tempo and time signatures. Later: MIDI drum note
 ## 3k15b. Bar length by dragging a song box's right edge (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 One bar 2-8 beats (a tempo change at it + one back after it). Later maybe: extra beats repeat the groove's start.
 
+## 3k17. EQ VOLUME (owner 2026-12-16) — IMPLEMENTED 2026-12-16, released in 0.9.45
+A fader at the right of every EQ (amp, IR, Global): the whole curve up / down, -12 ... +12 dB after AUTO LEVEL.
+
+## 3k14c. Drum velocity samples (owner 2026-12-16) — PROPOSED, waiting
+SOFT / NORMAL / ACCENT today = one sample at 45 / 75 / 100 %. Proposed: the pack's soft / medium / hard samples for
+them (the owner can get them).
+
 ## 3k16. IR ATTACK knob + EXPORT IR (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 Phase-only softening of the pick attack (0-5 ms, EQ kept) per amp in the IR editor; EXPORT IR writes the IR as heard.
 Later maybe: ATTACK on the whole-set export, a shape control (which frequencies are delayed).
@@ -103,7 +110,7 @@ LENGTH number, INSERT / DUPLICATE.
 ## 3k14. DRUMS track (owner 2026-12-14) — IMPLEMENTED 2026-12-14, released in 0.9.43
 A drum track with a step grid (kick, snare, hi-hats, toms, crash, ride; 16 steps a bar, soft / accent), patterns of
 1-4 bars placed bar by bar, tempo / beats shared with the metronome, sounds synthesised by AMPSURD (since 2026-12-16:
-the owner's CC0 "Big Rusty" samples, not released yet), IN SAVED FILES like the click, saved with the project, 12 factory grooves. Later: own WAV samples per drum, MIDI
+the owner's CC0 "Big Rusty" samples + a level knob per drum, released in 0.9.45), IN SAVED FILES like the click, saved with the project, 12 factory grooves. Later: own WAV samples per drum, MIDI
 export / e-drum input, triplet grids.
 
 ## 3k13. CLICK track (owner 2026-12-14) — IMPLEMENTED, released in 0.9.42

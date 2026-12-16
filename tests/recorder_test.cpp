@@ -989,6 +989,24 @@ int main()
             check(midiOk, "IMPORT MIDI: tempo + time signatures read (" + gotTxt.trim() + ") - " + rep);
         }
 
+        // DRUM LEVELS (owner 2026-12-16): a drum at -6 dB plays at half the amplitude, the others unchanged; saved
+        {
+            dr::Song lv;
+            lv.gainDb = 0.0f;
+            lv.patterns[0].hits[dr::kick][0] = dr::normal;
+            lv.bars = { 0 };
+            const auto a = renderSong(lv, 512, (int) sr);
+            lv.levelDb[dr::kick] = -6.0f;
+            const auto b = renderSong(lv, 512, (int) sr);
+            double pa = 0.0, pb = 0.0;
+            for (size_t i = 0; i < a.size(); ++i) { pa = std::max(pa, std::abs(a[i])); pb = std::max(pb, std::abs(b[i])); }
+            const double ratioDb = juce::Decibels::gainToDecibels(pb / pa);
+            const auto lvBack = dr::fromTree(dr::toTree(lv));
+            const auto old = dr::fromTree(dr::toTree(dr::Song {})); // older files: all levels 0 dB
+            const bool ok = std::abs(ratioDb + 6.0) < 0.01 && lvBack == lv && juce::exactlyEqual(old.levelDb[dr::snare], 0.0f);
+            check(ok, "DRUM LEVELS: KICK at -6 dB plays " + juce::String(ratioDb, 2) + " dB, saved and read back; older songs at 0 dB");
+        }
+
         // saving: toTree / fromTree, factory grooves
         const auto back = dr::fromTree(dr::toTree(two));
         bool groovesOk = dr::factoryGrooves().size() >= 10;

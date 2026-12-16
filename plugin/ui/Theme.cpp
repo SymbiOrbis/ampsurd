@@ -222,6 +222,19 @@ void LookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h
         g.setColour(text.withAlpha(alpha));
         g.fillRoundedRectangle(pos - 3.0f, cy - 7.0f, 6.0f, 14.0f, 1.5f);
     }
+    else if (style == juce::Slider::LinearVertical) // e.g. an EQ's VOLUME: the same look, standing
+    {
+        const float cx = (float) x + (float) w * 0.5f;
+        g.setColour(lineStrong.withAlpha(alpha));
+        g.fillRect(cx - 0.5f, (float) y, 1.0f, (float) h);
+        const double zero = s.getMinimum() < 0.0 && s.getMaximum() > 0.0 ? 0.0 : s.getMinimum();
+        const float zy = (float) s.getPositionOfValue(zero);
+        g.setColour(textDim.withAlpha(alpha));
+        g.fillRect(cx - 1.0f, juce::jmin(zy, pos), 2.0f, std::abs(pos - zy));
+        g.fillRect(cx - 5.0f, zy - 0.5f, 10.0f, 1.0f); // the 0 dB mark
+        g.setColour(text.withAlpha(alpha));
+        g.fillRoundedRectangle(cx - 8.0f, pos - 3.0f, 16.0f, 6.0f, 1.5f);
+    }
     else
     {
         LookAndFeel_V4::drawLinearSlider(g, x, y, w, h, pos, 0, 0, style, s);
@@ -237,7 +250,7 @@ juce::Slider::SliderLayout LookAndFeel::getSliderLayout(juce::Slider& s)
         l.textBoxBounds = r.removeFromRight(s.getTextBoxWidth());
         r.removeFromRight(8);
     }
-    l.sliderBounds = r.reduced(4, 0);
+    l.sliderBounds = s.getSliderStyle() == juce::Slider::LinearVertical ? r.reduced(0, 4) : r.reduced(4, 0);
     return l;
 }
 

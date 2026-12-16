@@ -21,9 +21,19 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+(nothing yet)
+
+## AMPSURD 0.9.45 (beta)
+
 - DRUMS: real recorded drums instead of the synthesised ones - the "Big Rusty" one-shots (CC0 public domain,
   stereo): kick, snare, hi-hat, open hat, two toms, crash, ride bell. Resampled to 44.1 / 48 / 96 kHz as needed;
   the patterns, grooves and saved files stay the same.
+- DRUMS: a level knob for every drum (next to its name in the drum editor, -30 ... +6 dB, double-click = 0 dB), saved
+  with the song; VOL still sets all drums together.
+- Every EQ (amp EQ, IR EQ, Global EQ) has a VOLUME fader on the right: it raises or lowers the whole curve (-12 ... +12
+  dB, after AUTO LEVEL). It is part of EQ presets, COPY / PASTE, tones and presets; FLAT resets it; EXPORT IR includes it.
+- IR ATTACK: the knob now turns the other way - fully right = the full attack (0 ms, the IR as it is, the default),
+  turned left = softer (up to 5 ms).
 
 ## AMPSURD 0.9.44 (beta)
 
