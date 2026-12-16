@@ -79,14 +79,16 @@ else()
 endif()
 
 # Embedded assets: fonts (Inter, SIL OFL), the footer logos (assets/logos/logo_1..3.svg|png) and the
-# background dragon (assets/dragon, made by tools/dragon/make_dragon.py), factory EQ presets (assets/eq).
+# background dragon (assets/dragon, made by tools/dragon/make_dragon.py), factory EQ presets (assets/eq),
+# the drum samples (assets/drums, CC0).
 file(GLOB AMPSURD_ASSETS CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/*.ttf"
   "${CMAKE_CURRENT_SOURCE_DIR}/assets/brand/*.svg"
   "${CMAKE_CURRENT_SOURCE_DIR}/assets/logos/*.svg"
   "${CMAKE_CURRENT_SOURCE_DIR}/assets/logos/*.png"
   "${CMAKE_CURRENT_SOURCE_DIR}/assets/dragon/*.png"
-  "${CMAKE_CURRENT_SOURCE_DIR}/assets/eq/*.ampsurdeq") # factory EQ presets (the owner's curves)
+  "${CMAKE_CURRENT_SOURCE_DIR}/assets/eq/*.ampsurdeq"  # factory EQ presets (the owner's curves)
+  "${CMAKE_CURRENT_SOURCE_DIR}/assets/drums/*.flac")   # DRUMS: the "Big Rusty" one-shots, CC0 (assets/drums/README.md)
 juce_add_binary_data(AmpsurdAssets SOURCES ${AMPSURD_ASSETS})
 
 target_compile_definitions(Ampsurd PUBLIC

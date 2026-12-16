@@ -1,5 +1,8 @@
 #include "Drums.h"
 
+#include "BinaryData.h"
+#include <juce_audio_formats/juce_audio_formats.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -441,7 +444,7 @@ void finish(std::vector<float>& v, float level, double sr)
 }
 } // namespace
 
-std::shared_ptr<const Kit> Kit::make(double sr)
+std::shared_ptr<Kit> Kit::makeSynth(double sr)
 {
     auto kit = std::make_shared<Kit>();
     kit->rate = sr;
@@ -551,7 +554,144 @@ std::shared_ptr<const Kit> Kit::make(double sr)
         }
         finish(v, 0.4f, sr);
     }
+    kit->soundsR = kit->sounds; // mono: the same in both channels
     return kit;
+}
+
+// ---------------------------------------------------------------------------------------------
+// the samples (owner 2026-12-16): "Big Rusty" drum one-shots, CC0 public domain (plugin/assets/drums/README.md)
+// ---------------------------------------------------------------------------------------------
+namespace
+{
+struct Decoded { double rate = 0.0; std::vector<float> l, r; };
+
+// the samples decoded once (48 kHz stereo); empty when one cannot be read
+const std::array<Decoded, kNumInstruments>& decodedSamples()
+{
+    static const std::array<Decoded, kNumInstruments> all = [] {
+        std::array<Decoded, kNumInstruments> d {};
+        static const char* names[] = { "drum_kick.flac", "drum_snare_edge.flac", "drum_closed_hat.flac", "drum_open_hat.flac",
+                                       "drum_tom_15.flac", "drum_floor_tom_22.flac", "drum_crash.flac", "drum_ride_bell.flac" };
+        juce::FlacAudioFormat flac;
+        for (int i = 0; i < kNumInstruments; ++i)
+        {
+            const char* data = nullptr;
+            int size = 0;
+            for (int k = 0; k < BinaryData::namedResourceListSize && data == nullptr; ++k)
+                if (juce::String(BinaryData::originalFilenames[k]) == names[i]) data = BinaryData::getNamedResource(BinaryData::namedResourceList[k], size);
+            if (data == nullptr || size <= 0) return std::array<Decoded, kNumInstruments> {};
+            std::unique_ptr<juce::AudioFormatReader> rd(flac.createReaderFor(new juce::MemoryInputStream(data, (size_t) size, false), true));
+            if (rd == nullptr || rd->lengthInSamples <= 0 || rd->lengthInSamples > 48000 * 30) return std::array<Decoded, kNumInstruments> {};
+            const int n = (int) rd->lengthInSamples;
+            juce::AudioBuffer<float> b(2, n);
+            if (!rd->read(&b, 0, n, 0, true, rd->numChannels > 1)) return std::array<Decoded, kNumInstruments> {};
+            if (rd->numChannels < 2) b.copyFrom(1, 0, b, 0, 0, n);
+            d[(size_t) i].rate = rd->sampleRate;
+            d[(size_t) i].l.assign(b.getReadPointer(0), b.getReadPointer(0) + n);
+            d[(size_t) i].r.assign(b.getReadPointer(1), b.getReadPointer(1) + n);
+        }
+        return d;
+    }();
+    return all;
+}
+
+// windowed-sinc resampling (offline, once per rate): low-passed below the lower of the two Nyquist frequencies
+std::vector<float> resample(const std::vector<float>& x, double from, double to)
+{
+    if (juce::exactlyEqual(from, to) || x.empty() || from <= 0.0 || to <= 0.0) return x;
+    const double ratio = to / from;
+    const double fc = 0.5 * 0.95 * std::min(1.0, ratio); // cut-off in cycles per input sample (95 % of the lower Nyquist)
+    const int taps = (int) std::ceil(32.0 * std::max(1.0, 1.0 / ratio)); // each side
+    const int width = 2 * taps;
+    // the kernel for 1024 fractional positions (+1), each row normalised (DC gain 1); between rows: linear
+    constexpr int phases = 1024;
+    const double pi = juce::MathConstants<double>::pi;
+    std::vector<float> table((size_t) (phases + 1) * (size_t) width);
+    for (int ph = 0; ph <= phases; ++ph)
+    {
+        const double frac = (double) ph / phases;
+        float* row = table.data() + (size_t) ph * (size_t) width;
+        double sum = 0.0;
+        for (int m = 0; m < width; ++m)
+        {
+            const double d = frac + (double) (taps - 1 - m); // t - k, k = c - taps + 1 + m
+            const double a = d / (double) taps;
+            double h = 0.0;
+            if (std::abs(a) < 1.0)
+            {
+                const double w = 0.42 + 0.5 * std::cos(pi * a) + 0.08 * std::cos(2.0 * pi * a); // Blackman window
+                const double u = 2.0 * fc * d;
+                h = (std::abs(u) < 1e-12 ? 1.0 : std::sin(pi * u) / (pi * u)) * w;
+            }
+            row[m] = (float) h;
+            sum += h;
+        }
+        for (int m = 0; m < width; ++m) row[m] = (float) (row[m] / sum);
+    }
+    const size_t outLen = (size_t) std::floor((double) x.size() * ratio);
+    std::vector<float> y(outLen, 0.0f);
+    const int len = (int) x.size();
+    for (size_t j = 0; j < outLen; ++j)
+    {
+        const double t = (double) j / ratio; // position in the input
+        const int c = (int) std::floor(t);
+        const double p = (t - (double) c) * phases;
+        const int p0 = std::min(phases - 1, (int) p);
+        const float f = (float) (p - (double) p0);
+        const float* r0 = table.data() + (size_t) p0 * (size_t) width;
+        const float* r1 = r0 + width;
+        const int k0 = c - taps + 1;
+        const int mFrom = std::max(0, -k0), mTo = std::min(width, len - k0);
+        float acc = 0.0f;
+        for (int m = mFrom; m < mTo; ++m) acc += (r0[m] + f * (r1[m] - r0[m])) * x[(size_t) (k0 + m)];
+        y[j] = acc;
+    }
+    return y;
+}
+} // namespace
+
+std::shared_ptr<Kit> Kit::makeSampled(double sr)
+{
+    const auto& d = decodedSamples();
+    for (const auto& s : d)
+        if (s.l.empty()) return nullptr;
+    auto kit = std::make_shared<Kit>();
+    kit->rate = sr;
+    kit->sampled = true;
+    // one gain for the whole kit (the pack's own balance between the drums is kept): the kick's peak at 0.95 (as the
+    // synthesised kick), so the drum track stays as loud as before
+    float kickPk = 0.0f;
+    for (size_t i = 0; i < d[kick].l.size(); ++i) kickPk = std::max(kickPk, std::max(std::abs(d[kick].l[i]), std::abs(d[kick].r[i])));
+    const float g = kickPk > 0.0f ? 0.95f / kickPk : 1.0f;
+    for (int i = 0; i < kNumInstruments; ++i)
+    {
+        auto& l = kit->sounds[(size_t) i];
+        auto& r = kit->soundsR[(size_t) i];
+        l = resample(d[(size_t) i].l, d[(size_t) i].rate, sr);
+        r = resample(d[(size_t) i].r, d[(size_t) i].rate, sr);
+        const size_t n = std::min(l.size(), r.size());
+        l.resize(n);
+        r.resize(n);
+        float pk = 0.0f;
+        for (size_t k = 0; k < n; ++k) { l[k] *= g; r[k] *= g; pk = std::max(pk, std::max(std::abs(l[k]), std::abs(r[k]))); }
+        if (pk > 0.98f) // never above full scale (a cymbal louder than the kick)
+            for (size_t k = 0; k < n; ++k) { l[k] *= 0.98f / pk; r[k] *= 0.98f / pk; }
+        const int fade = std::min((int) n, (int) (0.01 * sr)); // the end: no click
+        for (int k = 0; k < fade; ++k)
+        {
+            const float f = (float) k / (float) fade;
+            l[n - 1 - (size_t) k] *= f;
+            r[n - 1 - (size_t) k] *= f;
+        }
+    }
+    return kit;
+}
+
+std::shared_ptr<const Kit> Kit::make(double sr, bool synthesised)
+{
+    if (!synthesised)
+        if (auto k = makeSampled(sr)) return k;
+    return makeSynth(sr);
 }
 
 std::pair<float, float> Kit::panGains(int inst)
@@ -603,14 +743,14 @@ void Sequencer::play(const Kit& kit, double gain, double* L, double* R, int n) n
     {
         if (v.instrument < 0) continue;
         const auto& s = kit.sound(v.instrument);
+        const auto& sR = kit.soundR(v.instrument);
         const auto [pl, pr] = Kit::panGains(v.instrument);
         const double gl = gain * v.gain * pl, gr = gain * v.gain * pr;
         for (int i = v.startIn; i < n; ++i)
         {
             if (v.pos >= (juce::int64) s.size() || v.fade <= 0.0f) { v.instrument = -1; break; }
-            const double x = (double) s[(size_t) v.pos] * v.fade;
-            L[i] += gl * x;
-            R[i] += gr * x;
+            L[i] += gl * (double) s[(size_t) v.pos] * v.fade;
+            R[i] += gr * (double) sR[(size_t) v.pos] * v.fade;
             ++v.pos;
             if (v.fadeStep > 0.0f && i >= v.fadeFrom) v.fade -= v.fadeStep;
         }

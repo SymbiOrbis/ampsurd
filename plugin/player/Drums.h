@@ -6,7 +6,8 @@
 // The SONG is a list of bars: each bar plays a pattern (or nothing); consecutive bars of the same pattern play its
 // bars one after another (a 2-bar pattern over 4 song bars = 1 2 1 2). Tempo and beats per bar = the metronome row,
 // then the song's tempo / meter changes (TempoMap).
-// The sounds are made by AMPSURD itself (Kit: synthesised once per sample rate, no samples, no licences).
+// The sounds (owner 2026-12-16): the "Big Rusty" drum samples (CC0 public domain, plugin/assets/drums, stereo, 48 kHz),
+// resampled once per sample rate; if they cannot be read, AMPSURD's own synthesised kit (no licences) instead.
 // Platform-independent (tested on Linux).
 
 #include <array>
@@ -144,18 +145,24 @@ int barBeatsRange(const Grid& barGrid, int& minBeats); // max clicks a bar can h
 struct Groove { juce::String name; Pattern pattern; };
 const std::vector<Groove>& factoryGrooves();
 
-// the drum sounds, made once per sample rate (mono, normalised); immutable after make()
+// the drum sounds, made once per sample rate (stereo); immutable after make()
 class Kit
 {
 public:
-    static std::shared_ptr<const Kit> make(double sampleRate);
-    const std::vector<float>& sound(int instrument) const { return sounds[(size_t) instrument]; }
+    // the CC0 samples at this rate; the synthesised kit when they cannot be read (or synthesised = true)
+    static std::shared_ptr<const Kit> make(double sampleRate, bool synthesised = false);
+    const std::vector<float>& sound(int instrument) const { return sounds[(size_t) instrument]; }   // left
+    const std::vector<float>& soundR(int instrument) const { return soundsR[(size_t) instrument]; } // right (same length)
     double getSampleRate() const { return rate; }
+    bool isSampled() const { return sampled; }
     // placement in the stereo picture (drummer's view, gentle): left / right gains
     static std::pair<float, float> panGains(int instrument);
 private:
     double rate = 48000.0;
-    std::array<std::vector<float>, kNumInstruments> sounds;
+    bool sampled = false;
+    std::array<std::vector<float>, kNumInstruments> sounds, soundsR;
+    static std::shared_ptr<Kit> makeSynth(double sampleRate);
+    static std::shared_ptr<Kit> makeSampled(double sampleRate);
 };
 
 // plays a Song on a timeline: hits are started at their step's exact sample, voices ring out (a closed hi-hat chokes

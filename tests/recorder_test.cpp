@@ -777,7 +777,25 @@ int main()
             kitOk = kitOk && finite && pk > 0.2f && pk <= 1.0f && !v.empty() && std::abs(v.back()) < 1e-4f;
             kitInfo << dr::instrumentName(i) << " " << juce::String(pk, 2) << " ";
         }
-        check(kitOk, "DRUMS: all 8 drums made by AMPSURD sound, finite, ending in silence (peaks " + kitInfo.trim() + ")");
+        check(kitOk, "DRUMS: all 8 drums sound, finite, ending in silence (peaks " + kitInfo.trim() + ")");
+        // the CC0 samples (owner 2026-12-16): used, stereo, the right length at every rate; the synthesised kit too
+        {
+            bool ok = kit->isSampled();
+            juce::String info;
+            for (double rate : { 44100.0, 48000.0, 96000.0 })
+            {
+                const auto k = dr::Kit::make(rate);
+                const double secs = (double) k->sound(dr::crash).size() / rate;
+                ok = ok && k->isSampled() && k->sound(dr::crash).size() == k->soundR(dr::crash).size() && std::abs(secs - 10.01) < 0.02;
+                float diff = 0.0f; // the cymbal is really stereo
+                for (size_t i = 0; i < k->sound(dr::crash).size(); i += 7) diff = std::max(diff, std::abs(k->sound(dr::crash)[i] - k->soundR(dr::crash)[i]));
+                ok = ok && diff > 0.05f;
+                info << juce::String(rate / 1000.0, 1) << " kHz crash " << juce::String(secs, 2) << " s; ";
+            }
+            const auto synth = dr::Kit::make(sr, true);
+            ok = ok && !synth->isSampled() && !synth->sound(dr::kick).empty();
+            check(ok, "DRUMS: the CC0 samples are used (stereo, resampled: " + info.trim() + "), the synthesised kit stays as a fallback");
+        }
 
         // AMPSURD_DRUM_DEMO=<file.wav>: every factory groove, 2 bars each at 110 BPM (to listen to the kit)
         if (const auto demo = juce::SystemStats::getEnvironmentVariable("AMPSURD_DRUM_DEMO", {}); demo.isNotEmpty())

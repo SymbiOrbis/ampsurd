@@ -9,6 +9,7 @@
 | Eigen | bc3b398 | MPL-2.0 | Linear algebra (used by NAM Core) |
 | nlohmann/json (vendored in NAM Core) | — | MIT | `.nam` parsing |
 | Inter typeface | 4.x (Google Fonts build, subset) | SIL OFL 1.1 (`plugin/assets/fonts/Inter-OFL.txt`) | UI font, embedded |
+| "Big Rusty" drum one-shots (8 files) | medium velocity | CC0 1.0 public domain (`plugin/assets/drums/README.md`) | DRUMS track sounds, embedded |
 
 AMPSURD's own source code is licensed under the GNU AGPLv3 (`LICENSE.md`). The AMPSURD name,
 the band/label logos in the footer and any capture packs are **not** covered by that licence.

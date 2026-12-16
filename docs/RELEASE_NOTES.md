@@ -21,7 +21,9 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- DRUMS: real recorded drums instead of the synthesised ones - the "Big Rusty" one-shots (CC0 public domain,
+  stereo): kick, snare, hi-hat, open hat, two toms, crash, ride bell. Resampled to 44.1 / 48 / 96 kHz as needed;
+  the patterns, grooves and saved files stay the same.
 
 ## AMPSURD 0.9.44 (beta)
 

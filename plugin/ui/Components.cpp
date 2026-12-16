@@ -6733,7 +6733,7 @@ void HeaderBar::showSettings()
                 juce::String("Five NAM captures, blended into one guitar sound.\n\n"
                 "Free software under the GNU AGPLv3.\n"
                 "Uses NeuralAmpModelerCore (MIT), JUCE (AGPLv3), the VST3 SDK (MIT), Eigen (MPL-2.0) "
-                "and the Inter typeface (SIL OFL 1.1).\n\n"
+                "the Inter typeface (SIL OFL 1.1) and the \"Big Rusty\" drum samples (CC0 public domain).\n\n"
                 "Level match: every capture is measured by AMPSURD and played at the same perceived loudness.\n"
                 "Calibrate input: captures that store their recording input level (dBu) are driven exactly as "
                 "recorded - set your interface's input level (the dBu that gives 0 dBFS) once.\n"

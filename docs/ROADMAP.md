@@ -102,8 +102,8 @@ LENGTH number, INSERT / DUPLICATE.
 
 ## 3k14. DRUMS track (owner 2026-12-14) — IMPLEMENTED 2026-12-14, released in 0.9.43
 A drum track with a step grid (kick, snare, hi-hats, toms, crash, ride; 16 steps a bar, soft / accent), patterns of
-1-4 bars placed bar by bar, tempo / beats shared with the metronome, sounds synthesised by AMPSURD (own WAV samples
-later), IN SAVED FILES like the click, saved with the project, 12 factory grooves. Later: own WAV samples per drum, MIDI
+1-4 bars placed bar by bar, tempo / beats shared with the metronome, sounds synthesised by AMPSURD (since 2026-12-16:
+the owner's CC0 "Big Rusty" samples, not released yet), IN SAVED FILES like the click, saved with the project, 12 factory grooves. Later: own WAV samples per drum, MIDI
 export / e-drum input, triplet grids.
 
 ## 3k13. CLICK track (owner 2026-12-14) — IMPLEMENTED, released in 0.9.42

@@ -6,6 +6,21 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-16 — DRUMS: the owner's CC0 samples - Claude (Opus 5.5)
+
+- Owner sent 8 "Big Rusty" one-shots (medium, 48 kHz / 24-bit stereo, CC0): "please use these". Stored losslessly as
+  FLAC in plugin/assets/drums (bit-identical to the WAVs, 4.5 MB instead of 8.3 MB), embedded with the other assets;
+  README there + THIRD_PARTY.md row.
+- Drums.h/.cpp: Kit is stereo (sound / soundR); Kit::make loads the samples (decoded once), resamples them once per rate
+  (windowed sinc, Blackman, 64+ taps, 1024-phase table; vs soxr: -81 dB RMS difference at 44.1 kHz), one gain for the
+  kit (kick peak 0.95, as the synthesised kick; no drum above 0.98), 10 ms fade at the end. The pack's balance between
+  the drums is kept; the gentle pan positions still apply. The synthesised kit stays as the fallback (make(sr, true)).
+- Mapping: KICK = Kick, SNARE = Snare Edge, HI-HAT = Closed Hat, OPEN HAT = Open Hat, TOM HIGH = Tom 15, TOM LOW =
+  Floor Tom 22, CRASH = Crash, RIDE = Ride Bell.
+- Tested: recorder_test ALL PASS (new check: samples used at 44.1 / 48 / 96 kHz, crash 10.01 s, real stereo; grid,
+  swing, tempo changes, saved mixes unchanged). A demo of all 12 grooves rendered and sent to the owner. Not heard by
+  the owner in AMPSURD yet; not built on Windows / Mac yet (CI).
+
 ## 2026-12-15 — Release 0.9.44 - Claude (Opus 5.5)
 
 - Owner: "yes please" to publishing. 0.9.44 = tempo / meter changes + IMPORT MIDI, SONG panel, bar length by dragging,
