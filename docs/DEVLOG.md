@@ -6,6 +6,10 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-18 — Release 0.9.46 - Claude (Opus 5.5)
+
+- Owner: "please publish it". 0.9.46 = 0.9.45 + the red EDIT / IR button.
+
 ## 2026-12-18 — EDIT / IR button red while open - Claude (Opus 5.5)
 
 - Owner (screenshot of slot 5 with a white EDIT): "please color the currently edited item in the slot red instead of
