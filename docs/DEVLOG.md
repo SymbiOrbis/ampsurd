@@ -6,6 +6,12 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-18 — EDIT / IR button red while open - Claude (Opus 5.5)
+
+- Owner (screenshot of slot 5 with a white EDIT): "please color the currently edited item in the slot red instead of
+  white, as is the case with the close button". SlotComponent: EDIT and IR use the theme's "redWhenOn" (as MUTE), so
+  the open one is red with white text. ui_snapshot 60 PASS (2 known capture-dependent FAILs), 03 shot checked.
+
 ## 2026-12-16 — Drum levels, EQ VOLUME, ATTACK knob direction; release 0.9.45 - Claude (Opus 5.5)
 
 - Owner: "a volume knob to each drum" -> drums::Song.levelDb (8 values, saved as "levels", older songs 0 dB),

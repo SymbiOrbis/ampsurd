@@ -355,6 +355,9 @@ SlotComponent::SlotComponent(AmpsurdProcessor& p, int s) : proc(p), slot(s), fad
     }
     for (auto* b : { &loadButton, &editButton, &irButton, &soloButton, &muteButton, &removeButton })
         addAndMakeVisible(*b);
+    // the part being edited (EDIT or IR open) is red like CLOSE, not white (owner 2026-12-18)
+    editButton.getProperties().set("redWhenOn", true);
+    irButton.getProperties().set("redWhenOn", true);
     irButton.onClick = [this] { if (onIrClicked) onIrClicked(slot); };
     irButton.setTooltip("Cabinet IR for this amp: load, bypass, IR EQ");
     removeButton.setTooltip("Remove the capture (and its IR) from this slot - click twice");

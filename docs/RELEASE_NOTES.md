@@ -21,7 +21,7 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- The amp slot's EDIT or IR button is red while that part is open (like CLOSE), instead of white.
 
 ## AMPSURD 0.9.45 (beta)
 
