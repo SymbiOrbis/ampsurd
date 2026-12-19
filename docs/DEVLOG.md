@@ -6,6 +6,10 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-19 — Release 0.9.47 - Claude (Opus 5.5)
+
+- Owner: "ok, pls publish". 0.9.47 = 0.9.46 + the screen-shape fix in videos.
+
 ## 2026-12-19 — Screen in videos: no squash, no lost lines - Claude (Opus 5.5)
 
 - Owner (0.9.45 video in VLC, SWAP, screenshot): "the video is squashed a bit", "the EQ curve is not fluent and part

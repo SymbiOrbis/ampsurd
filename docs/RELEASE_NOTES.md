@@ -21,6 +21,10 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+(nothing yet)
+
+## AMPSURD 0.9.47 (beta)
+
 - Videos with the screen: the screen is no longer slightly squashed, and thin lines and letters are no longer partly
   lost. It is recorded in its own shape (a 1080p screen 1:1), and with SWAP it is drawn 1:1 into the saved video.
 
