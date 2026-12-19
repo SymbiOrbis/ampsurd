@@ -61,10 +61,12 @@ struct ScreenCapture::Impl
     {
         // below the audio (owner 2026-11-13: pops in video takes): a late screen picture is invisible, a late audio block a pop
         queue = dispatch_queue_create("AMPSURD screen", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
-        const auto rs = ampsurd::screen::recordSize(d.w > 0 ? d.w : 1920, d.h > 0 ? d.h : 1080);
+        const int dw = d.w > 0 ? d.w : 1920, dh = d.h > 0 ? d.h : 1080;
+        const auto rs = ampsurd::screen::recordSize(dw, dh);
         recW = rs.x;
         recH = rs.y;
-        frame.resize((size_t) recW * (size_t) recH * 4);
+        content = ampsurd::screen::recordContent(dw, dh); // the screen keeps its shape (black edges up to 16-multiples)
+        frame.assign((size_t) recW * (size_t) recH * 4, 0);
     }
     ~Impl() { dispatch_release(queue); }
 
@@ -77,6 +79,7 @@ struct ScreenCapture::Impl
     // on `queue` only
     std::vector<uint8_t> frame;
     int recW = 0, recH = 0;
+    juce::Rectangle<int> content; // where the screen is in `frame`
     bool haveFrame = false;
     double lastShown = 0.0;
     AVAssetWriter* writer = nil;
@@ -94,7 +97,9 @@ struct ScreenCapture::Impl
         const int pitch = (int) CVPixelBufferGetBytesPerRow(pb);
         if (src != nullptr && w > 0 && h > 0)
         {
-            ampsurd::screen::scalePlane(src, w, h, pitch, frame.data(), recW, recH, recW * 4, 4); // same size: a copy
+            // the screen into its place (the stream delivers it at that size: a copy)
+            ampsurd::screen::scalePlane(src, w, h, pitch, frame.data() + ((size_t) content.getY() * (size_t) recW + (size_t) content.getX()) * 4,
+                                        content.getWidth(), content.getHeight(), recW * 4, 4);
             haveFrame = true;
         }
         CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
@@ -272,8 +277,8 @@ juce::String ScreenCapture::open(int index)
             SCContentFilter* filter = makeFilter(im->display.id, im->excluded, err);
             if (filter == nil) return err;
             SCStreamConfiguration* cfg = [[[SCStreamConfiguration alloc] init] autorelease];
-            cfg.width = (size_t) im->recW;
-            cfg.height = (size_t) im->recH;
+            cfg.width = (size_t) im->content.getWidth(); // the screen's own shape; the frame adds the edges
+            cfg.height = (size_t) im->content.getHeight();
             cfg.minimumFrameInterval = CMTimeMake(1, ampsurd::screen::kFramesPerSecond);
             cfg.pixelFormat = kCVPixelFormatType_32BGRA;
             cfg.showsCursor = YES;

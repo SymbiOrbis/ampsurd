@@ -106,6 +106,10 @@ void drawPointer(uint8_t* bgra, int w, int h, int pitch, int x, int y, float sca
 // light (owner 2026-11-13: pops in video takes with several amps): the slow GDI way records at most 1280 x 720 and
 // kLightFramesPerSecond pictures a second - it copies every picture with the processor, which the amps need
 juce::Point<int> recordSize(int screenW, int screenH, bool light = false);
+// where the screen picture sits in that frame (owner 2026-12-19: squashed videos): scaled by the same amount in both
+// directions, centred; the frame is the picture rounded UP to multiples of 16 (thin black edges, never squashed) -
+// a 1920 x 1080 screen is recorded 1:1 in 1920 x 1088
+juce::Rectangle<int> recordContent(int screenW, int screenH, bool light = false);
 constexpr int kFramesPerSecond = 15;
 constexpr int kLightFramesPerSecond = 10;
 } // namespace ampsurd::screen

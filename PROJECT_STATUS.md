@@ -71,6 +71,8 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.41 released 2026-12-10:** video window CLIPS tab (Clipchamp-like timeline: S split, move picture + sound together or alone, trim, fades in 0.5 s steps, SAVE MP4 as a new file); saved videos (also of older takes) open there. Windows files to be signed by the owner.
 
+**Not released yet (2026-12-19):** screen in videos no longer squashed (recorded in its own shape, 1080p 1:1; SWAP 1:1).
+
 **Public beta v0.9.46 released 2026-12-18:** the open EDIT / IR button of a slot is red (like CLOSE). Windows files to be signed by the owner.
 
 **Public beta v0.9.45 released 2026-12-16:** DRUMS play the owner's CC0 "Big Rusty" samples (stereo, resampled per rate; the synthesised kit as fallback) with a level knob per drum; a VOLUME fader on every EQ; the IR ATTACK knob reversed (right = full attack). Not tried by a person yet. Windows files to be signed by the owner.

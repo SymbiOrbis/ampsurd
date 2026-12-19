@@ -91,7 +91,16 @@ struct ScreenCapture::Impl final : public juce::Thread
     ComPtr<ID3D11Texture2D> staging;
     DXGI_OUTPUT_DESC desc {};
     int srcW = 0, srcH = 0, recW = 0, recH = 0;
-    std::vector<uint8_t> frame;  // the scaled picture (BGRA, recW x recH)
+    std::vector<uint8_t> frame;  // the scaled picture (BGRA, recW x recH; the screen in `content`, black edges)
+    juce::Rectangle<int> content; // where the screen is in `frame`: its own shape, centred
+    // the screen's place in the frame: its shape kept, fitted into recW x recH (a running recording keeps its frame)
+    juce::Rectangle<int> fitContent(int w, int h, bool light) const
+    {
+        auto c = ampsurd::screen::recordContent(w, h, light);
+        if (c.getRight() > recW || c.getBottom() > recH || c.isEmpty()) c = ampsurd::screen::fitInArea({ 0, 0, recW, recH }, w, h);
+        return c;
+    }
+    uint8_t* contentPtr() { return frame.data() + ((size_t) content.getY() * (size_t) recW + (size_t) content.getX()) * 4; }
     bool haveFrame = false;
     std::vector<uint8_t> nv12;
     ComPtr<IMFSinkWriter> writer;
@@ -135,7 +144,8 @@ struct ScreenCapture::Impl final : public juce::Thread
         if (rs.x != recW || rs.y != recH) haveFrame = false;
         recW = rs.x;
         recH = rs.y;
-        frame.resize((size_t) recW * (size_t) recH * 4);
+        content = fitContent(srcW, srcH, true);
+        frame.assign((size_t) recW * (size_t) recH * 4, 0);
         gdiScreen = GetDC(nullptr);
         gdiMem = CreateCompatibleDC(gdiScreen);
         BITMAPINFO bi {};
@@ -162,7 +172,7 @@ struct ScreenCapture::Impl final : public juce::Thread
         const auto& r = desc.DesktopCoordinates;
         if (!BitBlt(gdiMem, 0, 0, srcW, srcH, gdiScreen, r.left, r.top, SRCCOPY | CAPTUREBLT)) return false;
         GdiFlush();
-        ampsurd::screen::scalePlane((const uint8_t*) gdiBits, srcW, srcH, srcW * 4, frame.data(), recW, recH, recW * 4, 4);
+        ampsurd::screen::scalePlane((const uint8_t*) gdiBits, srcW, srcH, srcW * 4, contentPtr(), content.getWidth(), content.getHeight(), recW * 4, 4);
         drawCursor();
         haveFrame = true;
         return true;
@@ -174,10 +184,10 @@ struct ScreenCapture::Impl final : public juce::Thread
         if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) != 0)
         {
             const auto& r = desc.DesktopCoordinates;
-            const double sx = (double) recW / std::max<LONG>(1, r.right - r.left), sy = (double) recH / std::max<LONG>(1, r.bottom - r.top);
+            const double sx = (double) content.getWidth() / std::max<LONG>(1, r.right - r.left), sy = (double) content.getHeight() / std::max<LONG>(1, r.bottom - r.top);
             if (ci.ptScreenPos.x >= r.left && ci.ptScreenPos.x < r.right && ci.ptScreenPos.y >= r.top && ci.ptScreenPos.y < r.bottom)
-                ampsurd::screen::drawPointer(frame.data(), recW, recH, recW * 4, (int) ((ci.ptScreenPos.x - r.left) * sx),
-                                             (int) ((ci.ptScreenPos.y - r.top) * sy), (float) std::max(0.6, sx * 1.4));
+                ampsurd::screen::drawPointer(frame.data(), recW, recH, recW * 4, content.getX() + (int) ((ci.ptScreenPos.x - r.left) * sx),
+                                             content.getY() + (int) ((ci.ptScreenPos.y - r.top) * sy), (float) std::max(0.6, sx * 1.4));
         }
     }
 
@@ -203,11 +213,12 @@ struct ScreenCapture::Impl final : public juce::Thread
         dupl->GetDesc(&dd);
         srcW = (int) dd.ModeDesc.Width;
         srcH = (int) dd.ModeDesc.Height;
-        const auto rs = ampsurd::screen::recordSize(srcW, srcH);
+        const auto rs = writer != nullptr && recW > 0 ? juce::Point<int>(recW, recH) : ampsurd::screen::recordSize(srcW, srcH);
         if (rs.x != recW || rs.y != recH) haveFrame = false;
         recW = rs.x;
         recH = rs.y;
-        frame.resize((size_t) recW * (size_t) recH * 4);
+        content = fitContent(srcW, srcH, false);
+        frame.assign((size_t) recW * (size_t) recH * 4, 0);
         D3D11_TEXTURE2D_DESC td {};
         td.Width = (UINT) srcW;
         td.Height = (UINT) srcH;
@@ -246,7 +257,7 @@ struct ScreenCapture::Impl final : public juce::Thread
             D3D11_MAPPED_SUBRESOURCE m;
             if (SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m)))
             {
-                ampsurd::screen::scalePlane((const uint8_t*) m.pData, srcW, srcH, (int) m.RowPitch, frame.data(), recW, recH, recW * 4, 4);
+                ampsurd::screen::scalePlane((const uint8_t*) m.pData, srcW, srcH, (int) m.RowPitch, contentPtr(), content.getWidth(), content.getHeight(), recW * 4, 4);
                 context->Unmap(staging.Get(), 0);
                 ok = true;
             }

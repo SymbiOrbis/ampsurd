@@ -1568,7 +1568,7 @@ int main()
         const bool drawn = camY[(size_t) (10 * cw + 10)] == 100 && camY[(size_t) (140 * cw + 200)] == 200
                            && camY[(size_t) (pic.getCentreY() * cw + pic.getCentreX())] == 50 && std::abs(pic.getWidth() * 9 - pic.getHeight() * 16) < 40;
         const auto rs = sc::recordSize(2560, 1440);
-        check(timing && inside && colours && average && drawn && rs.x == 1920 && rs.y == 1072,
+        check(timing && inside && colours && average && drawn && rs.x == 1920 && rs.y == 1088,
               "SCREEN BOX maths: box shown / hidden at its times (" + juce::String((int) timing) + "), kept inside a 4:3 picture ("
                   + b.toString() + "), colours to NV12 (" + juce::String(Y) + "/" + juce::String(Y2) + "/" + juce::String(Y3) + "), area average "
                   + juce::String(half[0]) + ", box drawn (" + juce::String((int) drawn) + "), screen recorded at " + juce::String(rs.x) + " x " + juce::String(rs.y));
@@ -1620,10 +1620,48 @@ int main()
         int maxStep = 0;
         for (int i = 9; i < 55; ++i) maxStep = std::max(maxStep, std::abs((int) dst[(size_t) i + 1] - (int) dst[(size_t) i]));
         check(boxOnly == juce::Point<int>(640, 480) && swapped == juce::Point<int>(1440, 1080) && wide == juce::Point<int>(1920, 1080)
-                  && hd == juce::Point<int>(1920, 1080) && rs == juce::Point<int>(1920, 1072) && light == juce::Point<int>(1280, 720) && maxStep <= 5,
+                  && hd == juce::Point<int>(1920, 1080) && rs == juce::Point<int>(1920, 1088) && light == juce::Point<int>(1280, 720) && maxStep <= 5,
               "VIDEO SIZE: box only = the camera's size, with SWAP 640x480 -> " + juce::String(swapped.x) + "x" + juce::String(swapped.y) + ", 1280x720 -> "
                   + juce::String(wide.x) + "x" + juce::String(wide.y) + "; the screen recorded at " + juce::String(rs.x) + "x" + juce::String(rs.y)
                   + " (the slow GDI way: " + juce::String(light.x) + "x" + juce::String(light.y) + ")" + "; scaling up is smooth (largest step " + juce::String(maxStep) + ")");
+    }
+    // SCREEN SHAPE (owner 2026-12-19: the saved video "squashed a bit", lines and letters partly missing): the screen is
+    // recorded in its own shape - a 1080p screen 1:1 in a 1920 x 1088 frame (4 black rows above / below), never squashed
+    // into 1072 rows - and with SWAP drawn 1:1 into the saved picture
+    {
+        namespace sc = ampsurd::screen;
+        bool ok = true;
+        juce::String info;
+        for (auto [w, h] : { std::pair<int, int> { 1920, 1080 }, { 2560, 1440 }, { 1920, 1200 }, { 3840, 2160 }, { 1366, 768 }, { 3440, 1440 }, { 1512, 982 } })
+        {
+            const auto c = sc::recordContent(w, h), c2 = sc::recordContent(w, h, true);
+            const auto r = sc::recordSize(w, h), r2 = sc::recordSize(w, h, true);
+            for (auto [cc, rr] : { std::pair { c, r }, std::pair { c2, r2 } })
+            {
+                const double shapeErr = std::abs((double) cc.getWidth() / cc.getHeight() / ((double) w / h) - 1.0);
+                ok = ok && rr.x % 16 == 0 && rr.y % 16 == 0 && cc.getRight() <= rr.x && cc.getBottom() <= rr.y && rr.x - cc.getWidth() < 16
+                     && rr.y - cc.getHeight() < 16 && shapeErr < 0.003 && cc.getX() % 2 == 0 && cc.getY() % 2 == 0;
+            }
+            info << w << "x" << h << " -> " << c.getWidth() << "x" << c.getHeight() << " in " << r.x << "x" << r.y << "; ";
+        }
+        const auto hd = sc::recordContent(1920, 1080);
+        ok = ok && hd == juce::Rectangle<int>(0, 4, 1920, 1080);
+        // SWAP with a 1280 x 720 camera: the saved picture is 1088 high, so the 1920 x 1088 screen frame is drawn 1:1
+        sc::Overlay ov;
+        ov.file = juce::File::getCurrentWorkingDirectory();
+        sc::BoxKey k;
+        k.swapped = true;
+        ov.keys = { k };
+        const auto out = sc::outputSize(1280, 720, &ov, 1088);
+        const auto pic = sc::fitInArea({ 0, 0, out.x, out.y }, 1920, 1088);
+        ok = ok && pic.getWidth() == 1920 && pic.getHeight() == 1088;
+        // the same size = a copy: every 1-pixel line kept
+        std::vector<uint8_t> a(64 * 48), b(64 * 48, 0);
+        for (size_t i = 0; i < a.size(); ++i) a[i] = (uint8_t) ((i * 37) & 255);
+        sc::scalePlane(a.data(), 64, 48, 64, b.data(), 64, 48, 64, 1);
+        ok = ok && a == b;
+        check(ok, "SCREEN SHAPE: kept when recorded (" + info.trim() + "), SWAP with a 720p camera saved " + juce::String(out.x) + "x"
+                      + juce::String(out.y) + " with the screen 1:1, same size = an exact copy");
     }
     // SWAP (owner 2026-11-12): the screen large and the camera in the box; box hidden = the screen alone
     {

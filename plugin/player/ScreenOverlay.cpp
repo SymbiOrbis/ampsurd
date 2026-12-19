@@ -27,7 +27,8 @@ juce::Point<int> outputSize(int camW, int camH, const Overlay* o, int screenH)
     camW &= ~1;
     camH &= ~1;
     if (o == nullptr || !o->anySwapped() || camW < 16 || camH < 16) return { camW, camH };
-    const int target = juce::jlimit(camH, juce::jmax(camH, 1080), screenH > 0 ? juce::jmax(screenH, 720) : 1080);
+    // as high as the screen recording (up to 1088: a 1080p screen in its 16-multiple frame), so the screen is drawn 1:1
+    const int target = juce::jlimit(camH, juce::jmax(camH, 1088), screenH > 0 ? juce::jmax(screenH, 720) : 1080);
     double s = (double) target / camH;
     if (camW * s > 2560.0) s = 2560.0 / camW;
     s = juce::jmax(1.0, s);
@@ -126,6 +127,11 @@ juce::Rectangle<int> fitInArea(juce::Rectangle<int> inner, int srcW, int srcH)
 void scalePlane(const uint8_t* src, int srcW, int srcH, int srcPitch, uint8_t* dst, int dstW, int dstH, int dstPitch, int channels)
 {
     if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return;
+    if (srcW == dstW && srcH == dstH) // the same size: a copy, every line and letter as it is
+    {
+        for (int y = 0; y < srcH; ++y) memcpy(dst + (size_t) y * (size_t) dstPitch, src + (size_t) y * (size_t) srcPitch, (size_t) srcW * (size_t) channels);
+        return;
+    }
     std::vector<int> x0((size_t) dstW), x1((size_t) dstW);
     for (int dx = 0; dx < dstW; ++dx)
     {
@@ -317,12 +323,21 @@ void drawPointer(uint8_t* bgra, int w, int h, int pitch, int x, int y, float sca
         }
 }
 
-juce::Point<int> recordSize(int w, int h, bool light)
+juce::Rectangle<int> recordContent(int w, int h, bool light)
 {
     if (w <= 0 || h <= 0) return {};
     const double s = light ? std::min({ 1.0, 1280.0 / w, 720.0 / h }) : std::min({ 1.0, 1920.0 / w, 1080.0 / h }); // up to 1080p (owner 2026-11-12: SWAP needs the detail)
-    // multiples of 16 (H.264's blocks): a decoder then has no padded rows to get wrong (0.9.20: 1080 -> 1088 padding
-    // shifted the colours of the screen in the saved video); the shape changes by < 1 %
-    return { std::max(16, (int) std::lround(w * s) & ~15), std::max(16, (int) std::lround(h * s) & ~15) };
+    const int cw = std::max(16, (int) std::lround(w * s) & ~1), ch = std::max(16, (int) std::lround(h * s) & ~1);
+    // the frame: multiples of 16 (H.264's blocks: a decoder then has no padded rows to get wrong - 0.9.20 shifted the
+    // colours), rounded UP so the picture keeps its shape and its size (until 0.9.46 it was squashed into 1920 x 1072)
+    const int rw = (cw + 15) & ~15, rh = (ch + 15) & ~15;
+    return { ((rw - cw) / 2) & ~1, ((rh - ch) / 2) & ~1, cw, ch };
+}
+
+juce::Point<int> recordSize(int w, int h, bool light)
+{
+    const auto c = recordContent(w, h, light);
+    if (c.isEmpty()) return {};
+    return { (c.getWidth() + 15) & ~15, (c.getHeight() + 15) & ~15 };
 }
 } // namespace ampsurd::screen

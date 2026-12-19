@@ -6,6 +6,19 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-19 — Screen in videos: no squash, no lost lines - Claude (Opus 5.5)
+
+- Owner (0.9.45 video in VLC, SWAP, screenshot): "the video is squashed a bit", "the EQ curve is not fluent and part
+  of the text on the buttons is missing". Cause: recordSize rounded the screen DOWN to multiples of 16 in each
+  direction separately - a 1080p screen was squeezed into 1920 x 1072 (8 rows merged away, 0.7 % flatter), and the
+  SWAP picture (720p camera -> 1906 x 1072) scaled it once more (14 columns merged).
+- Fix: recordContent (ScreenOverlay): the screen scaled by one factor, centred, the frame rounded UP to 16-multiples
+  (1080p -> 1:1 in 1920 x 1088, 4 black rows above / below); Windows (DXGI + GDI, pointer position too) and Mac
+  (ScreenCaptureKit at the content size) draw into that place; a running recording keeps its frame size; outputSize
+  allows 1088 so SWAP draws the screen 1:1; scalePlane copies when the size is the same.
+- Tests: recorder_test SCREEN SHAPE (7 screen sizes, shape error < 0.3 %, SWAP 1:1, exact copy) + updated sizes; ALL
+  PASS. Not tried on Windows / Mac by a person; videos recorded before keep their 1072 rows.
+
 ## 2026-12-18 — Release 0.9.46 - Claude (Opus 5.5)
 
 - Owner: "please publish it". 0.9.46 = 0.9.45 + the red EDIT / IR button.
