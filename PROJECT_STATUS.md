@@ -11,6 +11,7 @@ both CI jobs green, docs for both).
 **Owner rule (2026-10-23): when the owner asks a QUESTION, answer it and ASK whether to implement the
 proposed solution - never implement a solution he has not approved.** (Requests he states as tasks are
 implemented directly.)
+**Owner rule (2026-12-19): always ASK before creating any visuals (images, banners, logos, screenshots made as designs) - never make them without his yes.**
 **Current UI/UX specification:** `docs/UI_SPEC.md` (verbatim, 2026-10-07).
 
 > Everything below marked **tested** was run on a Linux build of the same code (unit tests,
