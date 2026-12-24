@@ -21,7 +21,8 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
-(nothing yet)
+- Video player (camera window, EDIT, CLIPS): a jump to a later point goes straight to the picture there - the picture
+  no longer rushes forward and then freezes while the sound plays on.
 
 ## AMPSURD 0.9.47 (beta)
 

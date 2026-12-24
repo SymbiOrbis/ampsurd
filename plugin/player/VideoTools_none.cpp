@@ -28,6 +28,7 @@ bool FrameReader::isOk() const { return false; }
 int FrameReader::getRotation() const { return 0; }
 bool FrameReader::seek(double) { return false; }
 juce::Image FrameReader::next(double&) { return {}; }
+juce::Image FrameReader::nextFrom(double, double&, double) { return {}; }
 std::unique_ptr<juce::AudioFormatReader> openSoundReader(const juce::File&, juce::String& error)
 {
     error = "Reading videos is not available on this system.";

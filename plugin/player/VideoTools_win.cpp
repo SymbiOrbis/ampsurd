@@ -319,6 +319,29 @@ bool FrameReader::seek(double t)
     return SUCCEEDED(hr);
 }
 
+juce::Image FrameReader::nextFrom(double from, double& t, double budgetMs)
+{
+    if (!impl->ok) return {};
+    const double t0 = juce::Time::getMillisecondCounterHiRes();
+    const LONGLONG want = impl->first + (LONGLONG) ((from - 0.01) * 1.0e7); // (half a frame early is "at")
+    ComPtr<IMFSample> keep;
+    LONGLONG keepTs = 0;
+    for (int gaps = 0; gaps < 8;)
+    {
+        DWORD flags = 0;
+        LONGLONG ts = 0;
+        ComPtr<IMFSample> s;
+        if (FAILED(impl->reader->ReadSample(kVideo, 0, nullptr, &flags, &ts, &s)) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) break;
+        if (s == nullptr) { ++gaps; continue; }
+        keep = s;
+        keepTs = ts;
+        if (ts >= want || juce::Time::getMillisecondCounterHiRes() - t0 > budgetMs) break;
+    }
+    if (keep == nullptr) return {};
+    t = (double) (keepTs - impl->first) / 1.0e7;
+    return pictureOf(keep.Get(), impl->w, impl->h);
+}
+
 juce::Image FrameReader::next(double& t)
 {
     if (!impl->ok) return {};

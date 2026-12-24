@@ -75,6 +75,7 @@ void VideoView::run()
     juce::Image pending;         // read, not shown yet (its time has not come)
     double pendingT = 0.0;
     bool havePending = false, black = false;
+    bool catchingUp = false;     // a seek landed far before the playhead: read on to it, no new seek
     auto show = [this](const juce::Image& img, int rotation) {
         {
             const juce::ScopedLock sl(lock);
@@ -93,6 +94,7 @@ void VideoView::run()
                 version = segsVersion;
                 current = juce::File();
                 havePending = false;
+                catchingUp = false;
             }
         }
         if (!playing.load()) { wait(30); continue; }
@@ -125,18 +127,25 @@ void VideoView::run()
             continue;
         }
         const double local = v - sg->start;
-        // another file, a jump back, or too far behind: read from there
-        if (sg->file != current || local < last - 0.15 || (!havePending && local > last + 1.0) || (havePending && local > pendingT + 1.0))
+        // another file, a jump back, or too far behind: read from there (not while still catching up after a seek)
+        bool seeked = false;
+        if (sg->file != current || local < last - 0.15
+            || (!catchingUp && ((!havePending && local > last + 1.0) || (havePending && local > pendingT + 1.0))))
         {
             reader.seek(juce::jmax(0.0, local));
             current = sg->file;
             last = local;
             havePending = false;
+            seeked = true;
         }
         if (!havePending)
         {
             double t = 0.0;
-            auto img = reader.next(t);
+            // after a seek the reader starts at the keyframe before the playhead (up to 2 s earlier, or the file's start
+            // for videos before 0.9.41): those pictures are skipped, not shown one after another (owner 2026-12-24:
+            // "the image first accelerates and then gets frozen" - a new seek fired again and again while catching up)
+            auto img = seeked || catchingUp ? reader.nextFrom(juce::jmax(0.0, local), t) : reader.next(t);
+            catchingUp = img.isValid() && t < local - 0.05;
             if (!img.isValid()) { wait(10); continue; } // its end: the last picture stays
             pending = img;
             pendingT = t;

@@ -157,10 +157,13 @@ struct FrameReader::Impl
     AVAssetTrack* track = nil;
     AVAssetReader* reader = nil;
     AVAssetReaderTrackOutput* output = nil;
+    CMSampleBufferRef held = nullptr; // read by nextFrom, handed over by next()
+    double heldT = 0.0;
     int rotation = 0;
     bool ok = false;
     void close()
     {
+        if (held != nullptr) { CFRelease(held); held = nullptr; }
         if (reader != nil) { [reader cancelReading]; [reader release]; reader = nil; }
         if (output != nil) { [output release]; output = nil; }
     }
@@ -212,6 +215,35 @@ bool FrameReader::seek(double t)
     return true;
 }
 
+juce::Image FrameReader::nextFrom(double from, double& t, double budgetMs)
+{
+    if (impl->output == nil) return {};
+    const double t0 = juce::Time::getMillisecondCounterHiRes();
+    // the earlier pictures are dropped without being copied (AVAssetReader may start at the keyframe before)
+    for (int i = 0; i < 100000; ++i)
+    {
+        bool done = false;
+        @autoreleasepool
+        {
+            CMSampleBufferRef s = [impl->output copyNextSampleBuffer];
+            if (s == nullptr) return {};
+            const double ts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
+            const bool late = juce::Time::getMillisecondCounterHiRes() - t0 > budgetMs;
+            if (CMSampleBufferGetImageBuffer(s) != nullptr && (ts >= from - 0.01 || late)) done = true;
+            if (done)
+            {
+                if (impl->held != nullptr) CFRelease(impl->held);
+                impl->held = s; // next() hands this one over first
+                impl->heldT = ts;
+            }
+            else
+                CFRelease(s);
+        }
+        if (done) return next(t);
+    }
+    return {};
+}
+
 juce::Image FrameReader::next(double& t)
 {
     if (impl->output == nil) return {};
@@ -220,7 +252,8 @@ juce::Image FrameReader::next(double& t)
     {
         for (int i = 0; i < 8 && !out.isValid(); ++i)
         {
-            CMSampleBufferRef s = [impl->output copyNextSampleBuffer];
+            CMSampleBufferRef s = impl->held != nullptr ? impl->held : [impl->output copyNextSampleBuffer];
+            impl->held = nullptr;
             if (s == nullptr) return {};
             CVImageBufferRef px = CMSampleBufferGetImageBuffer(s);
             if (px != nullptr)

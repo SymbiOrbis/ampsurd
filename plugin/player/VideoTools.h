@@ -61,6 +61,10 @@ public:
     int getRotation() const;      // clockwise degrees to show the pictures upright (phones: 90)
     bool seek(double t);          // the next picture is the one at (or a little before) t seconds
     juce::Image next(double& t);  // the next picture (full size, as stored) and its time; invalid at the end
+    // after a seek (owner 2026-12-24: a jump showed the pictures from the keyframe before it rushing by, then froze):
+    // the next picture at or after `from` seconds - the earlier ones are decoded but not converted or shown. Gives up
+    // after `budgetMs` (an old video with one keyframe) and returns the picture it got to; invalid at the end
+    juce::Image nextFrom(double from, double& t, double budgetMs = 400.0);
     const juce::File& getFile() const { return file; }
 
     struct Impl;

@@ -6,6 +6,20 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-24 — Video jumps: straight to the picture - Claude (Opus 5.5)
+
+- Owner (Windows, 0.9.47): jumping to a later point while a video plays - the sound goes on, "the image first
+  accelerates and then gets frozen". Cause: VideoView seeks, Media Foundation starts at the keyframe before the
+  playhead (up to 2 s earlier; the file's start for videos before 0.9.41), and VideoView showed every picture from
+  there at once (the rush); when the keyframe was more than 1 s back, its "too far behind" rule seeked again after
+  each picture - back to the same keyframe, over and over (the freeze).
+- Fix: FrameReader::nextFrom(from, t, budget) - the pictures before the playhead are decoded but not converted or
+  shown (Windows: samples dropped before pictureOf; Mac: buffers released before the copy, the one found is held for
+  next()); VideoView uses it after a seek and does not seek again while it is still catching up (a 400 ms budget per
+  step, so a one-keyframe video still moves on). Jumps back still seek at once.
+- Tested: Linux build + recorder_test ALL PASS (Linux has no video decoding, so the fix itself is only compiled
+  there); Windows / Mac via CI. Not tried with a real video by a person yet.
+
 ## 2026-12-19 — Release 0.9.47 - Claude (Opus 5.5)
 
 - Owner: "ok, pls publish". 0.9.47 = 0.9.46 + the screen-shape fix in videos.
