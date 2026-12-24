@@ -71,7 +71,7 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.41 released 2026-12-10:** video window CLIPS tab (Clipchamp-like timeline: S split, move picture + sound together or alone, trim, fades in 0.5 s steps, SAVE MP4 as a new file); saved videos (also of older takes) open there. Windows files to be signed by the owner.
 
-**Not released yet (2026-12-24):** video player jumps go straight to the picture (no rushing forward, no frozen picture).
+**Public beta v0.9.48 released 2026-12-24:** video robustness from the review: player jumps go straight to the picture; camera / screen vs sound clock drift measured and corrected; free-space check before VIDEO; messages when the camera / screen picture cannot be written or the disk is too slow (sound gaps filled with silence); Mac saving stops with a message on a full disk; area-weighted screen scaling. Not tried in a real long take yet. Windows files to be signed by the owner.
 
 **Public beta v0.9.47 released 2026-12-19:** screen in videos no longer squashed (recorded in its own shape, 1080p 1:1; SWAP 1:1). Not tried with a real screen recording yet. Windows files to be signed by the owner.
 

@@ -132,29 +132,64 @@ void scalePlane(const uint8_t* src, int srcW, int srcH, int srcPitch, uint8_t* d
         for (int y = 0; y < srcH; ++y) memcpy(dst + (size_t) y * (size_t) dstPitch, src + (size_t) y * (size_t) srcPitch, (size_t) srcW * (size_t) channels);
         return;
     }
-    std::vector<int> x0((size_t) dstW), x1((size_t) dstW);
-    for (int dx = 0; dx < dstW; ++dx)
+    if (srcW % dstW == 0 && srcH % dstH == 0) // a whole number of pixels per pixel (half, a third ...): plain averages
     {
-        x0[(size_t) dx] = (int) ((juce::int64) dx * srcW / dstW);
-        x1[(size_t) dx] = std::max(x0[(size_t) dx] + 1, (int) ((juce::int64) (dx + 1) * srcW / dstW));
+        const int kx = srcW / dstW, ky = srcH / dstH;
+        const unsigned n = (unsigned) (kx * ky);
+        for (int dy = 0; dy < dstH; ++dy)
+        {
+            uint8_t* out = dst + (size_t) dy * (size_t) dstPitch;
+            for (int dx = 0; dx < dstW; ++dx)
+            {
+                unsigned sum[4] = { 0, 0, 0, 0 };
+                for (int sy = dy * ky; sy < (dy + 1) * ky; ++sy)
+                {
+                    const uint8_t* row = src + (size_t) sy * (size_t) srcPitch;
+                    for (int sx = dx * kx; sx < (dx + 1) * kx; ++sx)
+                        for (int c = 0; c < channels; ++c) sum[c] += row[sx * channels + c];
+                }
+                for (int c = 0; c < channels; ++c) out[dx * channels + c] = (uint8_t) ((sum[c] + n / 2) / n);
+            }
+        }
+        return;
     }
+    // any other size (owner 2026-12-24, review: 1.5x left every other line or column out of the average, thin text
+    // flickered): each picture's pixel is the average of the area it covers - partly covered pixels count by how much
+    // of them is covered (positions counted in 1/dst-size steps, so the weights are whole numbers)
+    struct Tap { int from = 0; std::vector<juce::uint32> w; };
+    auto taps = [](int srcN, int dstN)
+    {
+        std::vector<Tap> t((size_t) dstN);
+        const juce::int64 S = srcN, D = dstN;
+        for (int d = 0; d < dstN; ++d)
+        {
+            const juce::int64 a = d * S, b = (d + 1) * S; // the area of src pixels covered, in 1/D steps
+            auto& tp = t[(size_t) d];
+            tp.from = (int) (a / D);
+            for (juce::int64 sx = a / D; sx * D < b && sx < S; ++sx)
+                tp.w.push_back((juce::uint32) (std::min(b, (sx + 1) * D) - std::max(a, sx * D)));
+        }
+        return t;
+    };
+    const auto tx = taps(srcW, dstW), ty = taps(srcH, dstH);
+    const juce::uint64 total = (juce::uint64) srcW * (juce::uint64) srcH; // the weights of one pixel add up to this
     for (int dy = 0; dy < dstH; ++dy)
     {
-        const int y0 = (int) ((juce::int64) dy * srcH / dstH);
-        const int y1 = std::max(y0 + 1, (int) ((juce::int64) (dy + 1) * srcH / dstH));
+        const auto& yt = ty[(size_t) dy];
         uint8_t* out = dst + (size_t) dy * (size_t) dstPitch;
         for (int dx = 0; dx < dstW; ++dx)
         {
-            unsigned sum[4] = { 0, 0, 0, 0 };
-            const int a = x0[(size_t) dx], b = x1[(size_t) dx];
-            for (int sy = y0; sy < y1; ++sy)
+            const auto& xt = tx[(size_t) dx];
+            juce::uint64 sum[4] = { 0, 0, 0, 0 };
+            for (size_t j = 0; j < yt.w.size(); ++j)
             {
-                const uint8_t* row = src + (size_t) sy * (size_t) srcPitch;
-                for (int sx = a; sx < b; ++sx)
-                    for (int c = 0; c < channels; ++c) sum[c] += row[sx * channels + c];
+                const uint8_t* row = src + (size_t) (yt.from + (int) j) * (size_t) srcPitch + (size_t) xt.from * (size_t) channels;
+                juce::uint64 line[4] = { 0, 0, 0, 0 };
+                for (size_t i = 0; i < xt.w.size(); ++i)
+                    for (int c = 0; c < channels; ++c) line[c] += (juce::uint64) row[i * (size_t) channels + (size_t) c] * xt.w[i];
+                for (int c = 0; c < channels; ++c) sum[c] += line[c] * yt.w[j];
             }
-            const unsigned n = (unsigned) ((y1 - y0) * (b - a));
-            for (int c = 0; c < channels; ++c) out[dx * channels + c] = (uint8_t) ((sum[c] + n / 2) / n);
+            for (int c = 0; c < channels; ++c) out[dx * channels + c] = (uint8_t) std::min<juce::uint64>(255, (sum[c] + total / 2) / total);
         }
     }
 }

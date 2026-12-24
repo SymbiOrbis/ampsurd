@@ -108,6 +108,7 @@ struct ScreenCapture::Impl final : public juce::Thread
     double recStartMs = 0.0;
     LONGLONG lastTime = -1;
     int framesWritten = 0;
+    bool writeFailedShown = false;
     double startAskedMs = 0.0;   // when REC asked for the recording (it waits up to 3 s for the first picture)
 
     // the fallback when desktop duplication gives no picture (some graphics drivers, remote desktop, a second
@@ -365,7 +366,14 @@ struct ScreenCapture::Impl final : public juce::Thread
         s->AddBuffer(buf.Get());
         s->SetSampleTime(t);
         s->SetSampleDuration(10000000LL / fps());
-        if (SUCCEEDED(writer->WriteSample(stream, s.Get()))) { lastTime = t; ++framesWritten; }
+        const HRESULT wr = writer->WriteSample(stream, s.Get());
+        if (SUCCEEDED(wr)) { lastTime = t; ++framesWritten; }
+        else if (!writeFailedShown)
+        {
+            writeFailedShown = true; // once a take (owner 2026-12-24: no silent failures)
+            owner.reportError("SCREEN RECORDING STOPPED: the screen picture could not be written ("
+                              + juce::String::toHexString((int) wr) + ") - is the disk full? The camera and the sound go on recording.");
+        }
     }
 
     void run() override
@@ -409,6 +417,7 @@ struct ScreenCapture::Impl final : public juce::Thread
                     lastTime = -1;
                     firstFrameMs = 0;
                     framesWritten = 0;
+                    writeFailedShown = false;
                     writtenFile = juce::File();
                     const HRESULT hr = haveFrame ? openWriter(requestFile) : E_FAIL;
                     if (SUCCEEDED(hr))

@@ -83,8 +83,13 @@ public:
                     }
                 }
                 CVPixelBufferUnlockBaseAddress(pb, 0);
-                while (![input isReadyForMoreMediaData]) juce::Thread::sleep(2);
-                ok = [adaptor appendPixelBuffer: pb withPresentationTime: CMTimeMake((int64_t) std::llround(t * kFps), (int32_t) kFps)];
+                // never wait for ever: a failed writer (disk full ...) is never ready again (2026-12-24)
+                const double t0 = juce::Time::getMillisecondCounterHiRes();
+                while (![input isReadyForMoreMediaData] && writer.status == AVAssetWriterStatusWriting
+                       && juce::Time::getMillisecondCounterHiRes() - t0 < 30000.0)
+                    juce::Thread::sleep(2);
+                ok = [input isReadyForMoreMediaData] && writer.status == AVAssetWriterStatusWriting
+                     && [adaptor appendPixelBuffer: pb withPresentationTime: CMTimeMake((int64_t) std::llround(t * kFps), (int32_t) kFps)];
                 CVPixelBufferRelease(pb);
             }
             if (!ok) err = "Writing a picture failed. " + text(writer.error);

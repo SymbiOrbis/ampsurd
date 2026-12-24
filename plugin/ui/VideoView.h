@@ -29,6 +29,7 @@ public:
         double from = 0.0, to = 0.0;
         juce::File file;    // none = black there
         double start = 0.0; // video time of the file's first picture
+        double rate = 1.0;  // video time per second of the file's own time (Overlay::clockRate; saved videos: 1)
         // CLIPS: the clip's own place and fades - the picture is darker where it fades (from / to black)
         double clipFrom = -1.0e18, clipTo = 1.0e18, fadeIn = 0.0, fadeOut = 0.0;
         float levelAt(double v) const

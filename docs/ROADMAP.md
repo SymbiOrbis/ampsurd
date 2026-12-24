@@ -92,6 +92,14 @@ IMPORT MIDI takes a MIDI file's tempo and time signatures. Later: MIDI drum note
 ## 3k15b. Bar length by dragging a song box's right edge (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 One bar 2-8 beats (a tempo change at it + one back after it). Later maybe: extra beats repeat the groove's start.
 
+## 3k18. Video robustness review (owner 2026-12-24: "no bugs and no potential breaking points") — IMPLEMENTED 2026-12-24, released in 0.9.48
+Fixed from the review: jumps in the player (nextFrom), clock drift between the camera / screen (computer clock) and
+the sound (interface clock) measured per take and corrected in playback and saving, the Mac saving no longer waits
+forever on a failed writer, VIDEO STOPPED / SCREEN RECORDING STOPPED messages when frames cannot be written, a free
+disk space check before VIDEO, lost sound on a slow disk filled with silence + a message, area-weighted screen
+scaling. Automatic tests: CLOCKS, VIDEO JUMPS (Win / Mac CI), area average. Not tried in a real long take yet.
+Possible later: correcting the drift also inside a take (now one rate for the whole take).
+
 ## 3k17. EQ VOLUME (owner 2026-12-16) — IMPLEMENTED 2026-12-16, released in 0.9.45
 A fader at the right of every EQ (amp, IR, Global): the whole curve up / down, -12 ... +12 dB after AUTO LEVEL.
 

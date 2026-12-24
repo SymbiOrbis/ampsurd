@@ -51,6 +51,8 @@
 class PlayerRecorder
 {
 public:
+    // the disk could not keep up during a take (message thread, after the pass): shown and logged (2026-12-24)
+    std::function<void(const juce::String&)> onDiskProblem;
     enum class State { stopped, playing, recording, pausedPlay, pausedRec };
     struct ExportOptions
     {
@@ -167,6 +169,11 @@ public:
     // SCREEN BOX: the take's screen recording and when / where its box is shown (times = camera video time).
     // Attached after a video take (with attachVideo); setTakeScreen after the take = the box moved (no undo step).
     void setTakeScreen(const ampsurd::screen::Overlay& o) { takeScreen = o; }
+    // seconds of sound per second of the computer's clock during the take (camera and screen pictures run on the
+    // computer's clock; 1.0 = no correction: under a minute, or implausible). `why` = for the log.
+    double measuredClockRate(juce::String* why = nullptr) const;
+    // the rule behind it: audio seconds per computer second, 1 under a minute or more than 500 ppm off
+    static double clockRateFrom(double audioSeconds, double computerSeconds, juce::String* why = nullptr);
     const ampsurd::screen::Overlay& getTakeScreen() const { return takeScreen; }
     bool takeHasVideo() const { return takeVideo.existsAsFile() && hasAnyTake(); }
     juce::File getTakeVideo() const { return takeVideo; }
@@ -386,6 +393,8 @@ private:
         std::vector<Clip> renderedClips;     // the clips the current composite was made of (unchanged = no new render)
         // the pass being recorded
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer; // writerLock
+        juce::int64 owed = 0;                 // (audio thread, writerLock) samples the disk could not take yet: written as silence
+        std::atomic<juce::int64> dropped { 0 }; // of this pass, for the message
         std::atomic<bool> passActive { false }, passStartPending { false };
         std::atomic<bool> rec { false };     // punched in now (REC)
         std::atomic<bool> armed { false };
@@ -414,6 +423,12 @@ private:
     juce::int64 playStartPos = 0;       // STOP returns here
 
     std::atomic<juce::int64> passWallMs { 0 }, passWallPos { 0 }; // wall clock (epoch ms) and song position when the pass started
+    // the interface clock against the computer clock since the take began (audio thread writes)
+    std::atomic<juce::int64> clkSamples { 0 };
+    std::atomic<double> clkHostMs { 0.0 };
+    std::atomic<bool> clkResetPending { false };
+    double clkLastMs = 0.0; // (audio thread)
+    int clkLastN = 0;       // (audio thread)
     juce::File takeVideo;
     ampsurd::screen::Overlay takeScreen;
     std::vector<ampsurd::video::Cut> videoCuts;
@@ -491,7 +506,7 @@ private:
     double sampleRate = 48000.0;
     int maxBlock = 512;
     std::atomic<int> lastAmpsurdLatency { 0 };
-    juce::AudioBuffer<float> bufA, bufB, recBuf;
+    juce::AudioBuffer<float> bufA, bufB, recBuf, zeroBuf;
     ampsurd::SafetyLimiter limiter;
     // the metronome is mixed AFTER the limiter (owner 2026-10-29: a loud click made the limiter duck the guitar):
     // clicks of a block are made here, delayed by the limiter's look-ahead (timing unchanged) and added with the

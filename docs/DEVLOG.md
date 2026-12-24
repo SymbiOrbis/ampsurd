@@ -6,6 +6,36 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-24 — 0.9.48: video robustness review fixes - Claude (Opus 5.5)
+
+- Owner: review the video functions for future bugs; then "Please fix everything and publish" ("no bugs and no
+  potential breaking points"). The 7 findings, all fixed:
+  1. Mac saving (VideoMux_mac composeScreenBox, ArrangeWriter_mac): waiting for isReadyForMoreMediaData could loop
+     forever when the writer had failed (disk full). Now a timed wait (30 s / writer not Writing), append results
+     checked, cancelWriting + "Saving the video stopped: ... The recorded files are kept".
+  2. Clock drift: PlayerRecorder measures audio samples against computer time per audio block while recording
+     (gaps >= 500 ms and offline left out); measuredClockRate() = audio s / computer s, used when >= 60 s and
+     within 500 ppm (clockRateFrom). Stored as Overlay::clockRate (project "clockRate" in SCREEN, limited
+     0.999-1.001). finishVideoTake converts the CAMERA 2 / part / screen offsets and keys; VideoMux_win / _mac
+     scale camera, parts, screen and non-imported angles; VideoView::Segment.rate in playback (imported phone
+     videos: 1).
+  3. Take sound on a slow disk: the threaded writer's buffer 1<<20; a refused write is remembered and paid with
+     silence before the next block (the rest stays in time); onDiskProblem message with the seconds lost.
+  4. Camera / screen frames not written (WriteSample failed / Mac writer Failed): one message per take, VIDEO
+     STOPPED / SCREEN RECORDING STOPPED notices; the sound goes on.
+  5. Free space before VIDEO: under 300 MB refused, under 2 GB a "about N minutes" notice.
+  6. Test: VIDEO JUMPS (recorder_test, Win / Mac CI): a real H.264 file, seek + nextFrom forward / back / near the
+     end, the picture within a frame of the jump and next() following on.
+  7. scalePlane: non-integer steps are area-weighted (whole-number weights in 1/size steps); integer steps and the
+     same-size copy as before. Test: 1-px stripes at 1.5x stay an even grey.
+- Files: PlayerRecorder.cpp/.h, ScreenOverlay.cpp/.h, VideoMux_win.cpp, VideoMux_mac.mm, ArrangeWriter_mac.mm,
+  VideoCapture_win.cpp, ScreenCapture_win.cpp, ScreenCapture_mac.mm, Components.cpp, CameraWindow.cpp, VideoView.cpp/.h,
+  tests/recorder_test.cpp; version 0.9.48.
+- Tested: Linux recorder_test ALL PASS (CLOCKS, area average); Windows / macOS by CI. Not tried in a real long take
+  or with a full disk by a person.
+
+---
+
 ## 2026-12-24 — Video jumps: straight to the picture - Claude (Opus 5.5)
 
 - Owner (Windows, 0.9.47): jumping to a later point while a video plays - the sound goes on, "the image first

@@ -109,6 +109,7 @@ struct ScreenReader
     double start = 0.0;           // a camera file that took over: camera time of its first picture
     int rotation = 0;             // clockwise degrees to show it upright (phones), from the file
     LONGLONG haveTime = -1;       // the time of the picture in `frame`
+    double rate = 1.0;            // file time -> camera video time (Overlay::clockRate; a phone video: 1)
 
     bool open(const juce::File& f)
     {
@@ -160,7 +161,7 @@ struct ScreenReader
             if (s == nullptr) continue;
             if (first < 0) first = ts;
             next = s;
-            nextTime = ts - first;
+            nextTime = (LONGLONG) ((double) (ts - first) * rate);
             return;
         }
     }
@@ -193,7 +194,7 @@ struct AngleReader
         {
             // more than 3 s ahead: jump (to a second before it; the decoder starts at the key picture before)
             PROPVARIANT pos;
-            InitPropVariantFromInt64(r.first + std::max<LONGLONG>(0, t - 10000000LL), &pos);
+            InitPropVariantFromInt64(r.first + (LONGLONG) ((double) std::max<LONGLONG>(0, t - 10000000LL) / r.rate), &pos); // (file time)
             if (SUCCEEDED(r.reader->SetCurrentPosition(GUID_NULL, pos))) r.readNext();
             PropVariantClear(&pos);
         }
@@ -291,6 +292,7 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
     if (overlay != nullptr && overlay->file.existsAsFile())
     {
         screen = std::make_unique<ScreenReader>();
+        screen->rate = overlay->clockRate;
         if (!screen->open(overlay->file)) screen.reset(); // without the box rather than no video
     }
     std::vector<uint8_t> composed, scratch, big;
@@ -307,6 +309,9 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             duration = (LONGLONG) v.uhVal.QuadPart;
         PropVariantClear(&v);
     }
+    // the camera's file runs on the computer's clock: in camera video time (the sound's clock) it is clockRate longer
+    const double clockRate = overlay != nullptr ? overlay->clockRate : 1.0;
+    duration = (LONGLONG) ((double) duration * clockRate);
     // the camera switched during the take: the later camera files, each from its own first picture on, fitted into
     // the first camera's picture size (an unreadable one is left out: the previous camera goes on)
     std::vector<std::unique_ptr<ScreenReader>> later;
@@ -314,9 +319,10 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
         for (const auto& cp : overlay->cameraParts)
         {
             auto pr = std::make_unique<ScreenReader>();
+            pr->rate = clockRate;
             if (!cp.file.existsAsFile() || !pr->open(cp.file) || pr->next == nullptr) continue;
             pr->start = cp.start;
-            if (pr->duration > 0) duration = std::max(duration, (LONGLONG) (cp.start * 1.0e7) + pr->duration);
+            if (pr->duration > 0) duration = std::max(duration, (LONGLONG) (cp.start * 1.0e7) + (LONGLONG) ((double) pr->duration * clockRate));
             later.push_back(std::move(pr));
         }
     // the recorded sound may go on after the camera stopped (owner 2026-12-10): the video lasts as long as the sound
@@ -334,6 +340,8 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             if (used && edit->angles[i].file.existsAsFile())
             {
                 ar = std::make_unique<AngleReader>();
+                // (a second camera and re-filmed parts run on the computer's clock too; a phone video lined up by its sound not)
+                ar->r.rate = edit->angles[i].kind == ampsurd::video::Angle::imported ? 1.0 : clockRate;
                 if (!ar->r.open(edit->angles[i].file)) ar.reset(); // unreadable: the camera is shown there
             }
             angles.push_back(std::move(ar));
@@ -519,7 +527,7 @@ juce::String muxVideoToMp4(const juce::File& video, const juce::AudioBuffer<floa
             }
             if (s == nullptr) continue;
             if (first < 0) first = ts;
-            t = ts - first;
+            t = (LONGLONG) ((double) (ts - first) * clockRate);
         }
         else
         {

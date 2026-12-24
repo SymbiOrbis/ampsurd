@@ -697,6 +697,7 @@ private:
             lastSampleTime = -1;
             framesWritten = 0;
             firstFrameMs = 0;
+            writeFailedShown = false;
             recError.clear();
             info("video take: " + f.getFileName() + " at " + juce::String(recW) + "x" + juce::String(recH));
         }
@@ -747,7 +748,18 @@ private:
         s->AddBuffer(buf.Get());
         s->SetSampleTime(t);
         s->SetSampleDuration(10000000LL * (fpsN > 0 ? fpsD : 1) / (fpsN > 0 ? fpsN : 30));
-        if (SUCCEEDED(writer->WriteSample(writerStream, s.Get()))) { lastSampleTime = t; ++framesWritten; }
+        const HRESULT wr = writer->WriteSample(writerStream, s.Get());
+        if (SUCCEEDED(wr)) { lastSampleTime = t; ++framesWritten; }
+        else if (!writeFailedShown)
+        {
+            // (owner 2026-12-24: no silent failures) said once a take: the sound and the screen go on
+            writeFailedShown = true;
+            const juce::String m = "VIDEO STOPPED: the camera picture could not be written (" + hex(wr) + ")"
+                                   + (wr == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || wr == HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL) ? " - the disk is full" : juce::String(" - is the disk full?"))
+                                   + ". The sound goes on recording.";
+            info(m);
+            if (owner.onError) owner.onError(m);
+        }
     }
 
     void endTake()
@@ -1014,6 +1026,7 @@ private:
     std::mutex reqLock;
     juce::File recFolder, writtenFile;
     juce::String recBase, recError;
+    bool writeFailedShown = false; // (camera thread)
     bool recStartPending = false, recStopPending = false, writing = false;
     juce::WaitableEvent recStarted, recStopped;
     juce::int64 firstFrameMs = 0;

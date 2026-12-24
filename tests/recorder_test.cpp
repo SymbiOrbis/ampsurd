@@ -1558,7 +1558,17 @@ int main()
         uint8_t chk[16], half[4];
         for (int i = 0; i < 16; ++i) chk[i] = (uint8_t) (((i % 4) + (i / 4)) % 2 ? 255 : 0);
         sc::scalePlane(chk, 4, 4, 4, half, 2, 2, 2, 1);
-        const bool average = half[0] == 128 && half[3] == 128;
+        // not a whole number (owner 2026-12-24, review): 1-pixel stripes scaled by 1.5 (a 4K screen in a 2560 video) stay
+        // an even grey - before, every other picture column took a single stripe and thin text flickered
+        std::vector<uint8_t> stripes(12 * 6), smaller(8 * 4, 7);
+        for (int i = 0; i < 12 * 6; ++i) stripes[(size_t) i] = (uint8_t) ((i % 12) % 3 == 1 ? 255 : 0);
+        sc::scalePlane(stripes.data(), 12, 6, 12, smaller.data(), 8, 4, 8, 1);
+        bool even = true;
+        for (auto v : smaller) even = even && v == 85;
+        std::vector<uint8_t> grad(7 * 5 * 4), g2(3 * 2 * 4);
+        for (size_t i = 0; i < grad.size(); ++i) grad[i] = (uint8_t) (i * 3 % 256);
+        sc::scalePlane(grad.data(), 7, 5, 28, g2.data(), 3, 2, 12, 4); // (4 channels, odd sizes: no crash, values in range)
+        const bool average = half[0] == 128 && half[3] == 128 && even;
         // the box drawn into a camera frame: outside unchanged, a light frame, the screen picture inside
         const int cw = 320, ch = 240, sw = 160, sh = 90;
         std::vector<uint8_t> camY((size_t) (cw * ch), 100), camUV((size_t) (cw * ch / 2), 128), scrY((size_t) (sw * sh), 50), scrUV((size_t) (sw * sh / 2), 128);
@@ -2184,11 +2194,75 @@ int main()
         {
             check(err1.isEmpty() && ok(ci), "KEYFRAMES CLIPS SAVE MP4: " + describe(ci) + (err1.isEmpty() ? juce::String() : " - " + err1));
             check(err2.isEmpty() && ok(ti), "KEYFRAMES TAKE SAVE MP4 (VideoMux): " + describe(ti) + (err2.isEmpty() ? juce::String() : " - " + err2));
+            // JUMPS (owner 2026-12-24: a jump in the player showed the pictures from the keyframe before rushing by, then
+            // froze): after a seek nextFrom gives the picture at the jump's time - forward, back and near the end - and
+            // the pictures after it follow on one by one
+            ampsurd::video::FrameReader fr(takeOut);
+            juce::String jumps;
+            bool jumpsOk = fr.isOk();
+            double slowest = 0.0;
+            for (double to : { 7.3, 2.6, 11.4, 0.5, 9.9 })
+            {
+                if (!jumpsOk) break;
+                const double t0 = juce::Time::getMillisecondCounterHiRes();
+                double t = -1.0, t2 = -1.0;
+                fr.seek(to);
+                const auto img = fr.nextFrom(to, t, 10000.0); // (a slow test machine: the picture time is what counts here)
+                const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+                slowest = juce::jmax(slowest, ms);
+                const auto after = fr.next(t2);
+                const bool here = img.isValid() && img.getWidth() == 1280 && t >= to - 0.02 && t <= to + 1.5 / 30.0;
+                const bool follows = after.isValid() && t2 > t + 0.5 / 30.0 && t2 < t + 1.5 / 30.0;
+                jumps << juce::String(to, 1) << "->" << juce::String(t, 3) << "/" << juce::String(t2, 3) << " (" << juce::String((int) ms) << " ms) ";
+                jumpsOk = here && follows;
+            }
+            check(jumpsOk && slowest < 3000.0, "VIDEO JUMPS (FrameReader seek + nextFrom, then next): " + jumps);
         }
         dir.deleteRecursively();
     }
 #endif
 
+
+    // CLOCKS (owner 2026-12-24, review of the video): the camera and screen files run on the computer's clock, the take's
+    // sound on the audio interface's - over a long take they drift apart. The difference is measured while recording,
+    // saved with the project and the video times are stretched by it; nonsense measurements are not used
+    {
+        juce::String why;
+        const double hour = PlayerRecorder::clockRateFrom(3600.0, 3600.36, &why);                // the interface 100 ppm slow
+        const bool hourOk = std::abs((hour - 1.0) * 1.0e6 + 100.0) < 0.5 && why.contains("ppm");
+        const bool shortOne = juce::exactlyEqual(PlayerRecorder::clockRateFrom(30.0, 30.1), 1.0);  // under a minute
+        const bool stalled = juce::exactlyEqual(PlayerRecorder::clockRateFrom(600.0, 612.0), 1.0); // 2 %: not the clocks
+        const bool nothing = juce::exactlyEqual(PlayerRecorder::clockRateFrom(0.0, 0.0), 1.0);
+        PlayerRecorder fresh;
+        fresh.prepare(48000.0, 512);
+        const bool freshOne = juce::exactlyEqual(fresh.measuredClockRate(), 1.0);
+        const auto camFile = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("ampsurd_clock_cam.mp4");
+        camFile.replaceWithText("x"); // (only has to exist: nothing is decoded here)
+        auto withRate = [&camFile](double r)
+        {
+            juce::ValueTree p("AMPSURD_PROJECT");
+            p.setProperty("rate", 48000.0, nullptr);
+            p.setProperty("video", camFile.getFullPathName(), nullptr);
+            juce::ValueTree sc("SCREEN");
+            sc.setProperty("clockRate", r, nullptr);
+            p.appendChild(sc, nullptr);
+            return p;
+        };
+        PlayerRecorder a;
+        a.prepare(48000.0, 512);
+        a.openProject(withRate(0.9996));
+        const double loaded = a.getTakeScreen().clockRate;
+        const bool saved = std::abs((double) a.getProject().getChildWithName("SCREEN").getProperty("clockRate", 1.0) - 0.9996) < 1e-9;
+        a.openProject(withRate(1.5));
+        const double limited = a.getTakeScreen().clockRate;
+        auto o1 = a.getTakeScreen(), o2 = o1;
+        o2.clockRate = 1.0002;
+        camFile.deleteFile();
+        check(hourOk && shortOne && stalled && nothing && freshOne && std::abs(loaded - 0.9996) < 1e-9 && saved
+                  && juce::exactlyEqual(limited, 1.001) && !(o1 == o2),
+              "CLOCKS: 1 h with the interface 100 ppm slow -> " + why + "; under a minute, 2 % off and nothing -> 1; saved and "
+              "opened with the project (0.9996), a wrong value limited to 1.001, part of the undo state");
+    }
 
     // CAMERA SHORTER THAN THE SOUND (owner 2026-12-10: the camera stopped after 597 s of a 33-minute take and the saved
     // video was cut there): the video lasts as long as the recorded sound

@@ -87,6 +87,7 @@ struct ScreenCapture::Impl
     AVAssetWriterInputPixelBufferAdaptor* adaptor = nil;
     double recStartMs = 0.0;
     juce::int64 firstFrameMs = 0, lastPtsMs = -1;
+    bool writeFailedShown = false;
     juce::File file;
 
     void onFrame(CVPixelBufferRef pb)
@@ -114,7 +115,15 @@ struct ScreenCapture::Impl
 
     void writeFrame()
     {
-        if (writer == nil || input == nil || !haveFrame || ![input isReadyForMoreMediaData]) return;
+        if (writer == nil || input == nil || !haveFrame) return;
+        if (writer.status == AVAssetWriterStatusFailed && !writeFailedShown)
+        {
+            writeFailedShown = true; // once a take (owner 2026-12-24: no silent failures)
+            owner.reportError("SCREEN RECORDING STOPPED: the screen picture could not be written"
+                              + (writer.error != nil ? " (" + juce::String([[writer.error localizedDescription] UTF8String]) + ")" : juce::String())
+                              + " - is the disk full? The camera and the sound go on recording.");
+        }
+        if (![input isReadyForMoreMediaData]) return;
         const auto ms = (juce::int64) (juce::Time::getMillisecondCounterHiRes() - recStartMs);
         if (ms <= lastPtsMs) return;
         CVPixelBufferPoolRef pool = [adaptor pixelBufferPool];
@@ -148,6 +157,7 @@ struct ScreenCapture::Impl
         [writer startSessionAtSourceTime: kCMTimeZero];
         recStartMs = juce::Time::getMillisecondCounterHiRes();
         lastPtsMs = -1;
+        writeFailedShown = false;
         file = f;
         firstFrameMs = juce::Time::currentTimeMillis(); // the current picture is written right away
         writeFrame();

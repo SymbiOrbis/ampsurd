@@ -126,7 +126,7 @@ void VideoView::run()
             wait(20);
             continue;
         }
-        const double local = v - sg->start;
+        const double local = (v - sg->start) / (sg->rate > 0.0 ? sg->rate : 1.0); // (the file's own time)
         // another file, a jump back, or too far behind: read from there (not while still catching up after a seek)
         bool seeked = false;
         if (sg->file != current || local < last - 0.15

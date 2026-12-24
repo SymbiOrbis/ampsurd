@@ -176,6 +176,7 @@ struct AngleReader
     AVAssetReader* reader = nil;
     AVAssetReaderTrackOutput* out = nil;
     double first = 0.0;     // the track's own start (seconds)
+    double rate = 1.0;      // file time -> camera video time (Overlay::clockRate; a phone video: 1)
     int rotation = 0;       // clockwise degrees to show it upright
     CMSampleBufferRef cur = nullptr, next = nullptr;
     double curT = -1.0, nextT = 0.0;
@@ -213,7 +214,7 @@ struct AngleReader
         reader = [AVAssetReader assetReaderWithAsset: asset error: &e];
         ended = true;
         if (reader == nil) return;
-        reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(first + std::max(0.0, local - 1.0), 600), kCMTimePositiveInfinity);
+        reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(first + std::max(0.0, local - 1.0) / rate, 600), kCMTimePositiveInfinity);
         out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack: track
                                                          outputSettings: @{ (id) kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA) }];
         [reader addOutput: out];
@@ -224,7 +225,7 @@ struct AngleReader
     {
         next = [out copyNextSampleBuffer];
         ended = next == nullptr;
-        if (next != nullptr) nextT = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next)) - first;
+        if (next != nullptr) nextT = (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next)) - first) * rate;
     }
     // the picture at the angle's own time `local` (upright, BGRA, stride uw * 4); false = none there
     bool pictureAt(double local)
@@ -280,6 +281,8 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
             if (used && edit.angles[i].file.existsAsFile())
             {
                 ar = std::make_unique<AngleReader>();
+                // (a second camera and re-filmed parts run on the computer's clock too; a phone video lined up by its sound not)
+                ar->rate = edit.angles[i].kind == ampsurd::video::Angle::imported ? 1.0 : o.clockRate;
                 if (!ar->open(edit.angles[i].file)) ar.reset();
             }
             angles.push_back(std::move(ar));
@@ -309,7 +312,10 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
         // the later camera files (an unreadable one is left out: the previous camera goes on)
         struct Later { AVAssetReader* reader; AVAssetReaderTrackOutput* out; double start; double first; };
         std::vector<Later> later;
-        double total = CMTimeGetSeconds(cam.duration);
+        // the camera and screen files run on the computer's clock: in camera video time (the sound's clock) they are
+        // clockRate longer (owner 2026-12-24: long takes drifting)
+        const double rate = o.clockRate;
+        double total = CMTimeGetSeconds(cam.duration) * rate;
         for (const auto& cp : o.cameraParts)
         {
             if (!cp.file.existsAsFile()) continue;
@@ -324,7 +330,7 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
             [pr addOutput: po];
             if (![pr startReading]) continue;
             later.push_back({ pr, po, cp.start, -1.0 });
-            total = std::max(total, cp.start + CMTimeGetSeconds(pa.duration));
+            total = std::max(total, cp.start + CMTimeGetSeconds(pa.duration) * rate);
         }
         const CGSize size = ct[0].naturalSize;
         const int cw0 = ((int) size.width) & ~1, ch0 = ((int) size.height) & ~1;
@@ -347,6 +353,22 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
         [writer addInput: in];
         if (![writer startWriting]) return "Cannot write a temporary file.";
         [writer startSessionAtSourceTime: kCMTimeZero];
+        // the writer ready for the next picture - never waited for for ever: a failed writer (disk full ...) is never
+        // ready again, and quitting waits for a save (2026-12-24)
+        bool writeFailed = false;
+        auto waitReady = [&]() -> bool {
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            while (![in isReadyForMoreMediaData])
+            {
+                if (writer.status != AVAssetWriterStatusWriting || juce::Time::getMillisecondCounterHiRes() - t0 > 30000.0)
+                {
+                    writeFailed = true;
+                    return false;
+                }
+                juce::Thread::sleep(2);
+            }
+            return true;
+        };
 
         // the recorded sound may go on after the camera stopped (owner 2026-12-10): the video lasts as long as the sound
         const double cameraTotal = total;
@@ -365,7 +387,7 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                 const auto fate = ampsurd::video::fateAt(cuts, tf);
                 if (fate == ampsurd::video::Fate::drop) continue;
                 const double ts = tf - o.offsetSeconds;
-                while (scrNext != nullptr && CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(scrNext)) - scrFirst <= ts)
+                while (scrNext != nullptr && (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(scrNext)) - scrFirst) * rate <= ts)
                 {
                     if (scrCur != nullptr) CFRelease(scrCur);
                     scrCur = scrNext;
@@ -390,9 +412,10 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                     CVPixelBufferUnlockBaseAddress(spb, kCVPixelBufferLock_ReadOnly);
                 }
                 CVPixelBufferUnlockBaseAddress(outPb, 0);
-                while (![in isReadyForMoreMediaData]) juce::Thread::sleep(2);
-                [ad appendPixelBuffer: outPb withPresentationTime: CMTimeMakeWithSeconds(ampsurd::video::outputTime(cuts, tf), 600)];
+                if (!waitReady()) { CVPixelBufferRelease(outPb); return; }
+                if (![ad appendPixelBuffer: outPb withPresentationTime: CMTimeMakeWithSeconds(ampsurd::video::outputTime(cuts, tf), 600)]) writeFailed = true;
                 CVPixelBufferRelease(outPb);
+                if (writeFailed) return;
                 if (progress) progress((float) juce::jlimit(0.0, 1.0, tf / dur));
             }
         };
@@ -410,13 +433,13 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
             if (part == 0)
             {
                 if (camFirst < 0.0) camFirst = pts;
-                tc = pts - camFirst;
+                tc = (pts - camFirst) * rate;
             }
             else
             {
                 auto& lp = later[part - 1];
                 if (lp.first < 0.0) lp.first = pts;
-                tc = lp.start + pts - lp.first;
+                tc = lp.start + (pts - lp.first) * rate;
             }
             // the next camera has taken over
             if (part < later.size() && tc >= later[part].start) { CFRelease(cs); ++part; continue; }
@@ -432,7 +455,7 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
             }
             // the newest screen frame at this moment
             const double ts = tc - o.offsetSeconds;
-            while (scrNext != nullptr && CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(scrNext)) - scrFirst <= ts)
+            while (scrNext != nullptr && (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(scrNext)) - scrFirst) * rate <= ts)
             {
                 if (scrCur != nullptr) CFRelease(scrCur);
                 scrCur = scrNext;
@@ -504,17 +527,26 @@ juce::String composeScreenBox(const juce::File& video, const ampsurd::screen::Ov
                     CVPixelBufferUnlockBaseAddress(spb, kCVPixelBufferLock_ReadOnly);
                 }
                 CVPixelBufferUnlockBaseAddress(outPb, 0);
-                while (![in isReadyForMoreMediaData]) juce::Thread::sleep(2);
-                [ad appendPixelBuffer: outPb withPresentationTime: CMTimeMakeWithSeconds(ampsurd::video::outputTime(cuts, tc), 600)];
+                if (waitReady()
+                    && ![ad appendPixelBuffer: outPb withPresentationTime: CMTimeMakeWithSeconds(ampsurd::video::outputTime(cuts, tc), 600)])
+                    writeFailed = true;
                 CVPixelBufferRelease(outPb);
             }
             CFRelease(cs);
+            if (writeFailed) break;
             if (progress) progress((float) juce::jlimit(0.0, 1.0, tc / dur));
         }
         if (total > cameraTotal) fillUntil(lastTc >= 0.0 ? lastTc + 1.0 / 30.0 : 0.0, total); // the camera stopped before the sound
         for (auto& lp : later) [lp.reader cancelReading];
         if (scrCur != nullptr) CFRelease(scrCur);
         if (scrNext != nullptr) CFRelease(scrNext);
+        if (writeFailed || writer.status != AVAssetWriterStatusWriting)
+        {
+            // (the raw camera and screen files stay in Recordings/Takes)
+            const juce::String why = writer.error != nil ? juce::String([[writer.error localizedDescription] UTF8String]) : juce::String("the disk may be full");
+            [writer cancelWriting];
+            return "Saving the video stopped: " + why + ". The recorded files are kept - free some disk space and save again.";
+        }
         [in markAsFinished];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         [writer finishWritingWithCompletionHandler: ^{ dispatch_semaphore_signal(done); }];

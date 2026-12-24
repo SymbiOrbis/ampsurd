@@ -3734,9 +3734,17 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
             {
                 sp->cameraWindow->view().setStatus("Camera: " + e);
                 // over the picture too (owner 2026-12-07: say clearly when a camera gives no real picture)
-                sp->cameraWindow->view().showNotice("CAMERA PROBLEM - see the message below", 10.0, false);
+                if (e.startsWith("VIDEO STOPPED")) // a take that cannot write its picture (owner 2026-12-24: never silently)
+                    sp->cameraWindow->view().showNotice("VIDEO STOPPED - THE CAMERA PICTURE CANNOT BE WRITTEN (DISK FULL?) - the sound goes on", 30.0, false);
+                else
+                    sp->cameraWindow->view().showNotice("CAMERA PROBLEM - see the message below", 10.0, false);
             }
         });
+    };
+    player.onDiskProblem = [this](const juce::String& e) { // (owner 2026-12-24: never silently)
+        proc.getEventLog().add("Recording", e);
+        setStatus(e);
+        if (cameraWindow != nullptr) cameraWindow->view().showNotice("THE DISK COULD NOT KEEP UP - SEE THE MESSAGE BELOW", 15.0, false);
     };
     // which camera, its formats, what was chosen, error codes (owner 2026-11-26: the Canon R50 could not be opened)
     camera.onInfo = [this](const juce::String& e) { proc.getEventLog().add("Video", e); };
@@ -3744,7 +3752,12 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     // screen was not in his video and nothing said why)
     screenCap.onError = [this](const juce::String& e) {
         setStatus("Screen: " + e);
-        if (cameraWindow != nullptr) cameraWindow->view().setStatus("Screen: " + e);
+        if (cameraWindow != nullptr)
+        {
+            cameraWindow->view().setStatus("Screen: " + e);
+            if (e.startsWith("SCREEN RECORDING STOPPED"))
+                cameraWindow->view().showNotice("SCREEN RECORDING STOPPED (DISK FULL?) - the camera and the sound go on", 30.0, false);
+        }
         proc.getEventLog().add("Video", "Screen: " + e);
     };
     screenCap.onInfo = [this](const juce::String& e) { proc.getEventLog().add("Video", e); };
@@ -4369,6 +4382,7 @@ PlayerPanel::~PlayerPanel()
 {
     if (videoRecording) finishVideoTake();
     if (refilm.active) finishRefilm();
+    player.onDiskProblem = nullptr; // (the player lives on in the processor)
     autosaveProject(); // (the latest state, when AMPSURD closes)
     cameraWindow.reset();
     camera.close();
@@ -4457,6 +4471,30 @@ void PlayerPanel::startVideoTake()
     if (player.isBusy() || videoMixing) { setStatus("Still saving - REC works again in a moment."); return; }
     // a video take is one continuous take from the playhead (owner 2026-11-12: anywhere in the song, not only
     // from the start); while playing: from where the song is now
+    // free disk space (owner 2026-12-24: a full disk must never end a take unnoticed): too little = no take; little =
+    // a warning with about how many minutes fit (camera + screen + sound, and room to save the video afterwards)
+    juce::String spaceNote;
+    {
+        const auto takes = player.getRecordingsFolder().getChildFile("Takes");
+        takes.createDirectory();
+        const juce::int64 freeB = takes.getBytesFreeOnVolume();
+        const double mbPerMin = (45.0 + (screenCap.isOpen() ? 60.0 : 0.0) + (camera2.isOpen() ? 45.0 : 0.0) + 35.0) * 2.0;
+        const double freeMb = (double) freeB / 1048576.0, minutes = freeMb / mbPerMin;
+        if (freeB > 0 && freeMb < 300.0)
+        {
+            setStatus("Not enough free disk space for a video take (" + juce::String(juce::roundToInt(freeMb)) + " MB free). Free some space and press REC again.");
+            if (cameraWindow != nullptr) cameraWindow->view().showNotice("NOT ENOUGH DISK SPACE FOR A VIDEO TAKE", 8.0, false);
+            proc.getEventLog().add("Video", "REC refused: " + juce::String(juce::roundToInt(freeMb)) + " MB free on the disk");
+            return;
+        }
+        if (freeB > 0 && freeMb < 2048.0)
+        {
+            spaceNote = "Only " + juce::String(freeMb / 1024.0, 1) + " GB free on the disk - room for about " + juce::String(juce::jmax(1, (int) minutes))
+                        + " minutes of video (saving needs room too). ";
+            proc.getEventLog().add("Video", spaceNote.trim());
+            if (cameraWindow != nullptr) cameraWindow->view().showNotice("LITTLE DISK SPACE - ABOUT " + juce::String(juce::jmax(1, (int) minutes)) + " MINUTES OF VIDEO", 8.0, false);
+        }
+    }
     const double at = player.getPositionSeconds();
     if (player.getState() != S::stopped) player.stop();
     player.renderNow(); // a take that was just cleared must really be gone, or REC would punch into it
@@ -4483,8 +4521,8 @@ void PlayerPanel::startVideoTake()
     }
     player.record();
     if (player.getState() != S::recording) { finishVideoTake(); setStatus("The recording could not start."); return; }
-    setStatus(screenErr.isNotEmpty() ? "Recording a video take - but the screen: " + screenErr
-                                     : juce::String("Recording a video take... press STOP (or REC, or Space) when you are done."));
+    setStatus(spaceNote + (screenErr.isNotEmpty() ? "Recording a video take - but the screen: " + screenErr
+                                                   : juce::String("Recording a video take... press STOP (or REC, or Space) when you are done.")));
 }
 
 void PlayerPanel::recordPressed(bool fromCameraWindow)
@@ -4812,12 +4850,18 @@ void PlayerPanel::finishVideoTake()
         return;
     }
     player.attachVideo(f, firstFrame);
+    // the sound's clock against the computer's during the take: the camera and screen times (computer clock) are
+    // turned into camera video time (the sound's clock) with it, so long takes stay in sync (owner 2026-12-24)
+    juce::String clockWhy;
+    const double clockRate = player.measuredClockRate(&clockWhy);
+    proc.getEventLog().add("Video", "Clocks (audio interface vs computer): " + clockWhy);
+    auto onSoundClock = [clockRate](double computerSeconds) { return computerSeconds * clockRate; };
     // CAMERA 2 (phase 3): its file is another picture of the take, from its own first picture on
     if (f2 != juce::File())
     {
         if (firstFrame2 > 0 && firstFrame > 0)
         {
-            const ampsurd::video::Angle a { f2, (double) (firstFrame2 - firstFrame) / 1000.0, ampsurd::video::Angle::camera2, "CAM 2" };
+            const ampsurd::video::Angle a { f2, onSoundClock((double) (firstFrame2 - firstFrame) / 1000.0), ampsurd::video::Angle::camera2, "CAM 2" };
             player.addVideoAngle(a, {}, false);
             proc.getEventLog().add("Video", "CAMERA 2 recorded " + f2.getFileName() + " (starts " + juce::String(a.start, 2) + " s after camera 1)");
         }
@@ -4830,7 +4874,7 @@ void PlayerPanel::finishVideoTake()
         const auto& parts = camera.getRecordedParts();
         for (size_t i = 1; i < parts.size(); ++i)
         {
-            const double start = (double) (parts[i].firstFrameMs - firstFrame) / 1000.0;
+            const double start = onSoundClock((double) (parts[i].firstFrameMs - firstFrame) / 1000.0);
             if (parts[i].firstFrameMs > 0 && firstFrame > 0 && start > 0.0 && (cameraParts.empty() || start > cameraParts.back().start))
                 cameraParts.push_back({ parts[i].file, start });
             else
@@ -4853,12 +4897,12 @@ void PlayerPanel::finishVideoTake()
         ampsurd::screen::Overlay ov;
         ov.cameraParts = cameraParts;
         ov.file = sf;
-        ov.offsetSeconds = (double) (screenFirst - firstFrame) / 1000.0;
+        ov.offsetSeconds = onSoundClock((double) (screenFirst - firstFrame) / 1000.0);
         ov.previewAspect = cameraWindow->view().previewAspect();
         for (const auto& k : cameraWindow->view().takeKeys())
         {
             auto key = k.key;
-            key.t = (double) (k.epochMs - firstFrame) / 1000.0;
+            key.t = onSoundClock((double) (k.epochMs - firstFrame) / 1000.0);
             ov.keys.push_back(key);
         }
         player.setTakeScreen(ov);
@@ -4879,6 +4923,11 @@ void PlayerPanel::finishVideoTake()
     }
     else
         setStatus("Video take recorded - the video with its sound is being made...");
+    {
+        auto ov = player.getTakeScreen(); // (with or without a screen: the camera's own times need it too)
+        ov.clockRate = clockRate;
+        player.setTakeScreen(ov);
+    }
     // the camera finishes its file a moment after STOP: check that it really exists
     videoSavePending = true;
     juce::Timer::callAfterDelay(2500, [sp = juce::Component::SafePointer<PlayerPanel>(this), f] {
@@ -5115,8 +5164,8 @@ void PlayerPanel::saveVideo()
     juce::String cameraShort;
     if (ampsurd::video::toolsSupported() && takeEnd > 0.0)
     {
-        double cameraEnd = ampsurd::video::probe(video).duration;
-        for (const auto& p : screen.cameraParts) cameraEnd = std::max(cameraEnd, p.start + ampsurd::video::probe(p.file).duration);
+        double cameraEnd = ampsurd::video::probe(video).duration * screen.clockRate;
+        for (const auto& p : screen.cameraParts) cameraEnd = std::max(cameraEnd, p.start + ampsurd::video::probe(p.file).duration * screen.clockRate);
         if (cameraEnd > 0.0 && takeEnd - cameraEnd > 1.0)
         {
             auto mmss = [](double t) { return juce::String((int) t / 60) + ":" + juce::String((int) t % 60).paddedLeft('0', 2); };

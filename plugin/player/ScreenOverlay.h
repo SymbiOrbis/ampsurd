@@ -44,11 +44,16 @@ struct Overlay
     double previewAspect = 16.0 / 9.0; // width / height of the preview area the box rectangles refer to
     std::vector<BoxKey> keys;        // sorted by time
     std::vector<CameraPart> cameraParts; // the cameras after the first one, in order (empty = one camera)
+    // seconds of camera video time (= the sound's clock) per second of the computer's clock, which the camera and
+    // screen files are timed by (owner 2026-12-24: picture and sound drifting apart in long takes): a picture at file
+    // time f belongs at camera video time f * clockRate. 1 = as recorded (short takes, older projects)
+    double clockRate = 1.0;
     bool isUsed() const;             // a file, and the box shown or SWAP on at some moment
     bool anySwapped() const;         // SWAP on at some moment (the saved video is then made bigger)
     bool operator==(const Overlay& o) const
     {
-        return file == o.file && juce::exactlyEqual(offsetSeconds, o.offsetSeconds) && juce::exactlyEqual(previewAspect, o.previewAspect) && keys == o.keys && cameraParts == o.cameraParts;
+        return file == o.file && juce::exactlyEqual(offsetSeconds, o.offsetSeconds) && juce::exactlyEqual(previewAspect, o.previewAspect) && keys == o.keys
+               && cameraParts == o.cameraParts && juce::exactlyEqual(clockRate, o.clockRate);
     }
 };
 

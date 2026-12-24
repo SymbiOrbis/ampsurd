@@ -1300,6 +1300,7 @@ std::vector<VideoView::Segment> CameraView::takeSegments() const
     const auto& uses = player.getVideoUses();
     const auto& angles = player.getVideoAngles();
     const auto& cuts = player.getVideoCuts();
+    const double rate = player.getTakeScreen().clockRate; // the camera files run on the computer's clock
     const double end = juce::jmax(takeDuration(), 1.0) + 3600.0;
     std::vector<double> at { -3600.0, end };
     for (const auto& p : parts) at.push_back(p.start);
@@ -1312,12 +1313,19 @@ std::vector<VideoView::Segment> CameraView::takeSegments() const
     {
         const double from = at[i], to = at[i + 1], mid = 0.5 * (from + to);
         VideoView::Segment sg { from, to, player.getTakeVideo(), 0.0 };
+        sg.rate = rate;
         const int ci = ampsurd::video::cutAt(cuts, mid);
         const int ai = ampsurd::video::angleAt(uses, mid);
         if (ci >= 0 && !cuts[(size_t) ci].withSound) sg.file = juce::File(); // a picture-only cut: black
-        else if (ai >= 0 && ai < (int) angles.size()) { sg.file = angles[(size_t) ai].file; sg.start = angles[(size_t) ai].start; }
+        else if (ai >= 0 && ai < (int) angles.size())
+        {
+            sg.file = angles[(size_t) ai].file;
+            sg.start = angles[(size_t) ai].start;
+            if (angles[(size_t) ai].kind == ampsurd::video::Angle::imported) sg.rate = 1.0; // (a phone video: its own clock, lined up by its sound)
+        }
         else if (const auto pi = ampsurd::screen::partAt(parts, mid); pi > 0) { sg.file = parts[pi - 1].file; sg.start = parts[pi - 1].start; }
-        if (!out.empty() && out.back().file == sg.file && juce::exactlyEqual(out.back().start, sg.start) && juce::exactlyEqual(out.back().to, from))
+        if (!out.empty() && out.back().file == sg.file && juce::exactlyEqual(out.back().start, sg.start) && juce::exactlyEqual(out.back().rate, sg.rate)
+            && juce::exactlyEqual(out.back().to, from))
             out.back().to = to;
         else out.push_back(sg);
     }

@@ -156,6 +156,8 @@ void PlayerRecorder::prepare(double sr, int block)
     bufA.setSize(2, maxBlock);
     bufB.setSize(2, maxBlock);
     recBuf.setSize(2, maxBlock);
+    zeroBuf.setSize(2, maxBlock);
+    zeroBuf.clear();
     bufC.setSize(2, maxBlock);
     limiter.prepare(sr);
     clickBlock.assign((size_t) maxBlock, 0.0);
@@ -286,6 +288,25 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
     lastAmpsurdLatency.store(ampsurdLatency, std::memory_order_relaxed);
     const auto st = (State) state.load(std::memory_order_acquire);
     const bool running = st == State::playing || st == State::recording;
+    // the audio interface's clock against the computer's, while the song runs (owner 2026-12-24: picture and sound
+    // drifting apart in long video takes): the computer time between two blocks belongs to the earlier block's
+    // samples; a gap (paused, stopped, a stalled device) starts a new stretch
+    {
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        if (clkResetPending.exchange(false, std::memory_order_acq_rel))
+        {
+            clkSamples.store(0, std::memory_order_relaxed);
+            clkHostMs.store(0.0, std::memory_order_relaxed);
+            clkLastMs = 0.0;
+        }
+        if (running && !offline && clkLastMs > 0.0 && nowMs - clkLastMs < 500.0)
+        {
+            clkSamples.store(clkSamples.load(std::memory_order_relaxed) + clkLastN, std::memory_order_relaxed);
+            clkHostMs.store(clkHostMs.load(std::memory_order_relaxed) + (nowMs - clkLastMs), std::memory_order_relaxed);
+        }
+        clkLastMs = running ? nowMs : 0.0;
+        clkLastN = n;
+    }
     auto& gl = lanes[0]; // GUITAR
     auto& il = lanes[1]; // INPUT 2
     const auto pan = ampsurd::Engine::panGains(gl.pan.load(std::memory_order_relaxed));
@@ -452,13 +473,30 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
             const juce::ScopedLock sl(writerLock);
             if (ln.writer)
             {
-                // real time: the 2.7 s write-ahead buffer is always enough. Offline (faster than real
-                // time: tests, bounces) wait for the disk instead of dropping audio.
-                bool ok = ln.writer->write(ptrs, count);
+                // real time: a 21 s write-ahead buffer (it was 2.7 s: a disk held up by antivirus / cloud sync dropped
+                // sound without a word, and the take got shorter than the picture - owner 2026-12-24). If the disk is
+                // still behind, the missing stretch is written as silence as soon as it can take data again, so
+                // everything after it stays in time. Offline (tests, bounces) waits for the disk instead.
+                if (ln.owed > 0)
+                {
+                    const float* zp[2] = { zeroBuf.getReadPointer(0), zeroBuf.getReadPointer(1) };
+                    while (ln.owed > 0)
+                    {
+                        const int z = (int) std::min<juce::int64>(ln.owed, zeroBuf.getNumSamples());
+                        if (!ln.writer->write(zp, z)) break;
+                        ln.owed -= z;
+                    }
+                }
+                bool ok = ln.owed == 0 && ln.writer->write(ptrs, count);
                 for (int tries = 0; !ok && offline && tries < 2000; ++tries)
                 {
                     juce::Thread::sleep(1);
                     ok = ln.writer->write(ptrs, count);
+                }
+                if (!ok && !offline)
+                {
+                    ln.owed += count;
+                    ln.dropped.fetch_add(count, std::memory_order_relaxed);
                 }
             }
         }
@@ -769,11 +807,13 @@ void PlayerRecorder::startPass(int t)
                                          .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
     if (!w) return;
     ln.passThumb->reset(2, sampleRate);
-    auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(w.release(), writeThread, 1 << 17);
+    auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(w.release(), writeThread, 1 << 20); // ~21 s at 48 kHz
     tw->setDataReceiver(ln.passThumb.get()); // live waveform while recording
     {
         const juce::ScopedLock sl(writerLock);
         ln.writer = std::move(tw);
+        ln.owed = 0;
+        ln.dropped.store(0);
     }
     ln.passFile = file;
     ln.passPunches.clear();
@@ -820,6 +860,10 @@ void PlayerRecorder::endPasses(int onlyTrack)
             old = std::move(ln.writer);
         }
         old.reset(); // flushes and closes the file, outside the lock
+        if (const auto d = ln.dropped.exchange(0); d > 0 && onDiskProblem)
+            onDiskProblem("The disk could not keep up while recording: " + juce::String((double) d / sampleRate, 2)
+                          + " s of " + (t == 0 ? juce::String("the guitar") : juce::String("INPUT 2")) + " were written as silence so the rest stays in time. "
+                          "Close programs that use the disk heavily (cloud sync, virus scans) or free some disk space.");
 
         juce::int64 length = 0;
         if (std::unique_ptr<juce::AudioFormatReader> r { formats.createReaderFor(ln.passFile) })
@@ -981,6 +1025,7 @@ void PlayerRecorder::record()
             break;
         case State::stopped:
             playStartPos = songPos.load();
+            clkResetPending.store(true); // a new take: its clocks are measured from here
             positionTransports(songPos.load());
             startArmedPasses(false);
             if (countInBars.load() > 0) // the count-in ends exactly on the beat grid at the start position
@@ -1192,6 +1237,25 @@ bool PlayerRecorder::redo()
     redoSnaps.pop_back();
     restore(s);
     return true;
+}
+
+double PlayerRecorder::measuredClockRate(juce::String* why) const
+{
+    return clockRateFrom((double) clkSamples.load() / sampleRate, clkHostMs.load() / 1000.0, why);
+}
+
+double PlayerRecorder::clockRateFrom(double audio, double secs, juce::String* why)
+{
+    if (!(secs >= 60.0)) { if (why) *why = "under a minute - not needed"; return 1.0; }
+    const double r = audio / secs;
+    if (!(std::abs(r - 1.0) < 5.0e-4)) // more than 500 ppm: not a clock difference (the device stalled ...) - left as it is
+    {
+        if (why) *why = juce::String((r - 1.0) * 1.0e6, 0) + " ppm - too far off to be the clocks, not corrected";
+        return 1.0;
+    }
+    if (why) *why = juce::String((r - 1.0) * 1.0e6, 1) + " ppm over " + juce::String(secs / 60.0, 1) + " min ("
+                    + juce::String((r - 1.0) * secs * 1000.0, 0) + " ms by the end)";
+    return r;
 }
 
 void PlayerRecorder::attachVideo(const juce::File& videoFile, juce::int64 firstFrameEpochMs)
@@ -1869,6 +1933,7 @@ juce::ValueTree PlayerRecorder::getProject() const
     sc.setProperty("file", path(takeScreen.file), nullptr);
     sc.setProperty("offset", takeScreen.offsetSeconds, nullptr);
     sc.setProperty("aspect", takeScreen.previewAspect, nullptr);
+    if (!juce::exactlyEqual(takeScreen.clockRate, 1.0)) sc.setProperty("clockRate", takeScreen.clockRate, nullptr);
     for (const auto& k : takeScreen.keys)
     {
         juce::ValueTree kt(kKey);
@@ -1980,6 +2045,7 @@ juce::String PlayerRecorder::openProject(const juce::ValueTree& p)
             s.screen.file = existing(fileOf(c["file"]));
             s.screen.offsetSeconds = (double) c.getProperty("offset", 0.0);
             s.screen.previewAspect = (double) c.getProperty("aspect", 16.0 / 9.0);
+            s.screen.clockRate = juce::jlimit(0.999, 1.001, (double) c.getProperty("clockRate", 1.0));
             for (const auto& x : c)
             {
                 if (x.hasType(kKey))

@@ -21,8 +21,21 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.48 (beta)
+
 - Video player (camera window, EDIT, CLIPS): a jump to a later point goes straight to the picture there - the picture
   no longer rushes forward and then freezes while the sound plays on.
+- Long video takes stay in sync: the camera and screen run on the computer's clock, the sound on the audio
+  interface's. AMPSURD now measures the small difference while recording and corrects the picture times when playing
+  and saving (before, a take of an hour could drift by a few tenths of a second).
+- A full or too slow disk no longer breaks a take silently: before VIDEO starts, AMPSURD checks the free space (too
+  little: it does not start; little: it says about how many minutes fit). If the camera or the screen picture cannot
+  be written, a message says so at once (the sound goes on recording). If the disk could not keep up with the sound,
+  the missing moment is filled with silence so the rest stays in time, and a message says how much.
+- Saving a video (Mac) no longer waits forever when the disk is full: it stops with a message and keeps the recorded
+  files, so it can be saved again after freeing space.
+- Screen in the video: when the screen is made smaller by an uneven step (for example a 4K screen), thin lines and
+  letters are averaged properly and no longer flicker.
 
 ## AMPSURD 0.9.47 (beta)
 
