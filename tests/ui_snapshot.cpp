@@ -436,6 +436,123 @@ static int webShots(const juce::File& out, int argc, char** argv)
     return 0;
 }
 
+// MATCH TONE window checks (also alone: AMPSURD_MATCH_ONLY=1)
+static void matchToneChecks(AmpsurdProcessor& proc, const juce::File& out, int argc, char** argv)
+{
+    // MATCH TONE (owner 2026-12-25): the window finds the capture a reference was made with (DI + reference of the
+    // same take, the reference 0.25 s later), APPLY loads it into a slot; the guitar tap records the raw input and a
+    // preview replaces AMPSURD's output
+    if (argc < 4) return;
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer midi;
+    {
+        const double rate = 48000.0;
+        const auto dir = out.getChildFile("match_demo");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        juce::File(argv[2]).copyFileTo(dir.getChildFile("amp_a.nam"));
+        juce::File(argv[3]).copyFileTo(dir.getChildFile("amp_b.nam"));
+        juce::Random rnd(3);
+        std::vector<double> di((size_t) (rate * 16.0), 0.0);
+        for (double t = 0.2; t < 15.0; t += 0.4 + 0.3 * rnd.nextDouble())
+        {
+            const double f = 82.4 * std::pow(2.0, rnd.nextInt(24) / 12.0), vel = 0.1 + 0.4 * rnd.nextDouble();
+            const int period = (int) (rate / f);
+            std::vector<double> line((size_t) period);
+            for (auto& v : line) v = (rnd.nextDouble() * 2.0 - 1.0) * vel;
+            for (size_t i = 0; i < (size_t) (rate * 0.6) && (size_t) (t * rate) + i < di.size(); ++i)
+            {
+                auto& v = line[i % (size_t) period];
+                di[(size_t) (t * rate) + i] += v;
+                v *= 0.997;
+            }
+        }
+        auto writeWavD = [rate](const juce::File& f, const std::vector<double>& x) {
+            f.deleteFile();
+            std::unique_ptr<juce::OutputStream> os = f.createOutputStream();
+            juce::WavAudioFormat wav;
+            auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(rate).withNumChannels(1).withBitsPerSample(24));
+            juce::AudioBuffer<float> b(1, (int) x.size());
+            for (size_t i = 0; i < x.size(); ++i) b.setSample(0, (int) i, (float) x[i]);
+            w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+        };
+        std::vector<double> ref;
+        {
+            auto m = ampsurd::CaptureModel::load(juce::File(argv[3]).getFullPathName().toStdString(), rate, 512);
+            const double g = std::pow(10.0, 6.0 / 20.0);
+            ref.assign((size_t) (0.25 * rate), 0.0);
+            std::vector<double> in(512), o(512);
+            for (size_t i = 0; i < di.size(); i += 512)
+            {
+                const int k = (int) std::min<size_t>(512, di.size() - i);
+                for (int j = 0; j < k; ++j) in[(size_t) j] = di[i + (size_t) j] * g;
+                m.model->process(in.data(), o.data(), k, true);
+                ref.insert(ref.end(), o.begin(), o.begin() + k);
+            }
+        }
+        const auto diWav = dir.getChildFile("di.wav"), refWav = dir.getChildFile("reference.wav");
+        writeWavD(diWav, di);
+        writeWavD(refWav, ref);
+        std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
+        auto* e = dynamic_cast<AmpsurdEditor*>(ed.get());
+        e->refreshAll();
+        save(*ed, out.getChildFile("40_header_match_button.png"));
+        // (the window itself needs a real desktop: Xvfb here has no XInput - its view is tested directly)
+        ampsurd::ui::LookAndFeel matchLnf;
+        ampsurd::ui::MatchToneView v(proc);
+        v.setLookAndFeel(&matchLnf);
+        v.setSize(860, 710);
+        save(v, out.getChildFile("40a_match_tone_empty.png"));
+        v.setReferenceForTest(refWav);
+        v.setDiForTest(diWav);
+        v.setFoldersForTest({ dir.getFullPathName() });
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        v.startSearchForTest();
+        for (int t = 0; t < 9000 && v.isSearching(); ++t) { v.pollForTest(); pump(20); }
+        v.pollForTest();
+        const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+        const bool found = v.resultCount() >= 1 && v.resultText(0).startsWith("amp_b");
+        std::cout << (found ? "[PASS]" : "[FAIL]") << " MATCH TONE window: " << v.resultCount() << " results in " << juce::String(secs, 1)
+                  << " s, best: " << v.resultText(0) << " (" << v.statusText() << ")\n";
+        save(v, out.getChildFile("40b_match_tone_results.png"));
+        const bool applied = v.applyForTest(0, 2);
+        for (int t = 0; t < 400 && proc.getSlotStatus(2).state != AmpsurdProcessor::SlotState::loaded; ++t) { buf.clear(); proc.processBlock(buf, midi); pump(10); }
+        const bool inSlot = applied && proc.getSlotStatus(2).fileName == "amp_b" && paramValue(proc, "s3_ir_eqOn") > 0.5f
+                            && std::abs(paramValue(proc, "s3_drive") - (6.0f - (float) proc.getMasterInputDb())) < 0.6f;
+        std::cout << (inSlot ? "[PASS]" : "[FAIL]") << " MATCH TONE APPLY: slot 3 = " << proc.getSlotStatus(2).fileName << ", INPUT "
+                  << paramValue(proc, "s3_drive") << " dB (want ~ +6 - master INPUT), IR EQ on; " << v.statusText() << "\n";
+        v.showGuitarsTab(true);
+        save(v, out.getChildFile("40c_match_tone_guitars.png"));
+        // the raw guitar input for recordings, and listening instead of AMPSURD's sound
+        proc.setDiTap(true);
+        juce::AudioBuffer<float> b2(2, 256);
+        std::vector<float> got(4096);
+        float sum = 0.0f;
+        for (int k = 0; k < 4; ++k)
+        {
+            for (int i = 0; i < 256; ++i) { b2.setSample(0, i, 0.01f * (float) (i % 7)); b2.setSample(1, i, 0.0f); }
+            proc.processBlock(b2, midi);
+        }
+        const int n = proc.readDiTap(got.data(), (int) got.size());
+        for (int i = 0; i < n; ++i) sum += got[(size_t) i];
+        proc.setDiTap(false);
+        auto pv = std::make_shared<std::vector<float>>(48000, 0.25f);
+        proc.playPreview(pv);
+        float last = 0.0f;
+        for (int k = 0; k < 8; ++k) { b2.clear(); proc.processBlock(b2, midi); last = b2.getSample(0, 255); }
+        proc.playPreview(nullptr);
+        for (int k = 0; k < 8; ++k) { b2.clear(); proc.processBlock(b2, midi); }
+        float after = 0.0f; // after STOP: AMPSURD's own sound again, no longer the preview's 0.25 (effects may still ring)
+        for (int i = 0; i < 256; ++i) after = std::max(after, std::abs(b2.getSample(0, i) - 0.25f));
+        const bool tapOk = n == 1024 && sum > 1.0f && std::abs(last - 0.25f) < 0.02f && after > 0.1f;
+        std::cout << (tapOk ? "[PASS]" : "[FAIL]") << " MATCH TONE input tap (" << n << " samples) and listening (" << last << ", after STOP off the preview by " << after << ")\n";
+        v.stopAll();
+        v.setLookAndFeel(nullptr);
+        dir.deleteRecursively();
+    }
+
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 3) { std::cerr << "Usage: ui_snapshot <outDir> <a.nam> [...]\n"; return 1; }
@@ -550,6 +667,7 @@ int main(int argc, char** argv)
     juce::AudioBuffer<float> buf(2, 256);
     juce::MidiBuffer midi;
     for (int b = 0; b < 40; ++b) { buf.clear(); proc->processBlock(buf, midi); }
+    if (juce::SystemStats::getEnvironmentVariable("AMPSURD_MATCH_ONLY", "0") == "1") { matchToneChecks(*proc, out, argc, argv); proc.reset(); return 0; }
 
     // BLEND TONE through the whole plugin: a 50:50 blend of the first two amps vs. each amp alone, octave bands
     if (n >= 2)
@@ -2115,6 +2233,14 @@ int main(int argc, char** argv)
         e->showPlayer(true);
         e->refreshAll();
         save(*ed, out.getChildFile("19_player.png"));
+        // less dense (owner 2026-12-25): the metronome settings + OFFSET in a sheet over the tracks
+        if (auto* pp = findVisible<ampsurd::ui::PlayerPanel>(*ed))
+        {
+            pp->openMetroSheetForTest(true);
+            save(*ed, out.getChildFile("19z_player_click_sheet.png"));
+            std::cout << (pp->isMetroSheetOpen() ? "[PASS]" : "[FAIL]") << " PLAYER: the CLICK settings open in a sheet\n";
+            pp->openMetroSheetForTest(false);
+        }
         // CLICK track (owner 2026-12-14): the metronome's bars / beats above BACKING, IN SAVED FILES switched on
         {
             pl->setMetronome(true, 120.0, 4, false, -12.0f, 0);
@@ -3200,6 +3326,8 @@ int main(int argc, char** argv)
         if (fromPack) unpacked.deleteRecursively();
         pack.deleteFile();
     }
+
+    matchToneChecks(*proc, out, argc, argv);
 
     // 4. preset with a missing capture
     {

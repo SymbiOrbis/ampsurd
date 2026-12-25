@@ -92,6 +92,16 @@ IMPORT MIDI takes a MIDI file's tempo and time signatures. Later: MIDI drum note
 ## 3k15b. Bar length by dragging a song box's right edge (owner 2026-12-15) — IMPLEMENTED 2026-12-15, released 0.9.44
 One bar 2-8 beats (a tempo change at it + one back after it). Later maybe: extra beats repeat the groove's start.
 
+## 3k19. MATCH TONE + MY GUITARS (owner 2026-12-25) — IMPLEMENTED 2026-12-25, released in 0.9.49
+The closest capture / INPUT / AMPSURD IR / IR EQ to a reference from the own captures (same-take DI, own playing, or
+only the reference + a guitar profile); guitar profiles fit a match to the player's guitar (docs/MATCH_TONE.md).
+Possible later: file IRs and pedals in the search, a whole-mix reference (guitar separated first), a learned sound
+embedding for searching without rendering, the match over a whole song section by section.
+
+## 3k20. Player less dense + SAVE TONE icon (owner 2026-12-25) — IMPLEMENTED 2026-12-25, released in 0.9.49
+One row under the tracks (metronome settings + OFFSET in a sheet, FILE menu with SAVE AS options, BOUNCE, PROJECTS,
+the REC hint behind "?"); a disk icon on loaded slots saves the tone.
+
 ## 3k18. Video robustness review (owner 2026-12-24: "no bugs and no potential breaking points") — IMPLEMENTED 2026-12-24, released in 0.9.48
 Fixed from the review: jumps in the player (nextFrom), clock drift between the camera / screen (computer clock) and
 the sound (interface clock) measured per take and corrected in playback and saving, the Mac saving no longer waits

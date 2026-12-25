@@ -355,6 +355,10 @@ SlotComponent::SlotComponent(AmpsurdProcessor& p, int s) : proc(p), slot(s), fad
     }
     for (auto* b : { &loadButton, &editButton, &irButton, &soloButton, &muteButton, &removeButton })
         addAndMakeVisible(*b);
+    addChildComponent(saveToneButton);
+    saveToneButton.setWantsKeyboardFocus(false);
+    saveToneButton.setTooltip("Save this amp as a tone (.ampsurdtone): capture, pedals, IR, EQs, INPUT / OUTPUT");
+    saveToneButton.onClick = [this] { saveToneDialog(proc, slot, this); };
     // the part being edited (EDIT or IR open) is red like CLOSE, not white (owner 2026-12-18)
     editButton.getProperties().set("redWhenOn", true);
     irButton.getProperties().set("redWhenOn", true);
@@ -534,9 +538,10 @@ void SlotComponent::resized()
     place(row2, soloButton, false); place(row2, muteButton, false); place(row2, removeButton, true);
     r.removeFromBottom(10);
     fader.setBounds(r.removeFromRight(40).withTrimmedTop(22));
-    ecoButton.setBounds(40, 10, 44, 20);
-    gateButton.setBounds(90, 10, 50, 20);
-    playerButton.setBounds(146, 10, 34, 20);
+    ecoButton.setBounds(38, 10, 42, 20);
+    gateButton.setBounds(84, 10, 46, 20);
+    saveToneButton.setBounds(134, 10, 24, 20);
+    playerButton.setBounds(162, 10, 30, 20);
     {
         // the shown knobs side by side (GAIN alone, or GAIN + the measured tone knobs)
         auto ka = ampKnobArea();
@@ -743,6 +748,7 @@ void SlotComponent::refresh(bool isSelected, bool irEditorOpen)
     ecoButton.setVisible(st.state != AmpsurdProcessor::SlotState::empty);
     gateButton.setVisible(st.state != AmpsurdProcessor::SlotState::empty);
     gateButton.setEnabled(loaded);
+    saveToneButton.setVisible(st.state == AmpsurdProcessor::SlotState::loaded);
     playerButton.setVisible(proc.isTwoPlayersOn());
     {
         const juce::String pt = playerButton.getToggleState() ? "P2" : "P1";
@@ -3693,8 +3699,10 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
 {
     addAndMakeVisible(timeline);
     for (auto* b : { &startButton, &playButton, &pauseButton, &stopButton, &recButton, &zoomOutButton,
-                     &zoomInButton, &fitButton, &loadButton, &removeButton, &saveButton, &bounceButton, &closeButton })
+                     &zoomInButton, &fitButton, &loadButton, &removeButton, &closeButton })
         addAndMakeVisible(*b);
+    addChildComponent(saveButton);   // (FILE menu)
+    addChildComponent(bounceButton);
     startButton.onClick = [this] { player.toStart(); };
     playButton.onClick = [this] {
         if (player.isBusy())
@@ -3811,7 +3819,7 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     };
     closeButton.onClick = [this] { if (onClose) onClose(); };
     closeButton.getProperties().set("redAlways", true); // owner 2026-11-10: CLOSE is red
-    addAndMakeVisible(projectsButton);
+    addChildComponent(projectsButton); // (FILE menu)
     projectsButton.setWantsKeyboardFocus(false);
     projectsButton.setTooltip("PROJECTS: every recording is kept as a project by itself (backing, tracks, video, edits). Open any of them "
                               "again here - also after AMPSURD was closed - or start a NEW PROJECT");
@@ -3877,7 +3885,7 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     contentBox.addItem("WITH BACKING", 1);
     contentBox.addItem("WITHOUT BACKING", 2); // the recorded tracks (GUITAR + INPUT 2) only
     contentBox.setSelectedId(1, juce::dontSendNotification);
-    for (auto* c : { &formatBox, &rateBox, &contentBox }) addAndMakeVisible(*c);
+    for (auto* c : { &formatBox, &rateBox, &contentBox }) addChildComponent(*c); // chosen in SAVE AS (FILE menu)
 
     // ---- metronome (settings of this computer; the tempo is AMPSURD's TEMPO, also used by delay SYNC)
     juce::PropertiesFile::Options po;
@@ -3904,9 +3912,10 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
                             "near the speakers - it would feed back (howl). INPUT 2 is still recorded; the recorded take still plays");
     listenButton.onClick = [this] { setInput2Listen(!player.isInput2Listen()); };
     setInput2Listen(pf.getBoolValue("input2Listen", true));
-    for (auto* c : { (juce::Component*) &clickButton, (juce::Component*) &tapButton, (juce::Component*) &bpmSlider,
-                     (juce::Component*) &clickVol, (juce::Component*) &meterBox, (juce::Component*) &countInBox })
-        addAndMakeVisible(*c);
+    addAndMakeVisible(clickButton);
+    for (auto* c : { (juce::Component*) &tapButton, (juce::Component*) &bpmSlider, (juce::Component*) &clickVol, (juce::Component*) &meterBox,
+                     (juce::Component*) &countInBox })
+        metroSheet.addAndMakeVisible(*c);
     clickButton.setClickingTogglesState(true);
     clickButton.setToggleState(pf.getBoolValue("clickOn", false), juce::dontSendNotification);
     clickButton.setWantsKeyboardFocus(false);
@@ -3936,7 +3945,53 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     soundBox.addItem("BEEP", 1);
     soundBox.setSelectedId(juce::jlimit(1, 2, pf.getIntValue("clickSound", 2)), juce::dontSendNotification);
     soundBox.setTooltip("Click sound: HI-HAT (bright, cuts through distorted guitar) or BEEP");
-    addAndMakeVisible(soundBox);
+    metroSheet.addAndMakeVisible(soundBox);
+    metroSheet.addAndMakeVisible(offset);
+    metroSheet.addAndMakeVisible(sheetDoneButton);
+    addChildComponent(metroSheet);
+    sheetDoneButton.onClick = [this] { showMetroSheet(false); };
+    for (auto* b : { &metroButton, &fileButton, &helpButton })
+    {
+        addAndMakeVisible(*b);
+        b->setWantsKeyboardFocus(false);
+    }
+    metroButton.setTooltip("The metronome: tempo, TAP, time signature, sound, volume, count-in - and OFFSET (where recordings land)");
+    metroButton.onClick = [this] { showMetroSheet(!metroSheet.isVisible()); };
+    fileButton.setTooltip("SAVE AS (WAV / FLAC / MP4 video, with or without the backing), BOUNCE, PROJECTS");
+    fileButton.onClick = [this] { showFileMenu(); };
+    metroSheet.painter = [this](juce::Graphics& g) {
+        g.fillAll(raised);
+        g.setColour(lineStrong);
+        g.drawRect(metroSheet.getLocalBounds(), 1);
+        auto lab = [&g](const char* t, juce::Rectangle<int> r) { drawLabel(g, t, r, textDim, juce::Justification::centredLeft, 10.5f); };
+        lab("TEMPO", bpmSlider.getBounds().withX(12).withWidth(60));
+        lab("METER", meterBox.getBounds().withX(meterBox.getX() - 52).withWidth(50));
+        lab("SOUND", soundBox.getBounds().withX(soundBox.getX() - 52).withWidth(50));
+        lab("VOL", clickVol.getBounds().withX(12).withWidth(60));
+        lab("OFFSET", offset.getBounds().withX(offset.getX() - 60).withWidth(58));
+    };
+    metroSheet.layout = [this] {
+        auto r = metroSheet.getLocalBounds().reduced(12, 10);
+        auto row1 = r.removeFromTop(26);
+        r.removeFromTop(8);
+        auto row2 = r.removeFromTop(26);
+        row1.removeFromLeft(64);
+        bpmSlider.setBounds(row1.removeFromLeft(240));
+        row1.removeFromLeft(6);
+        tapButton.setBounds(row1.removeFromLeft(52));
+        row1.removeFromLeft(62);
+        meterBox.setBounds(row1.removeFromLeft(80));
+        row1.removeFromLeft(62);
+        soundBox.setBounds(row1.removeFromLeft(100));
+        row2.removeFromLeft(64);
+        clickVol.setBounds(row2.removeFromLeft(240));
+        row2.removeFromLeft(16);
+        countInBox.setBounds(row2.removeFromLeft(160));
+        sheetDoneButton.setBounds(row2.removeFromRight(70));
+        row2.removeFromRight(16);
+        row2.removeFromLeft(88); // "OFFSET"
+        offset.setBounds(row2);
+    };
     countInBox.addItem("NO COUNT-IN", 1);
     countInBox.addItem("COUNT-IN 1 BAR", 2);
     countInBox.addItem("COUNT-IN 2 BARS", 3);
@@ -4072,10 +4127,8 @@ void PlayerPanel::resized()
     transport.removeFromRight(14);
     infoArea = transport;
 
-    // compact rows: the timeline needs the room for three tracks (BACKING, GUITAR, INPUT 2) and their strips
-    auto save = r.removeFromBottom(24);
-    r.removeFromBottom(4);
-    auto click = r.removeFromBottom(24);
+    // one row under the tracks (owner 2026-12-25: less dense): CLICK + its settings, the beats, the messages, ?, FILE
+    auto bottom = r.removeFromBottom(26);
     r.removeFromBottom(4);
     r.removeFromTop(4);
     timeline.setBounds(r);
@@ -4089,44 +4142,80 @@ void PlayerPanel::resized()
     listenButton.setBounds(timeline.stripCell(2, 4));
     twoPlayersButton.setBounds(4, 0, 82, 16); // the strips' title row
     backMeter = takeMeter = input2Meter = {};
-    // row: metronome
     {
-        auto row = click;
+        auto row = bottom;
         clickButton.setBounds(row.removeFromLeft(70));
-        row.removeFromLeft(10);
-        bpmSlider.setBounds(row.removeFromLeft(220));
         row.removeFromLeft(6);
-        tapButton.setBounds(row.removeFromLeft(52));
-        row.removeFromLeft(10);
-        meterBox.setBounds(row.removeFromLeft(74));
-        row.removeFromLeft(6);
-        soundBox.setBounds(row.removeFromLeft(92));
+        metroButton.setBounds(row.removeFromLeft(250));
         row.removeFromLeft(14);
-        clickVol.setBounds(row.removeFromLeft(190).withTrimmedLeft(34));
-        row.removeFromLeft(14);
-        countInBox.setBounds(row.removeFromLeft(160));
-        row.removeFromLeft(14);
-        beatArea = row.removeFromLeft(140);
-    }
-    // row: save
-    {
-        auto row = save;
-        formatBox.setBounds(row.removeFromLeft(160));
-        row.removeFromLeft(6);
-        rateBox.setBounds(row.removeFromLeft(90));
-        row.removeFromLeft(6);
-        contentBox.setBounds(row.removeFromLeft(170));
-        row.removeFromLeft(6);
-        saveButton.setBounds(row.removeFromLeft(100));
-        row.removeFromLeft(6);
-        bounceButton.setBounds(row.removeFromLeft(84));
-        row.removeFromLeft(6);
-        projectsButton.setBounds(row.removeFromLeft(92));
-        row.removeFromLeft(12);
-        offset.setBounds(row.removeFromRight(180).withTrimmedLeft(52));
-        row.removeFromRight(10);
+        beatArea = row.removeFromLeft(120);
+        fileButton.setBounds(row.removeFromRight(100));
+        row.removeFromRight(8);
+        helpButton.setBounds(row.removeFromRight(28));
+        row.removeFromRight(12);
         statusArea = row;
     }
+    // the metronome sheet: over the lower tracks, above its button
+    metroSheet.setBounds(juce::Rectangle<int>(bottom.getX(), bottom.getY() - 92, juce::jmin(900, bottom.getWidth()), 88));
+    for (auto* c : { (juce::Component*) &formatBox, (juce::Component*) &rateBox, (juce::Component*) &contentBox, (juce::Component*) &saveButton,
+                     (juce::Component*) &bounceButton, (juce::Component*) &projectsButton })
+        c->setBounds({});
+}
+
+void PlayerPanel::showMetroSheet(bool on)
+{
+    metroSheet.setVisible(on);
+    if (on) metroSheet.toFront(false);
+    metroButton.setToggleState(on, juce::dontSendNotification);
+}
+
+void PlayerPanel::showFileMenu()
+{
+    using S = PlayerRecorder::State;
+    const auto st = player.getState();
+    const bool canSave = saveButton.isEnabled(), canBounce = bounceButton.isEnabled();
+    juce::PopupMenu m;
+    m.addItem(1, "SAVE AS... (audio or video)", canSave);
+    m.addItem(2, "BOUNCE (backing + take = new backing)", canBounce);
+    m.addSeparator();
+    m.addItem(3, "PROJECTS...", st != S::recording && st != S::pausedRec);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&fileButton), [this](int r) {
+        if (r == 1) saveAsDialog();
+        else if (r == 2) bounceButton.triggerClick();
+        else if (r == 3) showProjects();
+    });
+}
+
+void PlayerPanel::saveAsDialog()
+{
+    // what to save: the same choices as the old row (remembered for the next save)
+    auto* w = new juce::AlertWindow("Save as", "What should the file contain?", juce::MessageBoxIconType::NoIcon, this);
+    juce::StringArray formats, rates, contents;
+    for (int i = 0; i < formatBox.getNumItems(); ++i) formats.add(formatBox.getItemText(i));
+    for (int i = 0; i < rateBox.getNumItems(); ++i) rates.add(rateBox.getItemText(i));
+    for (int i = 0; i < contentBox.getNumItems(); ++i) contents.add(contentBox.getItemText(i));
+    w->addComboBox("format", formats, "Format");
+    w->addComboBox("rate", rates, "Sample rate");
+    w->addComboBox("content", contents, "Content");
+    auto* fb = w->getComboBoxComponent("format");
+    auto* rb = w->getComboBoxComponent("rate");
+    auto* cb = w->getComboBoxComponent("content");
+    fb->setSelectedItemIndex(formatBox.getSelectedItemIndex(), juce::dontSendNotification);
+    for (int i = 0; i < formatBox.getNumItems(); ++i) fb->setItemEnabled(i + 1, formatBox.isItemEnabled(formatBox.getItemId(i)));
+    rb->setSelectedItemIndex(rateBox.getSelectedItemIndex(), juce::dontSendNotification);
+    cb->setSelectedItemIndex(contentBox.getSelectedItemIndex(), juce::dontSendNotification);
+    auto video = [fb, rb] { rb->setEnabled(fb->getSelectedItemIndex() < PlayerRecorder::formatNames().size()); };
+    fb->onChange = video;
+    video();
+    w->addButton("SAVE...", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("CANCEL", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    w->enterModalState(true, juce::ModalCallbackFunction::create([this, w](int result) {
+        if (result != 1) return;
+        formatBox.setSelectedItemIndex(w->getComboBoxComponent("format")->getSelectedItemIndex(), juce::sendNotification);
+        rateBox.setSelectedItemIndex(w->getComboBoxComponent("rate")->getSelectedItemIndex(), juce::sendNotification);
+        contentBox.setSelectedItemIndex(w->getComboBoxComponent("content")->getSelectedItemIndex(), juce::sendNotification);
+        juce::Timer::callAfterDelay(100, [sp = juce::Component::SafePointer<PlayerPanel>(this)] { if (sp != nullptr) sp->saveAs(); });
+    }), true);
 }
 
 void PlayerPanel::paint(juce::Graphics& g)
@@ -4151,8 +4240,6 @@ void PlayerPanel::paint(juce::Graphics& g)
     g.setFont(Fonts::get().semibold(10.5f));
 
 
-    g.drawText("OFFSET", offset.getBounds().withX(offset.getX() - 52).withWidth(50), juce::Justification::centredLeft, false);
-    g.drawText("VOL", clickVol.getBounds().withX(clickVol.getX() - 34).withWidth(30), juce::Justification::centredLeft, false);
 
     // metronome: one dot per beat, the current beat lit (accent = first dot); count-in shows the beats left
     {
@@ -4204,13 +4291,21 @@ void PlayerPanel::paint(juce::Graphics& g)
                                          : "REC (R / Ctrl+R) records " + armedNames + " along with the backing track. Space = STOP.";
     // one line under the buttons' row is gone: the hint shares the status place (a message wins while it is shown)
     const juce::String st2 = player.isBusy() ? "Working... " + juce::String(juce::roundToInt(player.getProgress() * 100.0f)) + " %" : status;
-    g.drawFittedText(st2.isNotEmpty() ? st2 : hint, statusArea, juce::Justification::centredLeft, 2, 0.75f);
+    // the hint is behind "?" (owner 2026-12-25); a message is shown here while it lasts
+    if (helpButton.getTooltip() != hint) helpButton.setTooltip(hint);
+    g.drawFittedText(st2, statusArea, juce::Justification::centredLeft, 2, 0.75f);
 }
 
 void PlayerPanel::refresh()
 {
     using S = PlayerRecorder::State;
     player.poll();
+    {
+        // the metronome's settings at a glance on the button that opens them
+        const auto t = juce::String(bpmSlider.getValue(), 0) + " BPM   " + meterBox.getText() + "   " + soundBox.getText() + "   "
+                       + juce::String::charToString((juce::juce_wchar) 0x25BE);
+        if (metroButton.getButtonText() != t) metroButton.setButtonText(t);
+    }
     {
         // the automatic line-up (was a line of its own): on OFFSET, which fine-tunes it
         const auto tip = "Recordings are lined up automatically (" + juce::String(player.getCompensationMs(), 1)
@@ -6431,6 +6526,9 @@ HeaderBar::HeaderBar(AmpsurdProcessor& p) : proc(p)
     settingsButton.onClick = [this] { showSettings(); };
     presetButton.setTooltip("Presets store the complete rig: captures, mix, EQ, alignment and master");
     settingsButton.setTooltip("Settings");
+    addAndMakeVisible(matchButton);
+    matchButton.onClick = [this] { if (onMatchTone) onMatchTone(); };
+    matchButton.setTooltip("Find the capture, INPUT, IR and EQ closest to a recorded guitar sound (and record your own guitar)");
 
     for (juce::TextButton* b : { (juce::TextButton*) &undoButton, (juce::TextButton*) &redoButton, &aButton, &bButton, &copyAbButton })
     {
@@ -6463,17 +6561,37 @@ void HeaderBar::resized()
     r.removeFromRight(8);
     saveButton.setBounds(r.removeFromRight(64));
     r.removeFromRight(12);
-    presetButton.setBounds(r.removeFromRight(260));
-    r.removeFromRight(80); // "PRESET" label
-    copyAbButton.setBounds(r.removeFromRight(92));
+    presetButton.setBounds(r.removeFromRight(190));
+    r.removeFromRight(64); // "PRESET" label
+    matchButton.setBounds(r.removeFromRight(104)); // MATCH TONE (owner 2026-12-25)
+    r.removeFromRight(12);
+    copyAbButton.setBounds(r.removeFromRight(84));
     r.removeFromRight(6);
     bButton.setBounds(r.removeFromRight(32));
     r.removeFromRight(4);
     aButton.setBounds(r.removeFromRight(32));
-    r.removeFromRight(16);
+    r.removeFromRight(10);
     redoButton.setBounds(r.removeFromRight(32));
     r.removeFromRight(6);
     undoButton.setBounds(r.removeFromRight(32));
+}
+
+void DiskButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    getLookAndFeel().drawButtonBackground(g, *this, findColour(juce::TextButton::buttonColourId), highlighted, down);
+    // a floppy disk: body with a cut corner, the shutter at the top, the label below
+    const auto r = getLocalBounds().toFloat().withSizeKeepingCentre(12.0f, 12.0f);
+    juce::Path body;
+    body.startNewSubPath(r.getX(), r.getY());
+    body.lineTo(r.getRight() - 3.0f, r.getY());
+    body.lineTo(r.getRight(), r.getY() + 3.0f);
+    body.lineTo(r.getRight(), r.getBottom());
+    body.lineTo(r.getX(), r.getBottom());
+    body.closeSubPath();
+    g.setColour(isEnabled() ? (highlighted ? colours::text : colours::textDim) : colours::textFaint);
+    g.strokePath(body, juce::PathStrokeType(1.3f));
+    g.fillRect(r.getX() + 3.0f, r.getY() + 0.5f, 5.0f, 3.5f);                        // the shutter
+    g.drawRect(r.getX() + 2.5f, r.getY() + 7.0f, r.getWidth() - 5.0f, 4.5f, 1.0f); // the label
 }
 
 void ArrowButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
@@ -6515,7 +6633,7 @@ void HeaderBar::paint(juce::Graphics& g)
         g.setFont(Fonts::get().semibold(24.0f).withExtraKerningFactor(0.16f));
         g.drawText("AMPSURD", getLocalBounds().reduced(24, 0), juce::Justification::centredLeft, false);
     }
-    drawLabel(g, "PRESET", { presetButton.getX() - 64, 0, 56, getHeight() }, textDim, juce::Justification::centredRight);
+    drawLabel(g, "PRESET", { presetButton.getX() - 60, 0, 54, getHeight() }, textDim, juce::Justification::centredRight);
     if (status.isNotEmpty()) // MIDI learn / last footswitch action, under the buttons
     {
         g.setColour(accent);

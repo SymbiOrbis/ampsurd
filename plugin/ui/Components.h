@@ -58,6 +58,14 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------------
+// SAVE TONE on a slot (owner 2026-12-25: "not obvious that a tone can be saved from the slot"): a small disk icon
+class DiskButton final : public juce::TextButton
+{
+public:
+    void paintButton(juce::Graphics&, bool highlighted, bool down) override;
+};
+
+
 class SlotComponent final : public juce::Component,
                             public juce::FileDragAndDropTarget,
                             public juce::DragAndDropTarget,
@@ -98,6 +106,7 @@ private:
     juce::TextButton loadButton { "LOAD NAM" }, editButton { "EDIT" }, irButton { "ADD IR" },
                      soloButton { "SOLO" }, muteButton { "MUTE" }, removeButton { "REMOVE" }, ecoButton { "ECO" },
                      gateButton { "GATE" }; // this amp's own noise gate: lit = on (owner 2026-11-12)
+    DiskButton saveToneButton;    // SAVE TONE (disk icon, loaded slots)
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ecoAtt, gateAtt, playerAtt;
     juce::TextButton playerButton { "P1" }; // TWO PLAYERS: whose amp (P1 / P2), shown only while TWO PLAYERS is on
     double removeArmedAt = -1.0; // REMOVE needs a second click within 3 s
@@ -630,6 +639,7 @@ public:
     std::function<void()> onToggleFullScreen; // settings menu -> Full screen (standalone app only; null in a DAW)
     std::function<void()> onToggleTwoPlayers; // settings menu -> Two players
     std::function<bool()> isFullScreen;
+    std::function<void()> onMatchTone; // MATCH TONE: opens its window
 
     // SAVE AS writes what the chosen file type says: .ampsurd = the preset, .ampsurdpack = a pack (preset +
     // the NAM / IR files it uses + README, the same as PRESET -> Export pack). Public for the tests.
@@ -654,6 +664,7 @@ private:
     juce::TextButton presetButton, saveButton { "SAVE" }, saveAsButton { "SAVE AS" }, settingsButton;
     ArrowButton undoButton { false }, redoButton { true };
     juce::TextButton aButton { "A" }, bButton { "B" }, copyAbButton;
+    juce::TextButton matchButton { "MATCH TONE" };
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String presetName, status;
 };
@@ -858,6 +869,24 @@ private:
     juce::Slider bpmSlider, clickVol;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAtt;
     juce::ComboBox meterBox, countInBox, soundBox;
+    // less dense (owner 2026-12-25): the metronome's settings and OFFSET in a sheet opened from the bottom row, the
+    // file actions (SAVE AS with its format, BOUNCE, PROJECTS) in one FILE menu, the REC hint behind a "?"
+    struct Sheet final : public juce::Component
+    {
+        std::function<void(juce::Graphics&)> painter;
+        std::function<void()> layout;
+        void paint(juce::Graphics& g) override { if (painter) painter(g); }
+        void resized() override { if (layout) layout(); }
+    };
+    Sheet metroSheet;
+    juce::TextButton metroButton, fileButton { "FILE" }, helpButton { "?" }, sheetDoneButton { "DONE" };
+    void showMetroSheet(bool on);
+    void showFileMenu();
+    void saveAsDialog(); // the format / rate / content, then the file
+public:
+    bool isMetroSheetOpen() const { return metroSheet.isVisible(); } // tests
+    void openMetroSheetForTest(bool on) { showMetroSheet(on); }
+private:
     std::vector<double> taps;
     juce::Rectangle<int> beatArea;
     std::unique_ptr<juce::FileChooser> chooser;

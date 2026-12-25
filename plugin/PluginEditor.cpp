@@ -109,7 +109,7 @@ void AmpsurdEditor::Content::resized()
 {
     auto r = getLocalBounds();
     header.setBounds(r.removeFromTop(56));
-    playerButton.setBounds(210, 13, 150, 30);
+    playerButton.setBounds(210, 13, 124, 30);
     footer.setBounds(r.removeFromBottom(40));
     r = r.reduced(24, 0);
     r.removeFromTop(8);
@@ -164,6 +164,7 @@ AmpsurdEditor::AmpsurdEditor(AmpsurdProcessor& p) : AudioProcessorEditor(&p), pr
     content.log.onClose = [this] { timerCallback(); };
     content.footer.onCpuClicked = [this] { showLog(!content.log.isVisible()); };
     content.header.onShowLog = [this] { showLog(true); };
+    content.header.onMatchTone = [this] { openMatchTone(); };
     // TWO PLAYERS (owner 2026-11-12): settings menu; the cards then show P1 / P2
     content.header.onToggleTwoPlayers = [this] { setTwoPlayers(!proc.isTwoPlayersOn()); };
     if (content.playerPanel) content.playerPanel->onSetTwoPlayers = [this](bool on) { setTwoPlayers(on); };
@@ -280,8 +281,19 @@ bool AmpsurdEditor::keyPressed(const juce::KeyPress& key)
     return false;
 }
 
+void AmpsurdEditor::openMatchTone()
+{
+    if (matchWindow != nullptr) { matchWindow->toFront(true); return; }
+    matchWindow = std::make_unique<ampsurd::ui::MatchToneWindow>(proc, [this] {
+        // closed: deleted after the click has been handled
+        juce::MessageManager::callAsync([sp = juce::Component::SafePointer<AmpsurdEditor>(this)] { if (sp != nullptr) sp->matchWindow.reset(); });
+    });
+}
+
 AmpsurdEditor::~AmpsurdEditor()
 {
+    if (matchWindow != nullptr) matchWindow->getView().stopAll();
+    matchWindow.reset();
     stopTimer();
     proc.setTunerVisible(false);
     content.setLookAndFeel(nullptr);

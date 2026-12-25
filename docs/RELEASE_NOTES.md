@@ -21,6 +21,20 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.49 (beta)
+
+- MATCH TONE (top bar): load a recorded guitar sound (the reference), and AMPSURD finds the closest capture among the
+  captures on your computer, with its INPUT, an AMPSURD IR and an IR EQ. Most exact with the DI of the same
+  recording (e.g. a collaborator's DI + final sound, or a multitrack with a DI track); it also works with your own
+  playing of the part, or with only the reference. LISTEN switches between the reference and the result on the same
+  notes; APPLY loads it into a slot (Ctrl+Z undoes it); SAVE AS TONE keeps it. Details: docs/MATCH_TONE.md.
+- MY GUITARS (in MATCH TONE): record your guitar once (about 1 1/2 minutes, AMPSURD shows what to play). MATCH TONE
+  then fits a found sound to your guitar, or uses it when there is no DI.
+- Player less dense: one row under the tracks instead of two. The metronome's settings (tempo, TAP, time signature,
+  sound, volume, count-in) and OFFSET open from the button next to CLICK; SAVE AS (with format, sample rate and
+  content), BOUNCE and PROJECTS are in the FILE menu; the REC hint is behind "?". The tracks got the room.
+- Save tone from the slot: a disk icon next to GATE on every loaded amp.
+
 ## AMPSURD 0.9.48 (beta)
 
 - Video player (camera window, EDIT, CLIPS): a jump to a later point goes straight to the picture there - the picture

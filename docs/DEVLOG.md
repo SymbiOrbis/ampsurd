@@ -6,6 +6,34 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-25 — 0.9.49: MATCH TONE, MY GUITARS, a less dense player, SAVE TONE icon - Claude (Opus 5.5)
+
+- Owner: tone matching like TONE3000's Search by Audio but from the own captures ("let's include this into ampsurd"),
+  a guitar "digital twin", "release everything together"; the player's recording section too dense; saving tones
+  from the slot not obvious. Implemented:
+  - core/ToneMatch (framework independent): onsets alignment (5 ms, then 1 ms; confidence >= 8 = the same take),
+    long-term 1/3-octave spectra (8192 Welch, active frames), the AMPSURD IRs tried in the spectrum, IR EQ fit (8
+    bells + cuts, iterative on ParametricEq::magnitudeDb), dynamics = output-vs-DI level slope on steady 20 ms blocks
+    with the IR + EQ applied per band (a cabinet changes it), two passes (all captures 6 s x 3 drives, Lite;
+    best 6 x 16 s x 7 drives around their best + 1 dB either side, the best IR row every 5 mm), worker threads,
+    cancel; refit() for another guitar's DI; closeness %.
+  - plugin/ui/MatchTone: the window (MATCH / MY GUITARS), file reading + resampling, candidates (.nam, AMPSURD amp
+    steps), tone XML for APPLY / SAVE AS TONE (INPUT = match gain - master INPUT), listening (renderChain: capture,
+    IR, IR EQ; both at -20 dBFS), guitar profiles (Documents/AMPSURD/Guitars: WAV + .ampsurdguitar with the level).
+  - Processor: a raw guitar input tap (AbstractFifo) for recordings; a preview voice that replaces the output (10 ms
+    fades); calibrationTrimFor(info).
+  - Header: MATCH TONE button (preset box 190, PLAYER / REC 124 wide). Player: one row under the tracks (CLICK, the
+    settings button showing "120 BPM 4/4 HI-HAT", beats, messages, ?, FILE); the metronome settings + OFFSET in a
+    sheet; SAVE AS asks format / rate / content. Slot: DiskButton (SAVE TONE) next to GATE.
+- Files: core/include/ampsurd/ToneMatch.h, core/src/ToneMatch.cpp, tools/match_test.cpp, plugin/ui/MatchTone.h/.cpp,
+  PluginProcessor.h/.cpp, PluginEditor.h/.cpp, ui/Components.h/.cpp, tests/ui_snapshot.cpp, CI, docs/MATCH_TONE.md.
+- Tested: match_test ALL PASS on Linux (A2 found at its drive with the same speaker x mic, IR + EQ within 0.6 dB,
+  other playing, refusal, cancel); ui_snapshot MATCH TONE window / APPLY / input tap / listening; recorder_test.
+  Not tried by a person with real recordings, guitars or a big library; the window itself was not opened here (the
+  test display has no XInput) - its view was.
+
+---
+
 ## 2026-12-24 — 0.9.48: video robustness review fixes - Claude (Opus 5.5)
 
 - Owner: review the video functions for future bugs; then "Please fix everything and publish" ("no bugs and no

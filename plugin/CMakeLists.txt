@@ -55,6 +55,7 @@ target_sources(Ampsurd PRIVATE
   ui/DrumEditor.cpp
   ui/CabIrMatrix.cpp
   ui/LogPanel.cpp
+  ui/MatchTone.cpp
   AmpProfileFile.cpp
   standalone/StandaloneApp.cpp
   player/PlayerRecorder.cpp

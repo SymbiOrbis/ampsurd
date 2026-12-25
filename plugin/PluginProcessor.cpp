@@ -959,6 +959,14 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
             inPeak = juce::jmax(inPeak, std::abs(x));
             inBuffer[(size_t) i] = x;
         }
+        if (diTapOn.load(std::memory_order_relaxed)) // MATCH TONE recording: the raw guitar (what does not fit is left out)
+        {
+            int s1 = 0, n1 = 0, s2 = 0, n2 = 0;
+            diTapFifo.prepareToWrite(n, s1, n1, s2, n2);
+            if (n1 > 0) std::copy(rawBuffer.begin(), rawBuffer.begin() + n1, diTapRing.begin() + s1);
+            if (n2 > 0) std::copy(rawBuffer.begin() + n1, rawBuffer.begin() + n1 + n2, diTapRing.begin() + s2);
+            diTapFifo.finishedWrite(n1 + n2);
+        }
         if (two)
         {
             // player 2: the same INPUT, the same delayed dry signal for BYPASS
@@ -1098,6 +1106,27 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
                     L[i] *= 1.0 - outMuteMix;
                     R[i] *= 1.0 - outMuteMix;
                 }
+        }
+        if (previewActive.load(std::memory_order_relaxed) || previewMix > 0.0)
+        {
+            // MATCH TONE listening: the reference / the result instead of AMPSURD's sound (10 ms fades)
+            const juce::SpinLock::ScopedTryLockType tl(previewLock);
+            const std::vector<float>* pv = tl.isLocked() ? previewBuf.get() : nullptr;
+            const double step = 1.0 / (0.010 * currentSampleRate.load(std::memory_order_relaxed));
+            size_t pos = previewPos.load(std::memory_order_relaxed);
+            for (int i = 0; i < n; ++i)
+            {
+                const bool playing = pv != nullptr && previewActive.load(std::memory_order_relaxed) && pos < pv->size();
+                previewMix = playing ? juce::jmin(1.0, previewMix + step) : juce::jmax(0.0, previewMix - step);
+                const double p = playing ? (double) (*pv)[pos++] : 0.0;
+                L[i] = L[i] * (1.0 - previewMix) + p * previewMix;
+                R[i] = R[i] * (1.0 - previewMix) + p * previewMix;
+            }
+            if (pv != nullptr)
+            {
+                previewPos.store(pos, std::memory_order_relaxed);
+                if (pos >= pv->size()) previewActive.store(false, std::memory_order_relaxed);
+            }
         }
         for (int i = 0; i < n; ++i)
         {
@@ -3097,4 +3126,34 @@ void AmpsurdProcessor::drainEventLog()
         lastDriverXRuns = n;
     }
     recentWorkMs.store(0.0f);
+}
+
+// ---------------------------------------------------------------------------------------------
+// MATCH TONE / MY GUITARS: recording the guitar, listening (message thread)
+// ---------------------------------------------------------------------------------------------
+void AmpsurdProcessor::setDiTap(bool on)
+{
+    if (on && !diTapOn.load()) diTapFifo.reset(); // (nothing writes while it is off)
+    diTapOn.store(on);
+}
+
+int AmpsurdProcessor::readDiTap(float* dst, int maxSamples)
+{
+    int s1 = 0, n1 = 0, s2 = 0, n2 = 0;
+    diTapFifo.prepareToRead(maxSamples, s1, n1, s2, n2);
+    if (n1 > 0) std::copy(diTapRing.begin() + s1, diTapRing.begin() + s1 + n1, dst);
+    if (n2 > 0) std::copy(diTapRing.begin() + s2, diTapRing.begin() + s2 + n2, dst + n1);
+    diTapFifo.finishedRead(n1 + n2);
+    return n1 + n2;
+}
+
+void AmpsurdProcessor::playPreview(std::shared_ptr<const std::vector<float>> mono, size_t fromSample)
+{
+    if (mono == nullptr) { previewActive.store(false); return; } // fades out; the buffer stays until the next one
+    {
+        const juce::SpinLock::ScopedLockType l(previewLock);
+        previewBuf = std::move(mono);
+        previewPos.store(fromSample);
+    }
+    previewActive.store(true);
 }

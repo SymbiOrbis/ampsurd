@@ -426,7 +426,33 @@ public:
     // The 30 Hz housekeeping (normally run by the message-thread timer): for tests / tools without a message loop.
     void runHousekeeping() { timerCallback(); }
 
+    // --- MATCH TONE / MY GUITARS (owner 2026-12-25) ---
+    // the raw guitar input (the selected input, before INPUT) for a recording in the MATCH TONE window
+    void setDiTap(bool on);                                   // message thread; on = from now
+    int readDiTap(float* dst, int maxSamples);                // message thread: what came in since the last call
+    bool isDiTapOn() const { return diTapOn.load(); }
+    // listening in the window: a mono sound at the session rate instead of AMPSURD's output (faded in / out);
+    // nullptr = stop. Position in samples; it stops by itself at the end.
+    void playPreview(std::shared_ptr<const std::vector<float>> mono, size_t fromSample = 0);
+    bool isPreviewPlaying() const { return previewActive.load(); }
+    size_t getPreviewPosition() const { return previewPos.load(); }
+    // the input calibration AMPSURD applies for a capture (dB) - the same as when it plays in a slot without pedals
+    double calibrationTrimFor(const ampsurd::CaptureInfo& info) const
+    {
+        return trimDbFor(calibrateOn.load(), interfaceDbu.load(), info.hasInputLevel ? info.inputLevelDbu : std::numeric_limits<double>::quiet_NaN());
+    }
+    double getMasterInputDb() const { return inputParam->load(); }
+
 private:
+    std::atomic<bool> diTapOn { false };
+    juce::AbstractFifo diTapFifo { 1 << 20 };
+    std::vector<float> diTapRing = std::vector<float>((size_t) (1 << 20));
+    juce::SpinLock previewLock;
+    std::shared_ptr<const std::vector<float>> previewBuf; // guarded by previewLock
+    std::atomic<bool> previewActive { false };
+    std::atomic<size_t> previewPos { 0 };
+    double previewMix = 0.0; // audio thread
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void timerCallback() override;
 

@@ -12,7 +12,7 @@
 //   * with the reference's own DI (lined up by the note onsets): how the loudness follows the playing (compression /
 //     gain: the slope of the output level against the DI level, 10 ms blocks)
 // Two passes: all captures briefly at 3 drives (their Lite model if they have one), then the best ones longer at 7
-// drives and the IR positions in finer steps.
+// drives around their best (then 1 dB either side) and the IR positions in finer steps.
 //
 // Framework independent, no audio thread. run() blocks (worker threads inside); progress() can cancel.
 
@@ -78,7 +78,7 @@ struct Options
     Mode mode = Mode::sameTake;
     bool tryIrs = true;                    // AMPSURD IRs (for amp-only captures); "no IR" is always tried too
     std::vector<double> coarseDrives { -6.0, 0.0, 6.0 };
-    std::vector<double> fineDrives { -12.0, -8.0, -4.0, 0.0, 4.0, 8.0, 12.0 };
+    std::vector<double> fineSteps { -8.0, -4.0, -2.0, 0.0, 2.0, 4.0, 8.0 }; // around the first pass's best, then +-1 dB
     double coarseSeconds = 6.0, fineSeconds = 16.0;
     int keep = 6;                          // captures in the second pass / results
     int threads = 0;                       // 0 = cores - 1

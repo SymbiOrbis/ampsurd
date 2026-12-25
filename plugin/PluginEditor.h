@@ -8,6 +8,7 @@
 #include "PluginProcessor.h"
 #include "ui/CabIrMatrix.h"
 #include "ui/LogPanel.h"
+#include "ui/MatchTone.h"
 #include "ui/Components.h"
 #include "ui/DoublerPanel.h"
 #include "ui/EnhancePanel.h"
@@ -94,6 +95,11 @@ private:
 
     AmpsurdProcessor& proc;
     ampsurd::ui::LookAndFeel lnf;
+    std::unique_ptr<ampsurd::ui::MatchToneWindow> matchWindow; // MATCH TONE (owner 2026-12-25)
+public:
+    ampsurd::ui::MatchToneWindow* getMatchWindowForTest() { return matchWindow.get(); }
+    void openMatchTone();
+private:
     Content content;
     juce::TooltipWindow tooltips { this, 600 };
     int selected = -1;

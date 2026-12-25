@@ -571,7 +571,7 @@ Report run(const std::vector<double>& di, const std::vector<double>& ref, const 
     std::atomic<bool> stop { false };
     std::mutex lock;
     std::atomic<int> done { 0 };
-    const int total = (int) cands.size() * (int) o.coarseDrives.size() + o.keep * (int) o.fineDrives.size();
+    const int total = (int) cands.size() * (int) o.coarseDrives.size() + o.keep * ((int) o.fineSteps.size() + 2);
     auto tick = [&](const std::string& what) {
         const int d = ++done;
         if (o.progress && !o.progress(std::min(1.0, (double) d / std::max(1, total)), what)) stop = true;
@@ -622,8 +622,15 @@ Report run(const std::vector<double>& di, const std::vector<double>& ref, const 
     parallel((int) order.size(), [&](int k) {
         const auto& c = cands[(size_t) order[(size_t) k]];
         Best b;
-        for (double drive : o.fineDrives)
+        std::vector<double> drives;
+        const double base = first[(size_t) order[(size_t) k]].drive;
+        for (double st : o.fineSteps) drives.push_back(std::clamp(base + st, -30.0, 30.0));
+        std::sort(drives.begin(), drives.end());
+        drives.erase(std::unique(drives.begin(), drives.end()), drives.end());
+        const size_t firstRound = drives.size();
+        for (size_t di_ = 0; di_ < drives.size(); ++di_)
         {
+            const double drive = drives[di_];
             if (stop) return;
             std::string err;
             const auto r = render(c, false, drive, di, fine.from, fine.len, same ? &fine.diEnv : nullptr, o, err);
@@ -660,6 +667,11 @@ Report run(const std::vector<double>& di, const std::vector<double>& ref, const 
             res.referenceDb = fine.refDb;
             out[(size_t) k] = res;
             have[(size_t) k] = true;
+            if (di_ + 1 == firstRound) // then 1 dB either side of the best
+            {
+                drives.push_back(b.drive - 1.0);
+                drives.push_back(b.drive + 1.0);
+            }
         }
     });
     if (stop) { rep.cancelled = true; return rep; }
