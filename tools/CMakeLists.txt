@@ -55,3 +55,6 @@ add_executable(amp_profile_test amp_profile_test.cpp ${ADT_WAV})
 target_include_directories(amp_profile_test PRIVATE "${audiodsptools_SOURCE_DIR}/dsp" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(amp_profile_test PRIVATE AMPSURD_SOURCE_DIR="${PROJECT_SOURCE_DIR}" _USE_MATH_DEFINES)
 target_link_libraries(amp_profile_test PRIVATE ampsurd_core)
+
+add_executable(match_test match_test.cpp)
+target_link_libraries(match_test PRIVATE ampsurd_core)
