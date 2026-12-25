@@ -12,6 +12,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "ampsurd/CaptureAnalyzer.h"
+#include "ampsurd/TightLow.h"
 #include "EventLog.h"
 #include "ampsurd/CaptureModel.h"
 #include "ampsurd/Effects.h"
@@ -144,13 +145,21 @@ public:
    #else
     bool isDoublerOn() const { return false; }
    #endif
+    // --- LOW END (HiMMP study, owner 2026-12-25): TIGHT LOW, LOW MONO (parameters, in presets); MONO check (not saved) ---
+    ampsurd::TightLowSettings readTightLow() const noexcept;
+    ampsurd::LowMonoSettings readLowMono() const noexcept;
+    bool isTightLowOn() const { return lowParams.tlOn->load() > 0.5f; }
+    bool isLowMonoOn() const { return lowParams.monoOn->load() > 0.5f; }
+    float getAndResetTightLowDb() { return std::max(tightLow.getAndResetMaxReductionDb(), tightLow2.getAndResetMaxReductionDb()); }
+    void setMonoCheck(bool on) { monoCheck.store(on); }
+    bool isMonoCheckOn() const { return monoCheck.load(); }
     // --- ENHANCE (owner 2026-12-02): quick help for a dull tone - SPARKLE, PICK, MUD (docs/ENHANCE.md) ---
     ampsurd::EnhancerSettings readEnhance() const noexcept;
     bool isEnhanceOn() const { return enhParams.on->load() > 0.5f; }
     float getAndResetEnhanceSparkleDb() { return enhancer.getAndResetSparkleDb(); }
     float getAndResetEnhancePickDb() { return enhancer.getAndResetPickDb(); }
     float getAndResetEnhanceMudDb() { return enhancer.getAndResetMudDb(); }
-    bool isFxActive(int which) const;                   // 0 delay 1, 1 delay 2, 2 reverb, 3 flanger, 4 pitch (ON switch)
+    bool isFxActive(int which) const;                   // 0 delay 1, 1 delay 2, 2 reverb, 3 flanger, 4 pitch, 5 low end (ON switch)
 
     // --- Global EQ ---
     bool isGlobalEqOn() const { return globalEqParams.eqOn->load() > 0.5f; }
@@ -581,6 +590,11 @@ private:
    #endif
     // ENHANCE: after the gate, before DOUBLER and the effects (player 2: its own, same settings)
     ampsurd::Enhancer enhancer, enhancer2;
+    ampsurd::TightLow tightLow, tightLow2;  // own detector per player
+    ampsurd::LowMono lowMono, lowMono2;
+    struct { std::atomic<float> *tlOn = nullptr, *tlAmount = nullptr, *tlFreq = nullptr, *tlSens = nullptr, *monoOn = nullptr, *monoFreq = nullptr; } lowParams;
+    std::atomic<float>* revLowCut = nullptr;
+    std::atomic<bool> monoCheck { false };
     struct EnhParams { std::atomic<float>* on = nullptr, *amount = nullptr, *sparkleOn = nullptr, *sparkle = nullptr, *pickOn = nullptr,
                        *pick = nullptr, *mudOn = nullptr, *mud = nullptr; } enhParams;
    #if AMPSURD_DOUBLER

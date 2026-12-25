@@ -47,7 +47,7 @@ ReverbPreset reverbTypeDefaults(ReverbType t) noexcept
     switch (t)
     {
         case ReverbType::room:      return { 0.7f, 5.0f, 6000.0f };
-        case ReverbType::hall:      return { 2.2f, 20.0f, 7000.0f };
+        case ReverbType::hall:      return { 1.5f, 20.0f, 7000.0f }; // (2.2 s until 0.9.48)
         case ReverbType::plate:     return { 1.6f, 0.0f, 9000.0f };
         case ReverbType::cathedral: return { 5.5f, 45.0f, 5000.0f };
         case ReverbType::ambience:  return { 0.4f, 0.0f, 8000.0f };
@@ -215,6 +215,7 @@ double Reverb::Allpass::process(double x, double g) noexcept
 void Reverb::prepare(double sampleRate)
 {
     sr = sampleRate;
+    hpFreq = -1.0f; // (the LOW CUT at this rate)
     const int preSize = nextPow2((int) std::ceil(0.30 * sr) + (int) std::ceil(0.05 * kMaxSize * sr) + 8);
     preL.assign((size_t) preSize, 0.0);
     preR.assign((size_t) preSize, 0.0);
@@ -284,6 +285,7 @@ void Reverb::reset() noexcept
     pendingType = -1;
     idle = true;
     quiet = 0;
+    hpL.z1 = hpL.z2 = hpR.z1 = hpR.z2 = 0.0;
 }
 
 void Reverb::process(const double* inL, const double* inR, double* outL, double* outR, int n, const ReverbSettings& s) noexcept
@@ -308,6 +310,26 @@ void Reverb::process(const double* inL, const double* inR, double* outL, double*
     const double duckStep = 1.0 / (0.015 * sr);
 
     const double norm = 1.0 / std::sqrt((double) kLines);
+    if (s.lowCutHz != hpFreq)
+    {
+        hpFreq = s.lowCutHz;
+        const double f = std::clamp((double) s.lowCutHz, 20.0, 0.45 * sr), w = 2.0 * 3.14159265358979323846 * f / sr;
+        const double c = std::cos(w), alpha = std::sin(w) / (2.0 * 0.7071067811865476), a0 = 1.0 + alpha;
+        for (auto* h : { &hpL, &hpR })
+        {
+            h->b0 = (1.0 + c) * 0.5 / a0;
+            h->b1 = -(1.0 + c) / a0;
+            h->b2 = (1.0 + c) * 0.5 / a0;
+            h->a1 = -2.0 * c / a0;
+            h->a2 = (1.0 - alpha) / a0;
+        }
+    }
+    auto hp = [](Hp& h, double x) {
+        const double y = h.b0 * x + h.z1;
+        h.z1 = h.b1 * x - h.a1 * y + h.z2;
+        h.z2 = h.b2 * x - h.a2 * y;
+        return y;
+    };
 
     for (int i = 0; i < n; ++i)
     {
@@ -337,8 +359,8 @@ void Reverb::process(const double* inL, const double* inR, double* outL, double*
             duck = approach(duck, 1.0, duckStep);
 
         // pre-delay (input written once, read at the pre-delay and the early-reflection taps)
-        preL[(size_t) prePos] = inL[i] * smoothstep(inGain);
-        preR[(size_t) prePos] = inR[i] * smoothstep(inGain);
+        preL[(size_t) prePos] = hp(hpL, inL[i]) * smoothstep(inGain);
+        preR[(size_t) prePos] = hp(hpR, inR[i]) * smoothstep(inGain);
         auto tapRead = [&](const std::vector<double>& b, double d) { return hermite(b, preMask, prePos - (d < 2.0 ? std::round(d) : d)); };
         auto earlyAndPre = [&](double preD, double& pl, double& pr, double& el, double& er) {
             pl = tapRead(preL, preD);

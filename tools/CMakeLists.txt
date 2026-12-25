@@ -58,3 +58,6 @@ target_link_libraries(amp_profile_test PRIVATE ampsurd_core)
 
 add_executable(match_test match_test.cpp)
 target_link_libraries(match_test PRIVATE ampsurd_core)
+
+add_executable(lowend_test lowend_test.cpp)
+target_link_libraries(lowend_test PRIVATE ampsurd_core)

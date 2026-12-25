@@ -98,6 +98,18 @@ only the reference + a guitar profile); guitar profiles fit a match to the playe
 Possible later: file IRs and pedals in the search, a whole-mix reference (guitar separated first), a learned sound
 embedding for searching without rendering, the match over a whole song section by section.
 
+## 3k21. HiMMP study: low end (owner 2026-12-25) — IMPLEMENTED 2026-12-25, released in 0.9.49
+TIGHT LOW (dynamic low band for palm mutes), LOW MONO (output lows in mono), MONO check, reverb LOW CUT + 1.5 s
+default decay, Global EQ preset "Metal Mix (low cut 70 Hz)". Later (owner, not now):
+- RECORD DOUBLE in the recorder: record a riff, record it again, the takes panned L / R automatically (4 takes =
+  quad tracking) - DOUBLER.md names this as the next step.
+- DOUBLER "L/R DIFFERENCE": slightly opposite EQ tilt on the left and right takes - width without phase problems
+  (Scheps / Exeter approach).
+- Plugin sidechain: the guitar's low band ducked when a kick on the sidechain input hits (Buster Odeholm sidechains
+  guitars and bass to the kick).
+- A bass preset with Frankenstein: a clean amp for the lows, a distorted amp for the highs (split-band bass
+  distortion).
+
 ## 3k20. Player less dense + SAVE TONE icon (owner 2026-12-25) — IMPLEMENTED 2026-12-25, released in 0.9.49
 One row under the tracks (metronome settings + OFFSET in a sheet, FILE menu with SAVE AS options, BOUNCE, PROJECTS,
 the REC hint behind "?"); a disk icon on loaded slots saves the tone.

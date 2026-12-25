@@ -1983,8 +1983,8 @@ std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> FxSection:
 
 FxSection::FxSection(AmpsurdProcessor& p) : proc(p)
 {
-    const char* names[5] = { "DELAY 1", "DELAY 2", "REVERB", "FLANGER", "PITCH" };
-    for (int i = 0; i < 5; ++i)
+    const char* names[6] = { "DELAY 1", "DELAY 2", "REVERB", "FLANGER", "PITCH", "LOW END" };
+    for (int i = 0; i < 6; ++i)
     {
         selector[(size_t) i].setButtonText(names[i]);
         selector[(size_t) i].onClick = [this, i] { select(i); };
@@ -2033,7 +2033,24 @@ FxSection::FxSection(AmpsurdProcessor& p) : proc(p)
     rRows[0] = makeRow("DECAY", "fxRevDecay");
     rRows[1] = makeRow("PRE-DELAY", "fxRevPreDelay");
     rRows[2] = makeRow("TONE", "fxRevTone");
-    rRows[3] = makeRow("LEVEL", "fxRevLevel");
+    rRows[3] = makeRow("LOW CUT", "fxRevLowCut"); // (HiMMP study, owner 2026-12-25)
+    rRows[4] = makeRow("LEVEL", "fxRevLevel");
+    rRows[3].slider->setTooltip("No reverb below this frequency: the reverb does not muddy the low mids (default 150 Hz)");
+
+    buttonAtts.push_back(attachButton(tlOn, "tlOn"));
+    buttonAtts.push_back(attachButton(lmOn, "lowMonoOn"));
+    tlOn.setTooltip("TIGHT LOW: turns the lows (below FREQ) down when they boom - on palm mutes - by at most AMOUNT; open chords stay "
+                    "full. HiMMP study: most metal producers do this on rhythm guitars (about 2-3 dB)");
+    lmOn.setTooltip("LOW MONO: everything below MONO BELOW in mono, centred (amps panned L / R keep their width above it). "
+                    "After everything else, also after DOUBLER's own LOW MONO");
+    lRows[0] = makeRow("AMOUNT", "tlAmount");
+    lRows[1] = makeRow("FREQ", "tlFreq");
+    lRows[2] = makeRow("SENS", "tlSens");
+    lRows[3] = makeRow("MONO BELOW", "lowMonoFreq");
+    lRows[0].slider->setTooltip("The most the lows are turned down (0 - 6 dB; 2 - 3 dB is typical)");
+    lRows[1].slider->setTooltip("Below this the lows are controlled (100 - 250 Hz)");
+    lRows[2].slider->setTooltip("How easily it reacts: 50 % = hard palm mutes get the full AMOUNT, normal open chords hardly anything");
+    lRows[3].slider->setTooltip("LOW MONO: below this frequency the output is mono (80 - 200 Hz)");
 
     fOn.setButtonText("ON");
     buttonAtts.push_back(attachButton(fOn, "fxFlOn"));
@@ -2079,7 +2096,7 @@ void FxSection::tap()
 void FxSection::select(int which)
 {
     selected = which;
-    for (int i = 0; i < 5; ++i) selector[(size_t) i].setToggleState(i == which, juce::dontSendNotification);
+    for (int i = 0; i < 6; ++i) selector[(size_t) i].setToggleState(i == which, juce::dontSendNotification);
     for (int d = 0; d < 2; ++d)
     {
         const bool v = which == d;
@@ -2098,6 +2115,9 @@ void FxSection::select(int which)
     pOn.setVisible(which == 4);
     for (auto& r : pRows) r.slider->setVisible(which == 4);
     for (auto& b : pPreset) b.setVisible(which == 4);
+    tlOn.setVisible(which == 5);
+    lmOn.setVisible(which == 5);
+    for (auto& r : lRows) r.slider->setVisible(which == 5);
     resized();
     refresh();
     repaint();
@@ -2107,11 +2127,11 @@ void FxSection::resized()
 {
     auto r = getLocalBounds();
     auto sel = r.removeFromTop(26);
-    const int sw = (sel.getWidth() - 4 * 6) / 5;
-    for (int i = 0; i < 5; ++i)
+    const int sw = (sel.getWidth() - 5 * 4) / 6;
+    for (int i = 0; i < 6; ++i)
     {
-        selector[(size_t) i].setBounds(i == 4 ? sel : sel.removeFromLeft(sw));
-        if (i < 4) sel.removeFromLeft(6);
+        selector[(size_t) i].setBounds(i == 5 ? sel : sel.removeFromLeft(sw));
+        if (i < 5) sel.removeFromLeft(4);
     }
     r.removeFromTop(10);
     auto ctl = r.removeFromTop(26);
@@ -2159,6 +2179,13 @@ void FxSection::resized()
         fOn.setBounds(ctl.removeFromLeft(56));
         placeRows(fRows, r);
     }
+    else if (selected == 5)
+    {
+        auto c = ctl;
+        tlOn.setBounds(c.removeFromLeft(96));
+        lmOn.setBounds(c.removeFromRight(96));
+        placeRows(lRows, r);
+    }
     else
     {
         auto c = ctl;
@@ -2195,6 +2222,21 @@ void FxSection::paint(juce::Graphics& g)
     }
     else if (selected == 2) drawRowLabels(rRows, proc.isFxActive(2));
     else if (selected == 3) drawRowLabels(fRows, proc.isFxActive(3));
+    else if (selected == 5)
+    {
+        const bool tl = proc.isTightLowOn(), lm = proc.isLowMonoOn();
+        for (int i = 0; i < 4; ++i)
+            drawLabel(g, lRows[(size_t) i].label, { 0, lRows[(size_t) i].slider->getY(), 82, lRows[(size_t) i].slider->getHeight() },
+                      (i < 3 ? tl : lm) ? textDim : textFaint);
+        // the reduction now (0 .. 6 dB)
+        auto m = juce::Rectangle<int>(tlOn.getRight() + 12, tlOn.getY() + 9, juce::jmax(40, lmOn.getX() - tlOn.getRight() - 24), 8);
+        g.setColour(line);
+        g.drawRect(m, 1);
+        g.setColour(tl ? text : textFaint);
+        g.fillRect(m.reduced(1).withWidth((int) ((m.getWidth() - 2) * juce::jlimit(0.0f, 1.0f, tlShown / 6.0f))));
+        drawLabel(g, tl ? (tlShown >= 0.05f ? "-" : "") + juce::String(tlShown, 1) + " DB LESS LOWS" : juce::String("OFF"), m.withY(m.getY() - 16).withHeight(14), textDim,
+                  juce::Justification::centredLeft, 10.0f);
+    }
     else
     {
         drawRowLabels(pRows, proc.isFxActive(4));
@@ -2208,7 +2250,13 @@ void FxSection::paint(juce::Graphics& g)
 
 void FxSection::refresh()
 {
-    for (int i = 0; i < 5; ++i)
+    {
+        const float gr = proc.getAndResetTightLowDb();
+        const float shown = gr > tlShown ? gr : tlShown * 0.9f;
+        if (std::abs(shown - tlShown) > 0.05f && selected == 5) repaint();
+        tlShown = shown < 0.05f ? 0.0f : shown;
+    }
+    for (int i = 0; i < 6; ++i)
     {
         const bool on = proc.isFxActive(i);
         if ((bool) selector[(size_t) i].getProperties().getWithDefault("lit", false) != on)
@@ -6379,6 +6427,12 @@ MasterPanel::MasterPanel(AmpsurdProcessor& p) : proc(p), gate(p)
     }
     addAndMakeVisible(enhanceButton);
     enhanceButton.onClick = [this] { if (onEnhanceClick) onEnhanceClick(); };
+    addAndMakeVisible(monoButton);
+    monoButton.getProperties().set("redWhenOn", true); // clearly lit: the output is mono
+    monoButton.onClick = [this] { proc.setMonoCheck(!proc.isMonoCheckOn()); refresh(); };
+    monoButton.setTooltip(juce::JUCEApplicationBase::isStandaloneApp()
+                              ? "MONO: hear the mix in mono to check it (only what you hear - not in recordings, not saved). Red = on"
+                              : "MONO: the plugin's output in mono to check the mix (also what the DAW records). Not saved. Red = on");
     enhanceButton.setTooltip("ENHANCE: quick help for a dull tone - clearer highs, a clearer pick attack, less boom. Lit = on");
     inputSlider.setTooltip("Input level into all five amps (how hard they are driven)");
     addChildComponent(inputHint);
@@ -6400,7 +6454,7 @@ void MasterPanel::resized()
     const int mid = row.getCentreY();
     auto r = row.reduced(16, 0);
     auto block = [&](juce::Slider& s, LevelMeter& m) {
-        auto b = r.removeFromLeft(224); // narrower since DOUBLER, MUTE and ENHANCE joined the buttons on the right
+        auto b = r.removeFromLeft(212); // narrower since DOUBLER, MUTE, ENHANCE and MONO joined the buttons on the right
         b.removeFromLeft(56);
         auto sl = b.removeFromLeft(108); // the value is shown inside the slider: it needs this much to keep a usable track
         s.setBounds(sl.withSizeKeepingCentre(sl.getWidth(), 24));
@@ -6416,7 +6470,9 @@ void MasterPanel::resized()
     outMeterL.setBounds(ob.getX() + 12, mid - 6, ob.getWidth() - 12, 5);
     outMeterR.setBounds(ob.getX() + 12, mid + 1, ob.getWidth() - 12, 5);
     r.removeFromLeft(66); // room for the LIMIT indicator next to the output meter (with the 14 px gap: 80 >= 8 + 66)
-    frankButton.setBounds(r.removeFromLeft(116).withSizeKeepingCentre(116, 28));
+    monoButton.setBounds(r.removeFromLeft(50).withSizeKeepingCentre(50, 28));
+    r.removeFromLeft(6);
+    frankButton.setBounds(r.removeFromLeft(108).withSizeKeepingCentre(108, 28));
     r.removeFromLeft(6);
     if (AmpsurdProcessor::hasRootModule())
     {
@@ -6425,16 +6481,16 @@ void MasterPanel::resized()
     }
     if (AmpsurdProcessor::hasDoublerModule())
     {
-        doublerButton.setBounds(r.removeFromLeft(82).withSizeKeepingCentre(82, 28));
+        doublerButton.setBounds(r.removeFromLeft(78).withSizeKeepingCentre(78, 28));
         r.removeFromLeft(6);
     }
-    enhanceButton.setBounds(r.removeFromLeft(82).withSizeKeepingCentre(82, 28));
+    enhanceButton.setBounds(r.removeFromLeft(78).withSizeKeepingCentre(78, 28));
     r.removeFromLeft(6);
-    gateButton.setBounds(r.removeFromLeft(64).withSizeKeepingCentre(64, 28));
+    gateButton.setBounds(r.removeFromLeft(58).withSizeKeepingCentre(58, 28));
     r.removeFromLeft(6);
-    bypassButton.setBounds(r.removeFromLeft(76).withSizeKeepingCentre(76, 28));
+    bypassButton.setBounds(r.removeFromLeft(70).withSizeKeepingCentre(70, 28));
     r.removeFromLeft(6);
-    muteButton.setBounds(r.removeFromLeft(62).withSizeKeepingCentre(62, 28));
+    muteButton.setBounds(r.removeFromLeft(58).withSizeKeepingCentre(58, 28));
 }
 
 void MasterPanel::paint(juce::Graphics& g)
@@ -6507,6 +6563,7 @@ void MasterPanel::refresh()
     rootButton.setToggleState(proc.isRootOn(), juce::dontSendNotification);
     doublerButton.setToggleState(proc.isDoublerOn(), juce::dontSendNotification);
     enhanceButton.setToggleState(proc.isEnhanceOn(), juce::dontSendNotification);
+    monoButton.setToggleState(proc.isMonoCheckOn(), juce::dontSendNotification);
     muteButton.setToggleState(proc.isOutputMuted(), juce::dontSendNotification);
     if (limitHold != oldHold || limitHold > 0) repaint();
 }

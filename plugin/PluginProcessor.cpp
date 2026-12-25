@@ -380,7 +380,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmpsurdProcessor::createLayo
         {
             NormalisableRange<float> dr(0.2f, 12.0f, 0.01f);
             dr.setSkewForCentre(2.0f);
-            group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "fxRevDecay", 1 }, "Reverb Decay", dr, 2.2f, unitAttr("s", 2)));
+            // 1.5 s (HiMMP study: metal reverbs mostly under 1.5 s; until 0.9.48: 2.2 s)
+            group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "fxRevDecay", 1 }, "Reverb Decay", dr, 1.5f, unitAttr("s", 2)));
         }
         group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "fxRevPreDelay", 1 }, "Reverb Pre-Delay",
                                                               NormalisableRange<float>(0.0f, 250.0f, 0.1f), 20.0f, unitAttr("ms", 1)));
@@ -388,6 +389,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmpsurdProcessor::createLayo
             NormalisableRange<float> tr(500.0f, 20000.0f, 1.0f);
             tr.setSkewForCentre(4000.0f);
             group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "fxRevTone", 1 }, "Reverb Tone", tr, 7000.0f, unitAttr("Hz", 0)));
+        }
+        {
+            // LOW CUT of the reverb (HiMMP study, owner 2026-12-25): no reverb below it - it does not muddy the low mids
+            NormalisableRange<float> lr(50.0f, 500.0f, 1.0f);
+            lr.setSkewForCentre(150.0f);
+            group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "fxRevLowCut", 1 }, "Reverb Low Cut", lr, 150.0f, unitAttr("Hz", 0)));
         }
         group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "fxRevLevel", 1 }, "Reverb Level",
                                                               NormalisableRange<float>(0.0f, 100.0f, 0.1f), 25.0f, pctAttr));
@@ -459,6 +466,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmpsurdProcessor::createLayo
             group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { id, 1 }, nm, NormalisableRange<float>(0.0f, 100.0f, 0.1f),
                                                                   70.0f, pctAttr));
         }
+        layout.add(std::move(group));
+    }
+    // LOW END (HiMMP study, owner 2026-12-25): TIGHT LOW (the low band turned down on palm mutes) and LOW MONO (the
+    // lows of the output in mono) - both off by default, kept in presets
+    {
+        auto group = std::make_unique<AudioProcessorParameterGroup>("lowend", "Low end", " | ");
+        auto pct = [](float v, int) { return juce::String(juce::roundToInt(v)) + " %"; };
+        group->addChild(std::make_unique<AudioParameterBool>(ParameterID { "tlOn", 1 }, "Tight Low On", false));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "tlAmount", 1 }, "Tight Low Amount",
+                                                              NormalisableRange<float>(0.0f, 6.0f, 0.1f), 3.0f, unitAttr("dB", 1)));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "tlFreq", 1 }, "Tight Low Freq",
+                                                              NormalisableRange<float>(100.0f, 250.0f, 1.0f), 180.0f, unitAttr("Hz", 0)));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "tlSens", 1 }, "Tight Low Sens", NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+                                                              50.0f, AudioParameterFloatAttributes().withLabel("%").withStringFromValueFunction(pct)));
+        group->addChild(std::make_unique<AudioParameterBool>(ParameterID { "lowMonoOn", 1 }, "Low Mono On", false));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID { "lowMonoFreq", 1 }, "Low Mono Freq",
+                                                              NormalisableRange<float>(80.0f, 200.0f, 1.0f), 120.0f, unitAttr("Hz", 0)));
         layout.add(std::move(group));
     }
    #if AMPSURD_DOUBLER
@@ -622,6 +646,13 @@ AmpsurdProcessor::AmpsurdProcessor()
     rootParams.lowMid = params.getRawParameterValue("rootLowMid");
     rootParams.invert = params.getRawParameterValue("rootInvert");
    #endif
+    lowParams.tlOn = params.getRawParameterValue("tlOn");
+    lowParams.tlAmount = params.getRawParameterValue("tlAmount");
+    lowParams.tlFreq = params.getRawParameterValue("tlFreq");
+    lowParams.tlSens = params.getRawParameterValue("tlSens");
+    lowParams.monoOn = params.getRawParameterValue("lowMonoOn");
+    lowParams.monoFreq = params.getRawParameterValue("lowMonoFreq");
+    revLowCut = params.getRawParameterValue("fxRevLowCut");
     enhParams.on = params.getRawParameterValue("enhOn");
     enhParams.amount = params.getRawParameterValue("enhAmount");
     enhParams.sparkleOn = params.getRawParameterValue("enhSparkleOn");
@@ -730,6 +761,8 @@ void AmpsurdProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
    #endif
     enhancer.prepare(sampleRate, maxBlock);
     enhancer2.prepare(sampleRate, maxBlock);
+    for (auto* t : { &tightLow, &tightLow2 }) t->prepare(sampleRate);
+    for (auto* m : { &lowMono, &lowMono2 }) m->prepare(sampleRate);
    #if AMPSURD_DOUBLER
     doubler.prepare(sampleRate, maxBlock);
    #endif
@@ -906,6 +939,8 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     const auto rootSettings = readRoot();
    #endif
     const auto enhSettings = readEnhance();
+    const auto tlSettings = readTightLow();
+    const auto lmSettings = readLowMono();
    #if AMPSURD_DOUBLER
     const auto dblSettings = readDoubler();
    #endif
@@ -1024,6 +1059,7 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
        #if AMPSURD_ROOT
         root.process(inBuffer.data(), L, R, n, rootSettings); // ROOT layer: under the amps, silenced by the gate
        #endif
+        tightLow.process(L, R, n, tlSettings);  // TIGHT LOW: after the amp mix (and ROOT), before the gate / DOUBLER / effects
         gate.process(inBuffer.data(), L, n, R); // NS-2 style: listen to the DI, silence after the amps
         enhancer.process(L, R, n, enhSettings);  // ENHANCE: after the gate (silence stays silent), before DOUBLER / effects
        #if AMPSURD_DOUBLER
@@ -1032,7 +1068,8 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         fx.process(L, R, n, fxSettings);           // flanger, delays, reverb: after the gate, so tails ring out
         if (two)
         {
-            // player 2: the same gate, ENHANCE and effects (ROOT / DOUBLER: player 1 only)
+            // player 2: the same TIGHT LOW (own detector), gate, ENHANCE and effects (ROOT / DOUBLER: player 1 only)
+            tightLow2.process(L2, R2, n, tlSettings);
             gate2.process(inBuffer2.data(), L2, n, R2);
             enhancer2.process(L2, R2, n, enhSettings);
             fx2.process(L2, R2, n, fxSettings);
@@ -1047,6 +1084,10 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
             R[i] *= og;
             if (two) { L2[i] *= og; R2[i] *= og; }
         }
+        // LOW MONO: the output's lows in mono, after everything (also after DOUBLER's own LOW MONO, which only makes
+        // its doubled takes' lows mono - summing lows that are mono already changes nothing)
+        lowMono.process(L, R, n, lmSettings);
+        if (two) lowMono2.process(L2, R2, n, lmSettings);
         {
             // last line of defence: if anything inside produced NaN / inf, the state is reset from the
             // message thread (timerCallback) - the sound comes back instead of staying silent
@@ -1128,6 +1169,10 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
                 if (pos >= pv->size()) previewActive.store(false, std::memory_order_relaxed);
             }
         }
+        // MONO (checking the mix in mono): the output only - in the app not in recordings / saved files (offline
+        // renders), in a DAW whatever the plugin outputs (shown lit)
+        if (monoCheck.load(std::memory_order_relaxed) && !(player != nullptr && isNonRealtime()))
+            for (int i = 0; i < n; ++i) L[i] = R[i] = 0.5 * (L[i] + R[i]);
         for (int i = 0; i < n; ++i)
         {
             double y = L[i];
@@ -2363,6 +2408,7 @@ ampsurd::FxSettings AmpsurdProcessor::readFx() const noexcept
     f.reverb.decaySeconds = revDecay->load();
     f.reverb.preDelayMs = revPre->load();
     f.reverb.toneHz = revTone->load();
+    f.reverb.lowCutHz = revLowCut->load();
     f.reverb.level = revLevel->load() / 100.0f;
     f.flanger.on = flOn->load() > 0.5f;
     f.flanger.rateHz = flRate->load();
@@ -2390,6 +2436,24 @@ ampsurd::RootSettings AmpsurdProcessor::readRoot() const noexcept
     return r;
 }
 #endif
+
+ampsurd::TightLowSettings AmpsurdProcessor::readTightLow() const noexcept
+{
+    ampsurd::TightLowSettings t;
+    t.on = lowParams.tlOn->load() > 0.5f;
+    t.amountDb = lowParams.tlAmount->load();
+    t.freqHz = lowParams.tlFreq->load();
+    t.sens = lowParams.tlSens->load();
+    return t;
+}
+
+ampsurd::LowMonoSettings AmpsurdProcessor::readLowMono() const noexcept
+{
+    ampsurd::LowMonoSettings m;
+    m.on = lowParams.monoOn->load() > 0.5f;
+    m.freqHz = lowParams.monoFreq->load();
+    return m;
+}
 
 ampsurd::EnhancerSettings AmpsurdProcessor::readEnhance() const noexcept
 {
@@ -2429,6 +2493,7 @@ bool AmpsurdProcessor::isFxActive(int which) const
         case 2: return revOn->load() > 0.5f;
         case 3: return flOn->load() > 0.5f;
         case 4: return pitchOnParam->load() > 0.5f;
+        case 5: return isTightLowOn() || isLowMonoOn();
         default: return false;
     }
 }

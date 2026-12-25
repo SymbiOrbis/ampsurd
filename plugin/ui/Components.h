@@ -371,7 +371,7 @@ private:
 
     AmpsurdProcessor& proc;
     int selected = 0;
-    std::array<juce::TextButton, 5> selector;
+    std::array<juce::TextButton, 6> selector;
     // delay 1 / 2
     std::array<juce::TextButton, 2> dOn, dSync, dPing;
     std::array<juce::ComboBox, 2> dNote;
@@ -382,7 +382,7 @@ private:
     // reverb
     juce::TextButton rOn { "ON" };
     std::array<juce::TextButton, 5> rType;
-    std::array<Row, 4> rRows;                   // DECAY, PRE-DELAY, TONE, LEVEL
+    std::array<Row, 5> rRows;                   // DECAY, PRE-DELAY, TONE, LOW CUT, LEVEL
     // flanger
     juce::TextButton fOn { "ON" };
     std::array<Row, 4> fRows;                   // RATE, DEPTH, FEEDBACK, MIX
@@ -390,6 +390,10 @@ private:
     juce::TextButton pOn { "ON" };
     std::array<Row, 2> pRows;                   // SEMITONES, CENTS
     std::array<juce::TextButton, 4> pPreset;    // quick tunings
+    // LOW END (HiMMP study, owner 2026-12-25): TIGHT LOW (the low band down on palm mutes) and LOW MONO (the output's lows)
+    juce::TextButton tlOn { "TIGHT LOW" }, lmOn { "LOW MONO" };
+    std::array<Row, 4> lRows;                   // AMOUNT, FREQ, SENS (TIGHT LOW), MONO BELOW (LOW MONO)
+    float tlShown = 0.0f;                       // the reduction, falling slowly (the meter)
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttonAtts;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>, 2> noteAtts;
     juce::String syncInfo;
@@ -592,6 +596,7 @@ private:
     juce::TextButton rootButton { "ROOT" }; // experimental module (only with AMPSURD_ROOT)
     juce::TextButton doublerButton { "DOUBLER" }; // experimental module (only with AMPSURD_DOUBLER)
     juce::TextButton enhanceButton { "ENHANCE" }; // quick help for a dull tone (owner 2026-12-02)
+    juce::TextButton monoButton { "MONO" };       // checking the mix in mono (HiMMP study, owner 2026-12-25): not saved
 
 public:
     std::function<void()> onRootClick; // the editor opens / closes the ROOT panel

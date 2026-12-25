@@ -34,6 +34,18 @@ VIDEO in the player).
   sound, volume, count-in) and OFFSET open from the button next to CLICK; SAVE AS (with format, sample rate and
   content), BOUNCE and PROJECTS are in the FILE menu; the REC hint is behind "?". The tracks got the room.
 - Save tone from the slot: a disk icon next to GATE on every loaded amp.
+- From the HiMMP study (Heaviness in Metal Music Production, University of Huddersfield), all off by default and kept
+  in presets - GLOBAL -> LOW END:
+  - TIGHT LOW: palm mutes stop booming, open chords stay full - the lows (below FREQ, 100 - 250 Hz) are turned down
+    by at most AMOUNT (0 - 6 dB, default 3) when they get loud; SENS sets how easily. With a reduction meter. Two
+    players: each has their own.
+  - LOW MONO: everything below MONO BELOW (80 - 200 Hz, default 120) in mono and centred, the width stays above it -
+    useful when amps are panned L / R.
+- MONO (master row, next to the output): hear the mix in mono to check it. Red while on. In the app only what you
+  hear (not in recordings or saved files); in a DAW the plugin's output. Not saved.
+- Reverb: a LOW CUT (50 - 500 Hz, default 150 Hz) so the reverb does not muddy the low mids - presets made before
+  0.9.49 also get 150 Hz. The default decay is now 1.5 s (was 2.2 s; HALL also 1.5 s).
+- Global EQ preset "Metal Mix (low cut 70 Hz)": a low cut at 70 Hz, everything else flat.
 
 ## AMPSURD 0.9.48 (beta)
 

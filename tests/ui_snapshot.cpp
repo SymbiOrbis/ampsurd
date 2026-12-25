@@ -436,6 +436,81 @@ static int webShots(const juce::File& out, int argc, char** argv)
     return 0;
 }
 
+// LOW END through the whole plugin (HiMMP study, owner 2026-12-25): off by default; TIGHT LOW / LOW MONO / the reverb's
+// LOW CUT kept in presets; MONO = L equals R on the output, not saved, and not in the app's offline renders
+static void lowEndChecks(const juce::File& out, const juce::File& nam)
+{
+    auto p = std::make_unique<AmpsurdProcessor>();
+    p->prepareToPlay(48000.0, 256);
+    const bool offByDefault = !p->isTightLowOn() && !p->isLowMonoOn() && !p->isMonoCheckOn()
+                              && std::abs(paramValue(*p, "fxRevDecay") - 1.5f) < 0.01f && std::abs(paramValue(*p, "fxRevLowCut") - 150.0f) < 0.5f;
+    setP(*p, "tlOn", 1.0f);
+    setP(*p, "tlAmount", 4.5f);
+    setP(*p, "tlFreq", 150.0f);
+    setP(*p, "tlSens", 70.0f);
+    setP(*p, "lowMonoOn", 1.0f);
+    setP(*p, "lowMonoFreq", 100.0f);
+    setP(*p, "fxRevLowCut", 220.0f);
+    p->setMonoCheck(true);
+    const auto f = out.getChildFile("low_end_preset.ampsurd");
+    const bool saved = p->savePreset(f);
+    auto q = std::make_unique<AmpsurdProcessor>();
+    q->prepareToPlay(48000.0, 256);
+    const bool loaded = q->loadPreset(f);
+    const bool same = loaded && q->isTightLowOn() && std::abs(paramValue(*q, "tlAmount") - 4.5f) < 0.01f && std::abs(paramValue(*q, "tlFreq") - 150.0f) < 0.5f
+                      && std::abs(paramValue(*q, "tlSens") - 70.0f) < 0.01f && q->isLowMonoOn() && std::abs(paramValue(*q, "lowMonoFreq") - 100.0f) < 0.5f
+                      && std::abs(paramValue(*q, "fxRevLowCut") - 220.0f) < 0.5f && !q->isMonoCheckOn() && !f.loadFileAsString().contains("monoCheck");
+    // MONO: an amp panned hard left (the right side silent), the output folded to mono
+    setP(*q, "lowMonoOn", 0.0f);
+    q->loadCapture(0, nam);
+    juce::AudioBuffer<float> warm(2, 256);
+    juce::MidiBuffer m0;
+    for (int t = 0; t < 600 && q->getSlotStatus(0).state != AmpsurdProcessor::SlotState::loaded; ++t) { warm.clear(); q->processBlock(warm, m0); juce::Thread::sleep(10); }
+    setP(*q, "s1_pan", -100.0f);
+    q->setMonoCheck(true);
+    juce::AudioBuffer<float> b(2, 256);
+    juce::MidiBuffer midi;
+    float l = 0.0f, r = 0.0f;
+    for (int k = 0; k < 40; ++k)
+    {
+        for (int i = 0; i < 256; ++i) { b.setSample(0, i, 0.3f * (float) std::sin(i * 0.05)); b.setSample(1, i, 0.0f); }
+        q->processBlock(b, midi);
+        l = b.getMagnitude(0, 0, 256);
+        r = b.getMagnitude(1, 0, 256);
+    }
+    const bool mono = l > 0.01f && std::abs(l - r) < 1e-6f;
+    // the app's offline renders (saved files) are never folded: MONO is only for listening
+    bool stereoAgain = true;
+    if (q->getPlayer() != nullptr)
+    {
+        q->setNonRealtime(true);
+        for (int k = 0; k < 8; ++k)
+        {
+            for (int i = 0; i < 256; ++i) { b.setSample(0, i, 0.3f * (float) std::sin(i * 0.05)); b.setSample(1, i, 0.0f); }
+            q->processBlock(b, midi);
+        }
+        stereoAgain = b.getMagnitude(1, 0, 256) < 0.1f * b.getMagnitude(0, 0, 256);
+        std::cout << (stereoAgain ? "[PASS]" : "[FAIL]") << " MONO (app): offline renders / saved files stay stereo\n";
+        q->setNonRealtime(false);
+    }
+    q->setMonoCheck(false);
+    for (int k = 0; k < 40; ++k)
+    {
+        for (int i = 0; i < 256; ++i) { b.setSample(0, i, 0.3f * (float) std::sin(i * 0.05)); b.setSample(1, i, 0.0f); }
+        q->processBlock(b, midi);
+    }
+    const float l2 = b.getMagnitude(0, 0, 256), r2 = b.getMagnitude(1, 0, 256);
+    std::cout << (offByDefault && saved && same && mono && stereoAgain && r2 < 0.1f * l2 ? "[PASS]" : "[FAIL]") << " LOW END: off by default (reverb 1.5 s, LOW CUT 150 Hz), "
+              << "TIGHT LOW / LOW MONO / LOW CUT in the preset (" << same << "), MONO not saved; MONO on: L " << l << " = R " << r
+              << ", off: L " << l2 << " / R " << r2 << "\n";
+    f.deleteFile();
+    // the Global EQ preset from the study: low cut at 70 Hz, the rest flat
+    const bool metal = AmpsurdProcessor::listFactoryEqPresets().contains("Metal Mix (low cut 70 Hz)")
+                       && q->loadFactoryEqPreset(AmpsurdProcessor::kGlobalEq, "Metal Mix (low cut 70 Hz)")
+                       && std::abs(paramValue(*q, "geq_b1_freq") - 70.0f) < 0.5f && std::abs(paramValue(*q, "geq_b5_gain")) < 0.01f && q->isGlobalEqOn();
+    std::cout << (metal ? "[PASS]" : "[FAIL]") << " GLOBAL EQ PRESET \"Metal Mix (low cut 70 Hz)\": listed, low cut 70 Hz, flat otherwise\n";
+}
+
 // MATCH TONE window checks (also alone: AMPSURD_MATCH_ONLY=1)
 static void matchToneChecks(AmpsurdProcessor& proc, const juce::File& out, int argc, char** argv)
 {
@@ -667,7 +742,7 @@ int main(int argc, char** argv)
     juce::AudioBuffer<float> buf(2, 256);
     juce::MidiBuffer midi;
     for (int b = 0; b < 40; ++b) { buf.clear(); proc->processBlock(buf, midi); }
-    if (juce::SystemStats::getEnvironmentVariable("AMPSURD_MATCH_ONLY", "0") == "1") { matchToneChecks(*proc, out, argc, argv); proc.reset(); return 0; }
+    if (juce::SystemStats::getEnvironmentVariable("AMPSURD_MATCH_ONLY", "0") == "1") { matchToneChecks(*proc, out, argc, argv); lowEndChecks(out, juce::File(argv[2])); proc.reset(); return 0; }
 
     // BLEND TONE through the whole plugin: a 50:50 blend of the first two amps vs. each amp alone, octave bands
     if (n >= 2)
@@ -2185,6 +2260,17 @@ int main(int argc, char** argv)
         e->showFxPage(2);
         e->refreshAll();
         save(*ed, out.getChildFile("17_fx_reverb.png"));
+        // LOW END (HiMMP study, owner 2026-12-25): TIGHT LOW + LOW MONO on their FX page; MONO in the master row
+        setP(*proc, "tlOn", 1.0f);
+        setP(*proc, "lowMonoOn", 1.0f);
+        proc->setMonoCheck(true);
+        e->showFxPage(5);
+        e->refreshAll();
+        save(*ed, out.getChildFile("17b_fx_low_end.png"));
+        std::cout << (proc->isFxActive(5) ? "[PASS]" : "[FAIL]") << " LOW END page: TIGHT LOW and LOW MONO on, the tab lit\n";
+        setP(*proc, "tlOn", 0.0f);
+        setP(*proc, "lowMonoOn", 0.0f);
+        proc->setMonoCheck(false);
         setP(*proc, "pitchOn", 1.0f);
         setP(*proc, "pitchSemi", -2.0f);
         e->showFxPage(4);
@@ -3328,6 +3414,7 @@ int main(int argc, char** argv)
     }
 
     matchToneChecks(*proc, out, argc, argv);
+    lowEndChecks(out, juce::File(argv[2]));
 
     // 4. preset with a missing capture
     {

@@ -6,6 +6,34 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-25 — 0.9.49: HiMMP study features (TIGHT LOW, LOW MONO, MONO, reverb LOW CUT, Metal Mix EQ) - Claude (Opus 5.5)
+
+- Owner: features from the HiMMP study (https://himmp.net/findings/09-guitars-bass.html, 07-meta-instrument.html,
+  10-spatial.html), all off by default, in presets.
+- core/TightLow: Lr4Split (two RBJ Butterworth sections per band; low + high = allpass, flat; no latency);
+  TightLow (detector on the low band of both sides, power with 5 ms attack / 100 ms release, threshold from SENS =
+  -10 - 0.3 x SENS dBFS, 4:1 with a 6 dB soft knee, limited to AMOUNT, 2 ms gain smoothing, 20 ms crossfade on / off,
+  bit-exact when off); LowMono (lows summed to mono, highs untouched, crossfade, bit-exact when off).
+- Processor: parameters tlOn / tlAmount (0-6, 3) / tlFreq (100-250, 180) / tlSens (0-100 %, 50) / lowMonoOn /
+  lowMonoFreq (80-200, 120) / fxRevLowCut (50-500, 150); fxRevDecay default 2.2 -> 1.5 s (HALL type default too).
+  Order: amps -> ROOT -> TIGHT LOW (own per player) -> gate -> ENHANCE -> DOUBLER (its LOW MONO: its takes) ->
+  effects -> OUTPUT -> LOW MONO (per player bus) -> limiter -> bypass / player -> MONO check (not a parameter; skipped
+  for the app's offline renders) -> output. Reverb: 12 dB/oct high-pass on its input.
+- UI: FX page LOW END (TIGHT LOW and LOW MONO switches, AMOUNT / FREQ / SENS / MONO BELOW, a reduction meter), the
+  tab lit while either is on; MONO in the master row (red while on; the buttons there a little narrower); reverb LOW
+  CUT row; factory EQ preset "Metal Mix (low cut 70 Hz)".
+- Tests: tools/lowend_test (off bit-exact; AMOUNT 0 flat within 0.0 dB 40 Hz-5 kHz; palm-mute signal -2.8 dB at
+  AMOUNT 3 / -5.6 dB at AMOUNT 6 with the highs unchanged; open chord -0.26 dB; no clicks when acting / switched
+  every 0.2 s; CPU 0.2 % of a core; LOW MONO L = R well below FREQ, highs unchanged, flat; reverb LOW CUT -10.6 dB at
+  80 Hz, 1 kHz unchanged, decay 1.5 s); ui_snapshot (defaults, preset round trip, MONO not saved, MONO L = R, the
+  app's offline renders stay stereo, the LOW END page). fx_test still passes.
+- Not tested on real hardware / by ear: whether SENS 50 % is right for real palm mutes through real captures (the
+  test signals are synthetic), the sound of LOW MONO with real panned amps, MONO in a DAW.
+- ROADMAP: the study's later items (RECORD DOUBLE / quad tracking, DOUBLER L/R DIFFERENCE, kick sidechain ducking,
+  a split-band bass preset with Frankenstein).
+
+---
+
 ## 2026-12-25 — 0.9.49: MATCH TONE, MY GUITARS, a less dense player, SAVE TONE icon - Claude (Opus 5.5)
 
 - Owner: tone matching like TONE3000's Search by Audio but from the own captures ("let's include this into ampsurd"),

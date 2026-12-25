@@ -36,10 +36,11 @@ struct ReverbSettings
 {
     bool on = false;
     ReverbType type = ReverbType::hall;
-    float decaySeconds = 2.2f; // RT60, 0.2 .. 12 s
+    float decaySeconds = 1.5f; // RT60, 0.2 .. 12 s (HiMMP study: metal reverbs mostly under 1.5 s)
     float preDelayMs = 20.0f;  // 0 .. 250 ms
     float toneHz = 7000.0f;    // high-frequency damping
     float level = 0.25f;       // reverb level (dry stays at 100 %)
+    float lowCutHz = 150.0f;   // LOW CUT: no reverb below it (50 .. 500 Hz) - it does not muddy the low mids
 };
 
 struct FlangerSettings
@@ -124,6 +125,9 @@ private:
 
     double inGain = 0.0, levelS = 0.0, duck = 1.0, rampStep = 0.0, smooth = 0.0;
     double preCur = 0.0, preNew = 0.0; // pre-delay changes crossfade from the old to the new time
+    // LOW CUT: a 12 dB/oct high-pass on what goes into the reverb (states per side, coefficients per block)
+    struct Hp { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0; } hpL, hpR;
+    float hpFreq = -1.0f;
     int preX = 0, preXLen = 1;
     int pendingType = -1;
     bool idle = true;
