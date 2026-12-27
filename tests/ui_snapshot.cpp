@@ -508,6 +508,29 @@ static void lowEndChecks(const juce::File& out, const juce::File& nam)
     const bool metal = AmpsurdProcessor::listFactoryEqPresets().contains("Metal Mix (low cut 70 Hz)")
                        && q->loadFactoryEqPreset(AmpsurdProcessor::kGlobalEq, "Metal Mix (low cut 70 Hz)")
                        && std::abs(paramValue(*q, "geq_b1_freq") - 70.0f) < 0.5f && std::abs(paramValue(*q, "geq_b5_gain")) < 0.01f && q->isGlobalEqOn();
+    // the log (owner 2026-12-27): all amps held up by the same ~31 ms at once = the computer paused AMPSURD; one amp
+    // slow = not that
+    {
+        ampsurd::EventLog::Drop d;
+        d.workMs = 95.0f;
+        d.budgetMs = 10.7f;
+        d.ranMs = 92.0f;
+        d.samples = 512;
+        d.pathsMs = 90.0f;
+        for (int s = 0; s < 5; ++s)
+        {
+            d.slotMs[s][0] = s == 1 ? 68.0f : 31.0f + 0.2f * (float) s;
+            d.slotMs[s][1] = 1.0f;
+            d.slotMs[s][2] = 0.5f;
+            d.slotMs[s][3] = 0.1f;
+        }
+        const auto all = q->describeDrop(d);
+        for (int s = 0; s < 5; ++s) d.slotMs[s][0] = s == 1 ? 68.0f : 0.8f;
+        const auto one = q->describeDrop(d);
+        const bool ok = all.contains("the computer paused AMPSURD - all 5 amps were held up by at least 31 ms") && !one.contains("amps were held up");
+        std::cout << (ok ? "[PASS]" : "[FAIL]") << " LOG: all amps held up at once -> \"" << all.fromFirstOccurrenceOf("Likely cause: ", false, false).substring(0, 90)
+                  << "...\"; one slow amp -> \"" << one.fromFirstOccurrenceOf(". ", false, false).substring(0, 60) << "...\"\n";
+    }
     std::cout << (metal ? "[PASS]" : "[FAIL]") << " GLOBAL EQ PRESET \"Metal Mix (low cut 70 Hz)\": listed, low cut 70 Hz, flat otherwise\n";
 }
 

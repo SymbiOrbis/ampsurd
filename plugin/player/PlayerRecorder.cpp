@@ -61,6 +61,17 @@ public:
         fifoPos = std::min(fifo[0].size(), fifoPos + (size_t) n);
     }
 
+    // from session sample `pos` on (the resampler starts fresh there: a few samples settle - used 1 s before what counts)
+    void seek(juce::int64 pos, double sessionRate)
+    {
+        if (!reader || pos <= 0) return;
+        filePos = std::min<juce::int64>(reader->lengthInSamples, (juce::int64) std::floor((double) pos * reader->sampleRate / sessionRate));
+        resampler = std::make_unique<ampsurd::StreamResampler>(reader->sampleRate, sessionRate, 2);
+        for (auto& c : fifo) c.clear();
+        fifoPos = 0;
+        finished = false;
+    }
+
 private:
     void compact()
     {
@@ -1593,7 +1604,8 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
     std::vector<double> cl(chunk);
     ampsurd::drums::Sequencer drumSeq;
     juce::int64 done = 0;
-    // the backing starts at 0 (m.start is 0 whenever there is a backing track)
+    // the backing starts at 0 on the timeline: a render from later on (a video's part) reads it from there
+    if (back && m.start > 0) back->seek(m.start, sr);
     std::array<juce::int64, PlayerRecorder::kTracks> consumed {}; // samples of each take read so far
     while (done < total)
     {
@@ -1657,7 +1669,15 @@ juce::String renderTimeline(juce::AudioFormatManager& fm, const MixSpec& m, doub
 }
 } // namespace
 
-juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float>& out, int& startOffset)
+juce::Range<juce::int64> PlayerRecorder::videoMixWindow(double videoSeconds) const
+{
+    if (!(videoSeconds > 0.0)) return {};
+    // 2 s either side: the start settles (limiter, resampler, drum notes that began before) before the picture begins
+    const double from = videoFrame0Timeline - 2.0 * sampleRate - (double) videoOffsetMs.load() * sampleRate / 1000.0;
+    return { (juce::int64) std::max(0.0, std::floor(from)), (juce::int64) std::ceil(videoFrame0Timeline + (videoSeconds + 2.0) * sampleRate) };
+}
+
+juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float>& out, int& startOffset, juce::Range<juce::int64> window)
 {
     const bool withClick = true, withDrums = true;
     MixSpec m;
@@ -1694,6 +1714,12 @@ juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float
         m.kit = drumKit;
         m.start = 0; // the drums begin with the song
         m.end = std::max(m.end, (juce::int64) std::ceil(m.tempo->barStart(live->lastSoundingBar() + 1)));
+    }
+    if (!window.isEmpty())
+    {
+        // only what the video needs (owner 2026-12-27: saving a 2 s video take mixed the whole 20 min song first - 27 s)
+        m.start = std::max(m.start, window.getStart());
+        m.end = std::min(m.end, window.getEnd());
     }
     startOffset = (int) m.start;
     if (m.end <= m.start) return "Nothing to export yet.";

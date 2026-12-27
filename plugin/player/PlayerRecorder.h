@@ -275,7 +275,10 @@ public:
     double getFileSoundSeconds() const { return (double) fileSoundPos.load() / sampleRate; } // where it is in the file
 
     // for tests: render what an export would contain, at the session rate (no file)
-    juce::String renderMix(bool withBacking, juce::AudioBuffer<float>& out, int& startOffset);
+    // `window` (timeline samples; empty = all): only that part, e.g. videoMixWindow() for a video's length
+    juce::String renderMix(bool withBacking, juce::AudioBuffer<float>& out, int& startOffset, juce::Range<juce::int64> window = {});
+    // the timeline part a video take of `videoSeconds` (from its frame 0) needs, with 2 s either side; empty for 0
+    juce::Range<juce::int64> videoMixWindow(double videoSeconds) const;
 
     // ---- Metronome (heard, never recorded: added after the guitar is written to disk) ----
     // ON: clicks while stopped (free running), playing and recording; the grid starts at the song's

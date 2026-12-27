@@ -307,6 +307,19 @@ int main()
     pl->renderMix(true, mix, startOff);
     const float layered = mix.getSample(0, 24000);
     check(std::abs(layered - 0.85f) < 0.02f, "LAYERS: click + first take + second take all at 0.5 s (" + juce::String(layered, 3) + " = 0.5 + 0.2 + 0.15)");
+    // only a part of the song (owner 2026-12-27: saving a 2 s video take mixed the whole song first): from 0.6 s, the
+    // backing read from there - the same samples as the whole mix (after the 2 s the start settles in, here none)
+    {
+        juce::AudioBuffer<float> part;
+        int partStart = 0;
+        const auto e = pl->renderMix(true, part, partStart, { 28800, 72000 });
+        float worst = 0.0f;
+        for (int i = 0; i < part.getNumSamples(); ++i)
+            for (int c = 0; c < 2; ++c) worst = std::max(worst, std::abs(part.getSample(c, i) - mix.getSample(c, partStart - startOff + i)));
+        check(e.isEmpty() && partStart == 28800 && part.getNumSamples() == 72000 - 28800 && worst < 0.01f,
+              "PART OF THE SONG: 0.6 - 1.5 s mixed alone (" + juce::String(part.getNumSamples()) + " samples from " + juce::String(partStart)
+                  + "), off from the whole mix by " + juce::String(worst, 5));
+    }
 
     // a cleared take is really gone once rendered: the next REC is a new take, not a punch-in into the old one
     {

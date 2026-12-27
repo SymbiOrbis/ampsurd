@@ -5305,9 +5305,10 @@ void PlayerPanel::saveVideo()
     // the saved video was cut there): the video lasts as long as the recorded sound, the rest shows the screen / black
     const double takeEnd = player.videoTakeEndSeconds();
     juce::String cameraShort;
+    double cameraEnd = 0.0;
     if (ampsurd::video::toolsSupported() && takeEnd > 0.0)
     {
-        double cameraEnd = ampsurd::video::probe(video).duration * screen.clockRate;
+        cameraEnd = ampsurd::video::probe(video).duration * screen.clockRate;
         for (const auto& p : screen.cameraParts) cameraEnd = std::max(cameraEnd, p.start + ampsurd::video::probe(p.file).duration * screen.clockRate);
         if (cameraEnd > 0.0 && takeEnd - cameraEnd > 1.0)
         {
@@ -5325,11 +5326,13 @@ void PlayerPanel::saveVideo()
                  << (juce::isPositiveAndBelow(u.angle, (int) edit.angles.size()) ? edit.angles[(size_t) u.angle].name + " (" + edit.angles[(size_t) u.angle].file.getFileName() + ")" : juce::String("?"));
         log->add("Video", "Saving " + f.getFileName() + " with other pictures: " + list);
     }
-    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, edit, sr, f, prog, log, takeEnd, cameraShort] {
+    // the sound only for the video's own length (its camera / parts / the recorded sound), not the whole song
+    const auto window = player.videoMixWindow(std::max(takeEnd, cameraEnd));
+    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), pl = &player, withBacking, video, screen, edit, sr, f, prog, log, takeEnd, cameraShort, window] {
         const double t0 = juce::Time::getMillisecondCounterHiRes();
         juce::AudioBuffer<float> mix;
         int start = 0;
-        auto e = pl->renderMix(withBacking, mix, start);
+        auto e = pl->renderMix(withBacking, mix, start, window);
         double lead = pl->videoAudioLeadSeconds(start);
         if (e.isEmpty()) ampsurd::video::cutAudio(edit.cuts, mix, sr, lead); // the parts cut with the sound
         log->add("Video", e.isEmpty() ? "Saving " + f.getFileName() + ": sound mixed in " + juce::String((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0, 1)

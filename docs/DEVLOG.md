@@ -6,6 +6,22 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-27 — Next version: faster video saving in long songs, clearer dropout causes - Claude (Opus 5.5)
+
+- Owner's 0.9.49 log (Windows 11, 48 kHz / 512): the 12 min video take saved fine, the clocks differed by -208 ppm
+  (152 ms by the end - now corrected). Saving a 2 s take took 28 s ("sound mixed in 26.7 s"): renderMix mixed the
+  whole song (backing from 0 to its end). Now PlayerRecorder::videoMixWindow(video length) = the video's part of the
+  timeline with 2 s either side; renderMix(..., window) renders only that (SessionStream::seek for the backing).
+  recorder_test PART OF THE SONG: 0.6 - 1.5 s alone = the whole mix's samples (difference 0.00000).
+- ~25 dropouts of 65 - 110 ms, most with the pedals of all five amps at ~31 ms each in the same block (normally under
+  1 ms) - logged as "a sudden spike: its own work, or a driver". describeDrop now: if one part took more than
+  twice the block on 3 or more amps (or on all of them) at once -> "the computer paused AMPSURD - all N amps were
+  held up by at least X ms ... a driver (USB, Wi-Fi, graphics), power saving or another program; LatencyMon ...".
+  ui_snapshot LOG check (all held up -> paused; one slow amp -> not). Owner: released with the next version.
+- Not tested on Windows by a person: the faster save; whether LatencyMon finds the driver.
+
+---
+
 ## 2026-12-25 — 0.9.49: HiMMP study features (TIGHT LOW, LOW MONO, MONO, reverb LOW CUT, Metal Mix EQ) - Claude (Opus 5.5)
 
 - Owner: features from the HiMMP study (https://himmp.net/findings/09-guitars-bass.html, 07-meta-instrument.html,

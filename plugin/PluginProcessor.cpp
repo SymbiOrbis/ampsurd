@@ -3140,7 +3140,36 @@ juce::String AmpsurdProcessor::describeDrop(const ampsurd::EventLog::Drop& d)
         if (outside >= 0.5f && outside >= 0.1f * d.workMs)
             t << " - " << juce::String(outside, 1) << " ms outside these parts (settings, MIDI, meters)";
     }
+    // all amps held up at once (owner 2026-12-27 log: the pedals of all five amps took ~31 ms each in the same block,
+    // normally well under 1 ms): on several cores at the same moment by the same amount - the computer paused
+    // AMPSURD; its own work would not slow them all equally
+    int heldUp = 0, ran2 = 0;
+    float heldMs = 0.0f;
+    if (d.pathsMs >= 0.0f)
+        for (int k = 0; k < 4; ++k)
+        {
+            std::vector<float> v;
+            int ranAmps = 0;
+            for (int s = 0; s < 5; ++s)
+                if (d.slotMs[s][0] >= 0.0f)
+                {
+                    ++ranAmps;
+                    if (d.slotMs[s][k] > 2.0f * d.budgetMs) v.push_back(d.slotMs[s][k]);
+                }
+            if ((int) v.size() > heldUp && ((int) v.size() >= 3 || ((int) v.size() == ranAmps && ranAmps >= 2)))
+            {
+                std::sort(v.begin(), v.end());
+                heldUp = (int) v.size();
+                heldMs = v[0];
+                ran2 = ranAmps;
+            }
+        }
     if (d.grace) t << " - not counted (right after starting the audio or loading an amp)";
+    else if (heldUp > 0)
+        t << ". Likely cause: the computer paused AMPSURD - " << (heldUp == ran2 ? "all " : "") << heldUp << " amps were held up by at least "
+          << juce::String(heldMs, 0) << " ms at the same moment, on several cores (their normal work is a small part of that). Not AMPSURD's own "
+             "work: a driver (USB, Wi-Fi, graphics), power saving or another program. LatencyMon (free) shows which driver; a High "
+             "performance power plan and USB selective suspend off often help";
     else if (helperPaused)
         t << ". Likely cause: the computer paused one of AMPSURD's helper threads (another program, power saving, a driver)"
              " - not AMPSURD's own work";

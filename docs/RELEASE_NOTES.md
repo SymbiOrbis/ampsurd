@@ -21,6 +21,12 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Saving a video is faster when the song is long: only the part of the song the video needs is mixed (a 2 s take
+  in a long song took 28 s, the sound mixed for the whole song first).
+- The log tells a paused computer apart: when all amps are held up by the same time at once (on several cores),
+  it says "the computer paused AMPSURD" (a driver, power saving or another program) and how to find the driver -
+  before, such dropouts were "a sudden spike: its own work, or a driver".
+
 ## AMPSURD 0.9.49 (beta)
 
 - MATCH TONE (top bar): load a recorded guitar sound (the reference), and AMPSURD finds the closest capture among the
