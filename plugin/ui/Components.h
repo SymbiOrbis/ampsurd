@@ -759,7 +759,7 @@ private:
     float timeToX(double t) const { return (float) laneArea().getX() + (float) ((t - viewStart) / secondsPerPixel); }
     double centreSeconds() const { return viewStart + 0.5 * secondsPerPixel * laneArea().getWidth(); }
     static constexpr int kBoxW = 22;   // the delete box right before each track
-    static constexpr int kLabelW = 272; // left column: the strips (name / input, VOL, PAN, meter, button, ARM, delete)
+    static constexpr int kLabelW = 332; // left column: the strips (name / input, VOL, PAN, meter, button, REAMP / PRINT, ARM, delete)
     juce::Rectangle<int> laneRect(int lane) const { return lane == 0 ? backingLane() : trackLane(lane - 1); }
     void askDelete(int which);         // 0 backing, 1 + track, kConfirmDrums: shows DELETE / CANCEL over that track
     static constexpr int kConfirmDrums = 100;
@@ -788,6 +788,11 @@ private:
     juce::String clickShown;
     juce::Rectangle<int> audioLanesArea() const; // under the ruler and the CLICK lane: BACKING, the tracks
     std::array<ArmButton, kTracks> arms;
+    std::array<juce::TextButton, kTracks> reampButtons, printButtons; // REAMP / PRINT (owner 2026-12-30)
+public:
+    std::function<void(int track)> onReamp, onPrint;
+    juce::TextButton& reampButtonForTest(int t) { return reampButtons[(size_t) t]; }
+private:
     DeleteBox delBacking, delDrums; // delDrums: the whole drum track (patterns + song; the tempo changes stay)
     std::array<DeleteBox, kTracks> delTracks;
     juce::TextButton confirmYes { "DELETE" }, confirmNo { "CANCEL" };
@@ -831,6 +836,7 @@ public:
     void recordPressed(bool fromCameraWindow = false); // REC (player, camera window) and the R key: audio take / punch, or a VIDEO take (VIDEO on)
     std::function<void()> onClose;
     std::function<bool(const juce::KeyPress&)> onKey; // the main window's keys, also from the camera window
+    bool keyPressed(const juce::KeyPress& k) override { return onKey && onKey(k); } // (also in the RECORDER window)
     // a video take that STOP (Space, the camera window) ended is finished and saved also while the player panel
     // is closed (owner 2026-11-29: a 25-minute take stopped with the panel closed kept the camera / screen
     // recording, and closing the app then lost it). The editor calls this every tick.
@@ -884,6 +890,17 @@ private:
         void resized() override { if (layout) layout(); }
     };
     Sheet metroSheet;
+    juce::TextButton dockButton;
+public:
+    // the recorder in its own window or in the centre of the main window (owner 2026-12-30)
+    std::function<void()> onDockToggle;
+    void setDocked(bool docked)
+    {
+        dockButton.setButtonText(docked ? "WINDOW" : "DOCK");
+        dockButton.setTooltip(docked ? "Open the recorder in its own window (the amps and GLOBAL stay free in the main window)"
+                                     : "Put the recorder back into the centre of the main window");
+    }
+private:
     juce::TextButton metroButton, fileButton { "FILE" }, helpButton { "?" }, sheetDoneButton { "DONE" };
     void showMetroSheet(bool on);
     void showFileMenu();

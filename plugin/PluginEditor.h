@@ -17,6 +17,20 @@
 
 // AMPSURD main window: header / five fixed amp slots / edit area / master / branding footer.
 // Laid out at a fixed logical size (kWidth x kHeight) and scaled as a whole when resized.
+// the recorder (player panel) in its own window; the panel stays owned by the main window's content
+class RecorderWindow final : public juce::DocumentWindow
+{
+public:
+    RecorderWindow(juce::Component& panel, std::function<void()> onClosed);
+    ~RecorderWindow() override;
+    void closeButtonPressed() override { if (closed) closed(); }
+    void release(); // the panel out of the window (the window's place is remembered)
+
+private:
+    ampsurd::ui::LookAndFeel lnf;
+    std::function<void()> closed;
+};
+
 class AmpsurdEditor final : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer
 {
 public:
@@ -96,6 +110,10 @@ private:
     AmpsurdProcessor& proc;
     ampsurd::ui::LookAndFeel lnf;
     std::unique_ptr<ampsurd::ui::MatchToneWindow> matchWindow; // MATCH TONE (owner 2026-12-25)
+    std::unique_ptr<RecorderWindow> recorderWindow;            // the recorder in its own window (owner 2026-12-30)
+    bool playerDocked = false;
+    bool isPlayerShown() const;
+    void setPlayerDocked(bool docked);
 public:
     ampsurd::ui::MatchToneWindow* getMatchWindowForTest() { return matchWindow.get(); }
     void openMatchTone();

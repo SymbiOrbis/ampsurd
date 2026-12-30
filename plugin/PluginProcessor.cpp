@@ -745,6 +745,8 @@ void AmpsurdProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     outBufferR.assign((size_t) maxBlock, 0.0);
     dryBuffer.assign((size_t) maxBlock, 0.0);
     rawBuffer.assign((size_t) maxBlock, 0.0f);
+    reampBuffer.assign((size_t) maxBlock, 0.0f);
+    reampBuffer2.assign((size_t) maxBlock, 0.0f);
     input2Buffer.assign((size_t) maxBlock, 0.0f);
     rawBuffer2.assign((size_t) maxBlock, 0.0f);
     for (auto* b : { &inBuffer2, &outBuffer2, &outBuffer2R, &dryBuffer2, &gainBuffer }) b->assign((size_t) maxBlock, 0.0);
@@ -974,11 +976,14 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
     {
         const int n = juce::jmin(maxBlock, numSamples - start);
         const double tIn = clockMs();
+        // REAMP (owner 2026-12-30): a recorded track's DI plays into AMPSURD instead of the live guitar
+        const bool reamp1 = player != nullptr && player->readReamp(0, reampBuffer.data(), n, isNonRealtime());
+        const bool reamp2 = two && player != nullptr && player->readReamp(1, reampBuffer2.data(), n, isNonRealtime());
         for (int i = 0; i < n; ++i)
         {
             // invalid input (NaN / inf from a misbehaving driver or host) would poison every filter and
             // amp state for good: silence it; absurd levels are clipped to +36 dBFS
-            float raw = in != nullptr ? in[start + i] : 0.0f;
+            float raw = reamp1 ? reampBuffer[(size_t) i] : in != nullptr ? in[start + i] : 0.0f;
             raw = std::isfinite(raw) ? juce::jlimit(-64.0f, 64.0f, raw) : 0.0f;
             rawBuffer[(size_t) i] = raw;
             // dry signal delayed by the plugin latency, for click-free, time-aligned bypass
@@ -1008,7 +1013,7 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
             float pk2 = 0.0f;
             for (int i = 0; i < n; ++i)
             {
-                float raw = in2p[start + i];
+                float raw = reamp2 ? reampBuffer2[(size_t) i] : in2p[start + i];
                 raw = std::isfinite(raw) ? juce::jlimit(-64.0f, 64.0f, raw) : 0.0f;
                 rawBuffer2[(size_t) i] = raw;
                 const int wp = (dryDelayPos - n + i + (int) dryDelay2.size()) % (int) dryDelay2.size(); // the same positions as player 1's
@@ -1127,7 +1132,8 @@ void AmpsurdProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
                     input2Buffer[(size_t) i] = std::isfinite(src[i]) ? juce::jlimit(-64.0f, 64.0f, src[i]) : 0.0f;
                 in2 = input2Buffer.data();
             }
-            player->process(L, R, n, latency, isNonRealtime(), in2, two ? L2 : nullptr, two ? R2 : nullptr);
+            player->process(L, R, n, latency, isNonRealtime(), in2, two ? L2 : nullptr, two ? R2 : nullptr, rawBuffer.data(),
+                            two ? rawBuffer2.data() : nullptr);
         }
         else if (two)
             for (int i = 0; i < n; ++i) // in a DAW: both players in the one output

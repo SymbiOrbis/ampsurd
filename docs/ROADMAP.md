@@ -98,6 +98,10 @@ only the reference + a guitar profile); guitar profiles fit a match to the playe
 Possible later: file IRs and pedals in the search, a whole-mix reference (guitar separated first), a learned sound
 embedding for searching without rendering, the match over a whole song section by section.
 
+## 3k22. DI with every take, REAMP, PRINT, RECORDER window (owner 2026-12-30) — IMPLEMENTED 2026-12-30, released in 0.9.50
+Possible later: REAMP / PRINT for a selected part only (now the whole track; REC with REAMP on does a part by hand),
+MATCH TONE using a take's own DI directly, DI for INPUT 2 when it is a guitar (now only TWO PLAYERS).
+
 ## 3k21. HiMMP study: low end (owner 2026-12-25) — IMPLEMENTED 2026-12-25, released in 0.9.49
 TIGHT LOW (dynamic low band for palm mutes), LOW MONO (output lows in mono), MONO check, reverb LOW CUT + 1.5 s
 default decay, Global EQ preset "Metal Mix (low cut 70 Hz)". Later (owner, not now):

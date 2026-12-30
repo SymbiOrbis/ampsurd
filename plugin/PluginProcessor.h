@@ -568,6 +568,7 @@ private:
     ampsurd::NoiseGate gate2;
     ampsurd::PitchShifter pitch2;
     std::vector<float> rawBuffer2;
+    std::vector<float> reampBuffer, reampBuffer2; // REAMP: a track's DI instead of the live input
     std::vector<double> inBuffer2, outBuffer2, outBuffer2R, dryBuffer2, gainBuffer;
     std::vector<float> dryDelay2;
     std::atomic<float>* frankModeParam = nullptr;

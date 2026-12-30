@@ -177,7 +177,19 @@ AmpsurdEditor::AmpsurdEditor(AmpsurdProcessor& p) : AudioProcessorEditor(&p), pr
     {
         content.playerPanel->onClose = [this] { showPlayer(false); };
         content.playerPanel->onKey = [this](const juce::KeyPress& k) { return keyPressed(k); };
-        content.playerButton.onClick = [this] { showPlayer(!playerOpen); };
+        content.playerButton.onClick = [this] { showPlayer(!isPlayerShown()); };
+        content.playerPanel->onDockToggle = [this] { setPlayerDocked(!playerDocked); };
+        {
+            juce::PropertiesFile::Options o;
+            o.applicationName = "AMPSURD";
+            o.filenameSuffix = ".settings";
+            o.osxLibrarySubFolder = "Application Support";
+            juce::PropertiesFile pf(o);
+            playerDocked = pf.getBoolValue("recorderDocked", false); // its own window by default (owner 2026-12-30)
+            // tests (a player without the app, a display without a window manager): in the centre
+            if (juce::SystemStats::getEnvironmentVariable("AMPSURD_FORCE_PLAYER", "0") == "1") playerDocked = true;
+        }
+        content.playerPanel->setDocked(playerDocked);
     }
     content.master.onFrankClick = [this] { frankensteinPressed(); };
     content.globalEq.onClose = [this] { showGlobalEq(false); };
@@ -267,7 +279,7 @@ bool AmpsurdEditor::keyPressed(const juce::KeyPress& key)
     {
         if (content.playerPanel)
         {
-            if (!playerOpen) showPlayer(true); // you see what is recorded
+            if (!isPlayerShown()) showPlayer(true); // you see what is recorded
             content.playerPanel->recordPressed();
         }
         else pl->record();
@@ -290,8 +302,53 @@ void AmpsurdEditor::openMatchTone()
     });
 }
 
+RecorderWindow::RecorderWindow(juce::Component& panel, std::function<void()> onClosed)
+    : juce::DocumentWindow("AMPSURD - Recorder", ampsurd::ui::colours::background, juce::DocumentWindow::allButtons), closed(std::move(onClosed))
+{
+    setLookAndFeel(&lnf);
+    setUsingNativeTitleBar(true);
+    setContentNonOwned(&panel, false);
+    setResizable(true, false);
+    setResizeLimits(900, 380, 4000, 3000);
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "AMPSURD";
+        o.filenameSuffix = ".settings";
+        o.osxLibrarySubFolder = "Application Support";
+        juce::PropertiesFile pf(o);
+        const auto saved = pf.getValue("recorderWindow");
+        if (saved.isNotEmpty()) restoreWindowStateFromString(saved);
+        else centreWithSize(1240, 560);
+    }
+    if (getWidth() < 900 || getHeight() < 380) centreWithSize(1240, 560);
+}
+
+RecorderWindow::~RecorderWindow()
+{
+    release();
+    setLookAndFeel(nullptr);
+}
+
+void RecorderWindow::release()
+{
+    if (getContentComponent() == nullptr) return;
+    juce::PropertiesFile::Options o;
+    o.applicationName = "AMPSURD";
+    o.filenameSuffix = ".settings";
+    o.osxLibrarySubFolder = "Application Support";
+    juce::PropertiesFile pf(o);
+    pf.setValue("recorderWindow", getWindowStateAsString());
+    pf.saveIfNeeded();
+    clearContentComponent(); // (not owned: the panel lives on in the main window)
+}
+
 AmpsurdEditor::~AmpsurdEditor()
 {
+    if (recorderWindow != nullptr)
+    {
+        recorderWindow->release();
+        recorderWindow.reset();
+    }
     if (matchWindow != nullptr) matchWindow->getView().stopAll();
     matchWindow.reset();
     stopTimer();
@@ -488,9 +545,62 @@ void AmpsurdEditor::endVideoTakeForQuit()
     if (content.playerPanel != nullptr) content.playerPanel->endVideoTakeForQuit();
 }
 
+bool AmpsurdEditor::isPlayerShown() const
+{
+    return playerDocked ? playerOpen : recorderWindow != nullptr && recorderWindow->isVisible();
+}
+
+void AmpsurdEditor::setPlayerDocked(bool docked)
+{
+    if (!content.playerPanel || docked == playerDocked) return;
+    const bool shown = isPlayerShown();
+    showPlayer(false);
+    playerDocked = docked;
+    content.playerPanel->setDocked(docked);
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "AMPSURD";
+        o.filenameSuffix = ".settings";
+        o.osxLibrarySubFolder = "Application Support";
+        juce::PropertiesFile pf(o);
+        pf.setValue("recorderDocked", docked);
+        pf.saveIfNeeded();
+    }
+    if (shown) showPlayer(true);
+}
+
 void AmpsurdEditor::showPlayer(bool show)
 {
     if (!content.playerPanel) return;
+    if (!playerDocked)
+    {
+        // the RECORDER window (owner 2026-12-30): the main window keeps the amps and GLOBAL in the centre
+        playerOpen = false;
+        if (show)
+        {
+            if (recorderWindow == nullptr)
+            {
+                recorderWindow = std::make_unique<RecorderWindow>(*content.playerPanel, [this] {
+                    juce::MessageManager::callAsync([sp = juce::Component::SafePointer<AmpsurdEditor>(this)] { if (sp != nullptr) sp->showPlayer(false); });
+                });
+            }
+            recorderWindow->setVisible(true);
+            recorderWindow->toFront(true);
+            content.playerPanel->setVisible(true);
+            content.playerPanel->refresh();
+            content.playerPanel->setWantsKeyboardFocus(true);
+            content.playerPanel->grabKeyboardFocus(); // R / Ctrl+R / Space work there too
+        }
+        else if (recorderWindow != nullptr)
+        {
+            recorderWindow->release(); // the panel goes back to the main window (hidden)
+            recorderWindow.reset();
+            content.addChildComponent(*content.playerPanel);
+            content.resized();
+        }
+        timerCallback();
+        return;
+    }
     playerOpen = show;
     if (show)
     {
@@ -545,7 +655,8 @@ void AmpsurdEditor::timerCallback()
     content.ir.setVisible(irOpen);
     if (irOpen) content.ir.refresh();
     const bool editing = content.edit.getSlot() >= 0 || irOpen;
-    const bool playerView = !editing && playerOpen && content.playerPanel != nullptr;
+    const bool playerView = playerDocked && !editing && playerOpen && content.playerPanel != nullptr;
+    const bool inWindow = !playerDocked && recorderWindow != nullptr && recorderWindow->isVisible();
     {
         // switching Frankenstein on shows it (closes ROOT and GLOBAL)
         const bool frankNow = proc.isFrankensteinOn();
@@ -560,8 +671,8 @@ void AmpsurdEditor::timerCallback()
     const bool global = !editing && !playerView && !rootView && !doublerView && !enhanceView && !frank; // the default view
     if (content.playerPanel)
     {
-        content.playerPanel->setVisible(playerView);
-        if (playerView) content.playerPanel->refresh();
+        content.playerPanel->setVisible(playerView || inWindow);
+        if (playerView || inWindow) content.playerPanel->refresh();
         else
         {
             content.playerPanel->backgroundTick(); // a video take stopped with the panel closed is saved too
@@ -580,7 +691,7 @@ void AmpsurdEditor::timerCallback()
             content.playerButton.getProperties().set("lit", lit);
             content.playerButton.repaint();
         }
-        content.playerButton.setToggleState(playerView, juce::dontSendNotification);
+        content.playerButton.setToggleState(playerView || inWindow, juce::dontSendNotification);
     }
     content.edit.setVisible(content.edit.getSlot() >= 0);
     content.globalEq.setVisible(global);

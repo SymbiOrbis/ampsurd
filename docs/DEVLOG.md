@@ -6,6 +6,29 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-30 — 0.9.50: DI with every take, REAMP, PRINT, the RECORDER window - Claude (Opus 5.5)
+
+- Owner: always record the DI, play it back through AMPSURD while tweaking; the recorder in its own window ("agree
+  with all 3 points, please implement and publish along with the earlier fixes").
+- PlayerRecorder: process() gets di1 / di2 (rawBuffer / rawBuffer2: the selected input before INPUT); per lane a
+  32768-sample ring of the raw input; each pass writes "<pass> DI.wav" (mono 32-bit float) with the DI delayed by
+  AMPSURD's latency, so DI sample k = the guitar that made take sample k (same skip, same clips). The composite DI is
+  rendered with the same clips / fades (renderComposite(..., di)); takes without DI files -> no DI. REAMP: the
+  processor asks readReamp() before processing each block and plays the DI (read AMPSURD's latency ahead) instead of
+  the live input; the take is muted; poll() re-positions it when the latency changes. PRINT: a pass of the whole
+  track with compensation 0 (AMPSURD's output already on the timeline), from 2 s before it, punched [start, end) when
+  the song passes the end (poll), ARM restored; STOP cancels. REC with REAMP on records with compensation 0 too.
+  SAVE AS -> DI ONLY writes the DIs (mono, from 0, no limiter; player 2 as "<name> P2").
+- UI: strips 60 px wider: REAMP over PRINT per player track (DI column), tooltips when a take has no DI. RECORDER
+  window (RecorderWindow: the panel non-owned, its place / size remembered), DOCK / WINDOW button next to CLOSE
+  (setting "recorderDocked", default: window); keys forwarded from the panel. Tests run docked.
+- Tests: recorder_test DI (saved alone, mono, notes exactly on the clicks), REAMP (the note at 0.5 s with the
+  backing click, nothing doubled), PRINT (a new clip, notes exactly in place, DI kept); all earlier tests pass.
+- Not tested by a person: REAMP / PRINT with real amps and latency, the window on Windows / macOS (the test display
+  cannot open windows).
+
+---
+
 ## 2026-12-30 — Waveforms of both sides; export loudness checked - Claude (Opus 5.5)
 
 - Owner: PLAYER 2's waveform much slimmer than PLAYER 1's at about the same volume. Cause: Timeline drew only channel

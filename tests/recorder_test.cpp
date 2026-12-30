@@ -229,6 +229,76 @@ int main()
     const float atClick = std::abs(o3.getSample(0, 24000 + limLat));
     check(std::abs(atClick - 0.8f) < 0.02f, "PLAYBACK: backing click and recorded note together at 0.5 s (" + juce::String(atClick, 3) + " = 0.5 + 0.3)");
 
+    // 3b. DI, REAMP, PRINT (owner 2026-12-30): the take's DI is kept in the same place; REAMP plays the DI through
+    //     AMPSURD instead of the take (the notes land where the take's do); PRINT makes it the take again
+    {
+        const bool hasDi = pl->hasDi(0);
+        const auto diOut = tmp.getChildFile("di_export.wav");
+        bool done = false;
+        juce::String err;
+        PlayerRecorder::ExportOptions o { 2, 48000.0, false };
+        o.diOnly = true;
+        pl->exportAudio(diOut, o, [&](const juce::String& e) { err = e; done = true; });
+        waitIdle();
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(diOut));
+        std::vector<int> dp;
+        int ch = 0;
+        if (r != nullptr)
+        {
+            juce::AudioBuffer<float> b((int) r->numChannels, (int) r->lengthInSamples);
+            r->read(&b, 0, (int) r->lengthInSamples, 0, true, false);
+            dp = peaks(b, 0.1f);
+            ch = (int) r->numChannels;
+        }
+        bool diAligned = hasDi && err.isEmpty() && ch == 1 && dp.size() >= 5;
+        juce::String w2;
+        for (size_t k = 0; k < dp.size() && k < 7; ++k)
+        {
+            w2 << dp[k] << " ";
+            diAligned = diAligned && dp[k] == (int) (24000 * (k + 1));
+        }
+        check(diAligned, "DI: recorded with the take, saved alone (mono, from the song's start), notes exactly on the clicks (" + w2 + ") " + err);
+
+        pl->setReamp(0, true);
+        pl->play();
+        const auto o4 = run(1.2, [](juce::int64) { return 0.25f * 0.0f; });
+        pl->stop();
+        pl->setReamp(0, false);
+        const float reampAt = std::abs(o4.getSample(0, 24000 + limLat));
+        float elsewhere = 0.0f;
+        for (int i = 24000 + limLat + 200; i < 48000; ++i) elsewhere = std::max(elsewhere, std::abs(o4.getSample(0, i)));
+        check(std::abs(reampAt - 0.8f) < 0.02f && elsewhere < 0.02f, "REAMP: the DI through AMPSURD instead of the take - the note again at 0.5 s with the "
+                                                                  "backing click (" + juce::String(reampAt, 3) + " = 0.5 + 0.3), nothing doubled");
+
+        const int clipsBefore = (int) pl->getClips(0).size();
+        const auto perr = pl->print(0);
+        bool printing = perr.isEmpty() && pl->isPrinting();
+        for (int k = 0; k < 400 && pl->isPrinting(); ++k)
+        {
+            run(0.05, [](juce::int64) { return 0.0f; });
+            pl->poll();
+        }
+        pl->renderNow();
+        juce::AudioBuffer<float> printed;
+        int po = 0;
+        pl->renderMix(false, printed, po);
+        const auto pp = peaks(printed, 0.1f);
+        bool printAligned = printing && !pl->isPrinting() && (int) pl->getClips(0).size() == clipsBefore + 1 && pp.size() >= 5 && pl->hasDi(0)
+                            && !pl->isReamp(0);
+        juce::String w3;
+        for (size_t k = 0; k < pp.size() && k < 7; ++k)
+        {
+            w3 << (pp[k] + po) << " ";
+            printAligned = printAligned && pp[k] + po == (int) (24000 * (k + 1));
+        }
+        check(printAligned, "PRINT: the DI through the current sound became the take (" + juce::String((int) pl->getClips(0).size()) + " clips, notes at "
+                                + w3 + "), its DI kept " + perr);
+        pl->undo(); // (the take as recorded, for the tests below)
+        pl->renderNow();
+    }
+
     // 4. exports: formats and rates
     struct Case { int fmt; double rate; bool withBacking; juce::String ext; int bits; };
     for (const Case c : { Case { 0, 44100, true, ".wav", 16 }, Case { 1, 48000, false, ".wav", 24 }, Case { 2, 96000, true, ".wav", 32 },

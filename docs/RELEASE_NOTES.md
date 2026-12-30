@@ -21,6 +21,18 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.50 (beta)
+
+- Every take keeps its DI: the dry guitar as it came in is recorded with it, in exactly the same place (mono, full
+  resolution, about 11 MB per minute). With TWO PLAYERS, player 2's too. SAVE AS -> DI ONLY (DRY GUITAR) saves it
+  as a file, from the song's start - for reamping in a DAW, for a collaborator or for MATCH TONE.
+- REAMP (on each player track): playback sends the track's DI into AMPSURD instead of your live guitar - change
+  amps, EQ, IRs and effects and hear the take with the new sound right away. The take itself is silent meanwhile.
+- PRINT: plays the whole track's DI through the current sound once and makes that the take; the old take stays under
+  it (Ctrl+Z / Cmd+Z). STOP cancels. REC while REAMP is on records the reamped sound too (a print of a part).
+- Takes recorded before 0.9.50 have no DI: REAMP and PRINT work for new takes.
+- The recorder opens in its own window (RECORDER): bigger, and the main window keeps the amps and GLOBAL in view.
+  DOCK puts it back into the centre (remembered).
 - Player: the waveforms show both sides - a take panned to the right no longer looks thin.
 - Saving a video is faster when the song is long: only the part of the song the video needs is mixed (a 2 s take
   in a long song took 28 s, the sound mixed for the whole song first).

@@ -170,6 +170,13 @@ void PlayerRecorder::prepare(double sr, int block)
     zeroBuf.setSize(2, maxBlock);
     zeroBuf.clear();
     bufC.setSize(2, maxBlock);
+    diScratch.assign((size_t) maxBlock, 0.0f);
+    bufD.setSize(2, maxBlock);
+    for (auto& l : lanes)
+    {
+        l.diRing.assign((size_t) 1 << 15, 0.0f);
+        l.diRingPos = 0;
+    }
     limiter.prepare(sr);
     clickBlock.assign((size_t) maxBlock, 0.0);
     clickDelay.assign((size_t) limiter.getLatencySamples() + 1, 0.0);
@@ -186,7 +193,10 @@ void PlayerRecorder::prepare(double sr, int block)
         songPos.store(0);
         if (backingReady.load()) loadBacking(backingFile);
         for (int t = 0; t < kTracks; ++t)
+        {
             if (lanes[(size_t) t].takeReady.load()) loadTakeForPlayback(t);
+            if (lanes[(size_t) t].diReady.load()) loadDiForPlayback(t);
+        }
     }
 }
 
@@ -292,8 +302,26 @@ void PlayerRecorder::stopFileSound()
 }
 
 // ---------------------------------------------------------------------------------------------
-void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bool offline, const float* in2, double* p2L, double* p2R) noexcept
+void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bool offline, const float* in2, double* p2L, double* p2R,
+                             const float* di1, const float* di2) noexcept
 {
+    // the DI of the last 0.68 s, so that it can be written AMPSURD's latency later - then it lines up with the
+    // sound recorded from AMPSURD's output exactly
+    {
+        const float* dis[kTracks] = { di1, p2L != nullptr ? di2 : nullptr };
+        for (int t = 0; t < kTracks; ++t)
+        {
+            auto& ring = lanes[(size_t) t].diRing;
+            if (ring.empty()) continue;
+            int& w = lanes[(size_t) t].diRingPos;
+            const int mask = (int) ring.size() - 1;
+            for (int i = 0; i < n; ++i)
+            {
+                ring[(size_t) w] = dis[t] != nullptr ? dis[t][i] : 0.0f;
+                w = (w + 1) & mask;
+            }
+        }
+    }
     if (p2L == nullptr || p2R == nullptr) p2L = p2R = nullptr;
     if (p2L != nullptr) in2 = nullptr; // TWO PLAYERS: INPUT 2 = player 2's sound, not the raw input
     lastAmpsurdLatency.store(ampsurdLatency, std::memory_order_relaxed);
@@ -510,6 +538,24 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
                     ln.dropped.fetch_add(count, std::memory_order_relaxed);
                 }
             }
+            if (ln.diWriter && !ln.diBroken && !ln.diRing.empty())
+            {
+                // the DI, delayed by AMPSURD's latency: sample k of the DI file is the guitar that made sample k of
+                // the take (the same skip at the start)
+                const int mask = (int) ln.diRing.size() - 1;
+                const int lat = juce::jlimit(0, mask - n, ampsurdLatency);
+                float* d = diScratch.data();
+                for (int i = 0; i < count; ++i)
+                    d[i] = ln.diRing[(size_t) ((ln.diRingPos - n + skip + i - lat + 2 * (mask + 1)) & mask)];
+                const float* dp[1] = { d };
+                bool ok = ln.diWriter->write(dp, count);
+                for (int tries = 0; !ok && offline && tries < 2000; ++tries)
+                {
+                    juce::Thread::sleep(1);
+                    ok = ln.diWriter->write(dp, count);
+                }
+                if (!ok) ln.diBroken = true; // a DI with a gap would not line up any more: this pass gets none
+            }
         }
 
         monitorLive(0); // after the recording: the file keeps the guitar's level
@@ -544,7 +590,9 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
             // while a correction is being recorded on this track, its old take is silent from the punch-in on
             const bool muted = st == State::recording && ln.rec.load(std::memory_order_relaxed)
                                && pos >= ln.muteTakeFrom.load(std::memory_order_relaxed);
-            const double tT = muted ? 0.0 : juce::Decibels::decibelsToGain((double) ln.gainDb.load(), -100.0);
+            // REAMP: the take is silent - its DI plays through AMPSURD instead (it is already in L / R)
+            const bool reamped = ln.reamp.load(std::memory_order_relaxed) && ln.diReady.load(std::memory_order_relaxed);
+            const double tT = muted || reamped ? 0.0 : juce::Decibels::decibelsToGain((double) ln.gainDb.load(), -100.0);
             const juce::int64 ts = ln.takeStart.load();
             const int off = (int) juce::jlimit<juce::int64>(0, n, ts - pos);
             if (off >= n) continue;
@@ -797,6 +845,7 @@ void PlayerRecorder::positionTransports(juce::int64 pos)
     if (backing) seek(*backing, pos);
     for (auto& l : lanes)
         if (l.take) seek(*l.take, std::max<juce::int64>(0, pos - l.takeStart.load()));
+    for (int t = 0; t < kTracks; ++t) seekDi(t, pos);
 }
 
 juce::int64 PlayerRecorder::compensationSamples(int track) const
@@ -820,16 +869,33 @@ void PlayerRecorder::startPass(int t)
     ln.passThumb->reset(2, sampleRate);
     auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(w.release(), writeThread, 1 << 20); // ~21 s at 48 kHz
     tw->setDataReceiver(ln.passThumb.get()); // live waveform while recording
+    // its DI (owner 2026-12-30): mono, 32-bit float, next to it
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> dw;
+    const auto diFile = diFileFor(file);
+    if (canHaveDi(t))
+    {
+        diFile.deleteFile();
+        std::unique_ptr<juce::OutputStream> dos = diFile.createOutputStream();
+        std::unique_ptr<juce::AudioFormatWriter> w2;
+        if (dos)
+            w2 = wav.createWriterFor(dos, juce::AudioFormatWriterOptions {}.withSampleRate(sampleRate).withNumChannels(1).withBitsPerSample(32)
+                                              .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        if (w2) dw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(w2.release(), writeThread, 1 << 19);
+    }
     {
         const juce::ScopedLock sl(writerLock);
         ln.writer = std::move(tw);
+        ln.diWriter = std::move(dw);
+        ln.diBroken = false;
         ln.owed = 0;
         ln.dropped.store(0);
     }
+    ln.diPassFile = diFile;
     ln.passFile = file;
     ln.passPunches.clear();
     ln.punchIn = -1;
-    ln.pendingCompensation.store((int) compensationSamples(t));
+    // PRINT: AMPSURD's output already lines up with the timeline (the DI is fed ahead by AMPSURD's latency)
+    ln.pendingCompensation.store(printTrack.load() == t || isReamping(t) ? 0 : (int) compensationSamples(t));
     ln.passStart.store(std::max<juce::int64>(0, songPos.load() - ln.pendingCompensation.load()));
     ln.passStartPending.store(true);
     ln.passActive.store(true, std::memory_order_release);
@@ -865,12 +931,17 @@ void PlayerRecorder::endPasses(int onlyTrack)
         if (onlyTrack >= 0 && t != onlyTrack) continue;
         auto& ln = lanes[(size_t) t];
         if (!ln.passActive.exchange(false)) continue;
-        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> old;
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> old, oldDi;
+        bool diBroken = false;
         {
             const juce::ScopedLock sl(writerLock); // short: the audio thread only waits for a pointer swap
             old = std::move(ln.writer);
+            oldDi = std::move(ln.diWriter);
+            diBroken = ln.diBroken;
         }
         old.reset(); // flushes and closes the file, outside the lock
+        oldDi.reset();
+        if (diBroken) ln.diPassFile.deleteFile(); // incomplete: this pass has no DI (REAMP not possible for it)
         if (const auto d = ln.dropped.exchange(0); d > 0 && onDiskProblem)
             onDiskProblem("The disk could not keep up while recording: " + juce::String((double) d / sampleRate, 2)
                           + " s of " + (t == 0 ? juce::String("the guitar") : juce::String("INPUT 2")) + " were written as silence so the rest stays in time. "
@@ -890,7 +961,10 @@ void PlayerRecorder::endPasses(int onlyTrack)
         }
         ln.passPunches.clear();
         if (added[(size_t) t].empty())
+        {
             ln.passFile.deleteFile(); // nothing was punched in: the pass is not needed
+            ln.diPassFile.deleteFile();
+        }
         else
             any = true;
     }
@@ -979,6 +1053,12 @@ void PlayerRecorder::pause()
 void PlayerRecorder::stop()
 {
     countInLeft.store(0);
+    if (const int pt = printTrack.exchange(-1); pt >= 0)
+    {
+        // PRINT stopped early: nothing is kept (the pass has no punch), the track as it was
+        lanes[(size_t) pt].passPunches.clear();
+        for (int k = 0; k < kTracks; ++k) lanes[(size_t) k].armed.store(printArmed[(size_t) k]);
+    }
     closePunches();
     state.store((int) State::stopped, std::memory_order_release);
     endPasses();
@@ -1351,14 +1431,18 @@ void PlayerRecorder::scheduleRender()
     if (!any) { adoptedGeneration.store(gen); renderError = {}; return; } // e.g. UNDO back to what is playing
     auto aliveFlag = alive;
     renderJobs.addJob([this, gen, lists, todo, aliveFlag] {
-        std::array<juce::File, kTracks> files;
-        std::array<juce::int64, kTracks> starts {};
-        std::array<juce::String, kTracks> errs;
+        std::array<juce::File, kTracks> files, diFiles;
+        std::array<juce::int64, kTracks> starts {}, diStarts {};
+        std::array<juce::String, kTracks> errs, diErrs;
         for (int t = 0; t < kTracks; ++t)
             if (todo[(size_t) t])
+            {
                 errs[(size_t) t] = aliveFlag->load() && gen == renderGeneration.load()
                                        ? renderComposite(t, lists[(size_t) t], files[(size_t) t], starts[(size_t) t]) : juce::String("skipped");
-        juce::MessageManager::callAsync([this, gen, lists, todo, files, starts, errs, aliveFlag] {
+                diErrs[(size_t) t] = errs[(size_t) t].isEmpty() && aliveFlag->load() && gen == renderGeneration.load()
+                                         ? renderComposite(t, lists[(size_t) t], diFiles[(size_t) t], diStarts[(size_t) t], true) : juce::String("nodi");
+            }
+        juce::MessageManager::callAsync([this, gen, lists, todo, files, starts, errs, diFiles, diStarts, diErrs, aliveFlag] {
             if (!aliveFlag->load()) return;
             if (gen == renderGeneration.load()) // a newer edit replaces this result
             {
@@ -1369,13 +1453,18 @@ void PlayerRecorder::scheduleRender()
                     const auto& err = errs[(size_t) t];
                     if (err.isEmpty()) adoptComposite(t, files[(size_t) t], starts[(size_t) t]);
                     else if (err == "empty") adoptComposite(t, {}, 0);
+                    if (err.isEmpty() || err == "empty")
+                        adoptDi(t, diErrs[(size_t) t].isEmpty() ? diFiles[(size_t) t] : juce::File(), diStarts[(size_t) t]);
                     if (err.isEmpty() || err == "empty") lanes[(size_t) t].renderedClips = lists[(size_t) t];
                     else if (renderError.isEmpty()) renderError = err;
                 }
                 adoptedGeneration.store(gen);
             }
             else
+            {
                 for (auto& f : files) f.deleteFile();
+                for (auto& f : diFiles) f.deleteFile();
+            }
         });
     });
 }
@@ -1396,6 +1485,13 @@ juce::String PlayerRecorder::renderNow()
         const auto err = renderComposite(t, l.clips, f, start);
         if (err.isEmpty()) adoptComposite(t, f, start);
         else if (err == "empty") adoptComposite(t, {}, 0);
+        if (err.isEmpty() || err == "empty")
+        {
+            juce::File df;
+            juce::int64 ds = 0;
+            const auto e2 = err.isEmpty() ? renderComposite(t, l.clips, df, ds, true) : juce::String("nodi");
+            adoptDi(t, e2.isEmpty() ? df : juce::File(), ds);
+        }
         if (err.isEmpty() || err == "empty") l.renderedClips = l.clips;
         else if (result.isEmpty()) result = err;
     }
@@ -1426,7 +1522,117 @@ void PlayerRecorder::adoptComposite(int t, const juce::File& f, juce::int64 star
     if (oldIsComposite && old != f) old.deleteFile(); // composites are rebuilt from the clips at any time
 }
 
-juce::String PlayerRecorder::renderComposite(int track, const std::vector<Clip>& list, juce::File& result, juce::int64& start)
+void PlayerRecorder::adoptDi(int t, const juce::File& f, juce::int64 start)
+{
+    auto& l = lanes[(size_t) t];
+    const auto old = l.diFile;
+    l.diFile = f;
+    l.diStart.store(start);
+    if (f.existsAsFile()) loadDiForPlayback(t);
+    else
+    {
+        l.diReady.store(false);
+        swapTrack(l.diTake, nullptr);
+    }
+    if (old.existsAsFile() && old != f && (old.getFileName().startsWith("Track ") || old.getFileName().startsWith("Input 2 track ")))
+        old.deleteFile(); // (DI composites are rebuilt from the clips)
+}
+
+void PlayerRecorder::loadDiForPlayback(int t)
+{
+    auto& l = lanes[(size_t) t];
+    l.diReady.store(false);
+    swapTrack(l.diTake, nullptr);
+    juce::String err;
+    juce::int64 len = 0;
+    auto tr = makeTrack(l.diFile, err, len);
+    if (!tr) return;
+    swapTrack(l.diTake, std::move(tr));
+    seekDi(t, songPos.load());
+    l.diReady.store(true);
+}
+
+void PlayerRecorder::seekDi(int t, juce::int64 pos)
+{
+    auto& l = lanes[(size_t) t];
+    if (!l.diTake) return;
+    // REAMP: AMPSURD's output comes its latency after its input - the DI is fed that much ahead
+    const juce::int64 lat = lastAmpsurdLatency.load();
+    l.diSeekLatency = lat;
+    seek(*l.diTake, std::max<juce::int64>(0, pos + lat - l.diStart.load()));
+}
+
+void PlayerRecorder::setReamp(int t, bool on)
+{
+    if (!validTrack(t)) return;
+    auto& l = lanes[(size_t) t];
+    l.reamp.store(on); // (REC meanwhile records the reamped sound - a PRINT by hand, lined up the same way)
+    seekDi(t, songPos.load());
+}
+
+bool PlayerRecorder::readReamp(int t, float* dst, int n, bool offline) noexcept
+{
+    if (!validTrack(t) || n > maxBlock) return false;
+    auto& l = lanes[(size_t) t];
+    const auto st = getState();
+    if (!(st == State::playing || st == State::recording) || countInLeft.load(std::memory_order_relaxed) > 0) return false;
+    if (!l.reamp.load(std::memory_order_relaxed) || !l.diReady.load(std::memory_order_relaxed)) return false;
+    const juce::CriticalSection::ScopedTryLockType tl(trackLock);
+    if (!tl.isLocked() || !l.diTake) { std::fill(dst, dst + n, 0.0f); return true; } // (a swap right now: one block of silence)
+    const juce::int64 pos = songPos.load(std::memory_order_relaxed) + (juce::int64) lastAmpsurdLatency.load(std::memory_order_relaxed);
+    const int off = (int) juce::jlimit<juce::int64>(0, n, l.diStart.load() - pos);
+    std::fill(dst, dst + off, 0.0f);
+    if (off < n)
+    {
+        readTrack(*l.diTake, bufD, n - off, offline);
+        const float* a = bufD.getReadPointer(0);
+        std::copy(a, a + (n - off), dst + off);
+    }
+    return true;
+}
+
+juce::String PlayerRecorder::print(int t)
+{
+    if (!validTrack(t) || !hasDi(t)) return "This track has no DI (takes recorded before 0.9.50 have none).";
+    if (getState() != State::stopped || busy.load()) return "Stop first.";
+    auto& l = lanes[(size_t) t];
+    printIn = l.diStart.load();
+    printOut = l.takeStart.load() + l.takeLength.load();
+    if (printOut <= printIn) return "The track is empty.";
+    for (int k = 0; k < kTracks; ++k)
+    {
+        printArmed[(size_t) k] = lanes[(size_t) k].armed.load(); // ARM as it was comes back afterwards
+        if (k != t) lanes[(size_t) k].armed.store(false);       // only this track is recorded
+    }
+    l.reamp.store(true);
+    printTrack.store(t);
+    // from 2 s before the track: AMPSURD's amps, gate and effects settle first
+    const auto from = std::max<juce::int64>(0, printIn - (juce::int64) (2.0 * sampleRate));
+    songPos.store(from);
+    playStartPos = from;
+    positionTransports(from);
+    seekDi(t, from);
+    l.armed.store(true);
+    startPass(t);
+    if (!l.passActive.load())
+    {
+        printTrack.store(-1);
+        for (int k = 0; k < kTracks; ++k) lanes[(size_t) k].armed.store(printArmed[(size_t) k]);
+        return "The take could not be written (disk?).";
+    }
+    l.punchIn = printIn;
+    playWallPending.store(true);
+    state.store((int) State::playing, std::memory_order_release);
+    return {};
+}
+
+double PlayerRecorder::getPrintProgress() const
+{
+    if (!isPrinting() || printOut <= printIn) return 0.0;
+    return juce::jlimit(0.0, 1.0, (double) (songPos.load() - printIn) / (double) (printOut - printIn));
+}
+
+juce::String PlayerRecorder::renderComposite(int track, const std::vector<Clip>& list, juce::File& result, juce::int64& start, bool di)
 {
     if (list.empty()) return "empty";
     const auto X = (juce::int64) std::lround(kCrossfadeSeconds * sampleRate);
@@ -1452,18 +1658,22 @@ juce::String PlayerRecorder::renderComposite(int track, const std::vector<Clip>&
     std::vector<Source> src;
     for (const auto& c : list)
     {
-        auto st = std::make_unique<SessionStream>(formats, c.file, sampleRate);
-        if (!st->ok()) return "A recording is missing: " + c.file.getFileName();
+        // the DI: the same clips, the same fades, from each pass's DI file (a take recorded before 0.9.50: none)
+        const auto file = di ? diFileFor(c.file) : c.file;
+        if (di && !file.existsAsFile()) return "nodi";
+        auto st = std::make_unique<SessionStream>(formats, file, sampleRate);
+        if (!st->ok()) return di ? juce::String("nodi") : "A recording is missing: " + c.file.getFileName();
         src.push_back({ std::move(st), c.fileStart });
     }
 
     const auto folder = getRecordingsFolder().getChildFile("Takes");
     folder.createDirectory();
-    result = folder.getNonexistentChildFile((track == 0 ? "Track " : "Input 2 track ") + timestamp() + " " + juce::String(renderGeneration.load()), ".wav");
+    result = folder.getNonexistentChildFile((track == 0 ? "Track " : "Input 2 track ") + timestamp() + " " + juce::String(renderGeneration.load())
+                                                + (di ? " DI" : ""), ".wav");
     std::unique_ptr<juce::OutputStream> os = result.createOutputStream();
     if (!os) return "Cannot write " + result.getFullPathName();
     juce::WavAudioFormat wav;
-    auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(sampleRate).withNumChannels(2).withBitsPerSample(32)
+    auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(sampleRate).withNumChannels(di ? 1 : 2).withBitsPerSample(32)
                                          .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
     if (!w) return "Cannot write the track.";
 
@@ -1505,7 +1715,7 @@ juce::String PlayerRecorder::renderComposite(int track, const std::vector<Clip>&
             }
         }
         const float* p[2] = { accL.data(), accR.data() };
-        if (!w->writeFromFloatArrays(p, 2, n)) return "Writing failed (disk full?)";
+        if (!w->writeFromFloatArrays(p, di ? 1 : 2, n)) return "Writing failed (disk full?)";
     }
     w.reset();
     start = t0;
@@ -1529,6 +1739,24 @@ void PlayerRecorder::loadTakeForPlayback(int t)
 
 void PlayerRecorder::poll()
 {
+    // PRINT: the whole track went through the current sound - it becomes the take (one undo step)
+    if (const int pt = printTrack.load(); pt >= 0 && getState() == State::playing && songPos.load() >= printOut + (juce::int64) (0.05 * sampleRate))
+    {
+        auto& l = lanes[(size_t) pt];
+        printTrack.store(-1);
+        l.passPunches.push_back({ printIn, printOut });
+        l.reamp.store(false); // the new take is heard
+        state.store((int) State::stopped, std::memory_order_release);
+        endPasses();
+        for (int k = 0; k < kTracks; ++k) lanes[(size_t) k].armed.store(printArmed[(size_t) k]);
+        songPos.store(playStartPos);
+        positionTransports(playStartPos);
+        if (onPrinted) onPrinted(pt);
+    }
+    // REAMP: AMPSURD's latency changed (an amp loaded, PITCH): the DI is positioned again
+    for (int t = 0; t < kTracks; ++t)
+        if (lanes[(size_t) t].diTake && lanes[(size_t) t].reamp.load() && lanes[(size_t) t].diSeekLatency != (juce::int64) lastAmpsurdLatency.load())
+            seekDi(t, songPos.load());
     const auto st = getState();
     bool passing = false;
     for (auto& l : lanes) passing = passing || l.passActive.load();
@@ -1733,8 +1961,81 @@ juce::String PlayerRecorder::renderMix(bool withBacking, juce::AudioBuffer<float
     }, prog, alive);
 }
 
+// the DI of the player tracks (owner 2026-12-30): mono, from the song's start (lines up with the backing in a DAW),
+// untouched (no limiter). PLAYER 2 (TWO PLAYERS) into "<name> P2 DI"; PLAYER 1 / the guitar into dest.
+static juce::String writeDi(juce::AudioFormatManager& fm, const juce::File& src, juce::int64 start, double sr, const juce::File& dest,
+                            const PlayerRecorder::ExportOptions& o, std::atomic<float>& progress)
+{
+    std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(src));
+    if (!r) return "The DI cannot be read.";
+    const bool flac = o.format >= 3;
+    const int bits = o.format == 0 || o.format == 3 ? 16 : (o.format == 2 ? 32 : 24);
+    dest.deleteFile();
+    std::unique_ptr<juce::OutputStream> os = dest.createOutputStream();
+    if (!os) return "Cannot write " + dest.getFullPathName();
+    auto opts = juce::AudioFormatWriterOptions {}.withSampleRate(o.rate).withNumChannels(1).withBitsPerSample(bits);
+    if (bits == 32) opts = opts.withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+    std::unique_ptr<juce::AudioFormatWriter> w;
+    if (flac) { juce::FlacAudioFormat f; w = f.createWriterFor(os, opts); }
+    else { juce::WavAudioFormat f; w = f.createWriterFor(os, opts); }
+    if (!w) return "This format cannot be written.";
+    ampsurd::StreamResampler rs(sr, o.rate, 1);
+    std::vector<std::vector<float>> conv(1);
+    juce::Random rnd(777);
+    const float lsb = bits == 32 ? 0.0f : 1.0f / (float) (1 << (bits - 1));
+    juce::String err;
+    auto flush = [&] {
+        if (conv[0].empty()) return;
+        if (lsb > 0.0f)
+            for (auto& v : conv[0]) v += (rnd.nextFloat() - rnd.nextFloat()) * lsb;
+        const float* p[1] = { conv[0].data() };
+        if (!w->writeFromFloatArrays(p, 1, (int) conv[0].size())) err = "Writing failed (disk full?)";
+        conv[0].clear();
+    };
+    const int chunk = 32768;
+    std::vector<float> buf((size_t) chunk, 0.0f);
+    const juce::int64 total = start + (juce::int64) std::ceil((double) r->lengthInSamples * sr / r->sampleRate);
+    juce::int64 done = 0, filePos = 0;
+    while (done < total && err.isEmpty())
+    {
+        const int n = (int) std::min<juce::int64>(chunk, total - done);
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        const int silent = (int) juce::jlimit<juce::int64>(0, n, start - done);
+        if (silent < n)
+        {
+            // (the DI composite is at the session rate)
+            juce::AudioBuffer<float> b(1, n - silent);
+            r->read(&b, 0, n - silent, filePos, true, false);
+            std::copy(b.getReadPointer(0), b.getReadPointer(0) + (n - silent), buf.begin() + silent);
+            filePos += n - silent;
+        }
+        const float* p[1] = { buf.data() };
+        rs.process(p, n, conv);
+        flush();
+        done += n;
+        progress.store((float) done / (float) std::max<juce::int64>(1, total));
+    }
+    rs.finish(conv);
+    flush();
+    return err;
+}
+
 juce::String PlayerRecorder::runExport(const juce::File& dest, ExportOptions o)
 {
+    if (o.diOnly)
+    {
+        bool any = false;
+        for (int t = 0; t < kTracks; ++t)
+        {
+            auto& l = lanes[(size_t) t];
+            if (!l.diReady.load() || !l.diFile.existsAsFile()) continue;
+            const auto f = t == 0 || !any ? dest : dest.getSiblingFile(dest.getFileNameWithoutExtension() + " P2" + dest.getFileExtension());
+            const auto e = writeDi(formats, l.diFile, l.diStart.load(), sampleRate, f, o, progress);
+            if (e.isNotEmpty()) return e;
+            any = true;
+        }
+        return any ? juce::String() : juce::String("No DI to save: the tracks were recorded before 0.9.50, or nothing is recorded yet.");
+    }
     const bool withClick = o.withClick, withDrums = o.withDrums;
     MixSpec m;
     m.backing = o.withBacking && backingReady.load();

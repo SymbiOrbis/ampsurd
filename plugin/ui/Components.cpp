@@ -2409,6 +2409,21 @@ Timeline::Timeline(PlayerRecorder& p) : player(p)
 
     for (int t = 0; t < kTracks; ++t)
     {
+        auto& rb = reampButtons[(size_t) t];
+        rb.setButtonText("REAMP");
+        rb.setClickingTogglesState(false);
+        rb.setWantsKeyboardFocus(false);
+        rb.setTooltip("REAMP: playback sends this track's DI (the dry guitar recorded with it) into AMPSURD instead of your live guitar - "
+                      "change the sound and hear the take with it. The take itself is silent meanwhile. Lit = on");
+        rb.onClick = [this, t] { if (onReamp) onReamp(t); };
+        addChildComponent(rb);
+        auto& pb = printButtons[(size_t) t];
+        pb.setButtonText("PRINT");
+        pb.setWantsKeyboardFocus(false);
+        pb.setTooltip("PRINT: plays the whole track's DI through the current sound once and makes that the take (the old one stays "
+                      "under it: Ctrl+Z / Cmd+Z). STOP cancels");
+        pb.onClick = [this, t] { if (onPrint) onPrint(t); };
+        addChildComponent(pb);
         auto& pan = pans[(size_t) t];
         pan.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         pan.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -2661,6 +2676,31 @@ void Timeline::refreshDeleteBoxes(bool recording)
     {
         ok[t] = !recording && player.hasMaterial(t);
         delTracks[(size_t) t].setEnabled(ok[t]);
+        {
+            // REAMP / PRINT: the guitar, and player 2 with TWO PLAYERS (INPUT 2 alone is recorded dry anyway)
+            const bool show = player.canHaveDi(t) && player.hasMaterial(t);
+            const bool di = player.hasDi(t), stopped = player.getState() == PlayerRecorder::State::stopped;
+            auto& rb = reampButtons[(size_t) t];
+            auto& pb = printButtons[(size_t) t];
+            rb.setVisible(show);
+            pb.setVisible(show);
+            rb.setEnabled(di && !player.isPrinting());
+            pb.setEnabled(di && stopped && !player.isPrinting());
+            rb.setToggleState(player.isReamp(t) && di, juce::dontSendNotification);
+            pb.setToggleState(player.getPrintTrack() == t, juce::dontSendNotification);
+            if (!di)
+            {
+                const juce::String why = "This take has no DI: it was recorded before AMPSURD 0.9.50 (record it again to use REAMP / PRINT)";
+                if (rb.getTooltip() != why) { rb.setTooltip(why); pb.setTooltip(why); }
+            }
+            else if (rb.getTooltip().startsWith("This take has no DI"))
+            {
+                rb.setTooltip("REAMP: playback sends this track's DI (the dry guitar recorded with it) into AMPSURD instead of your live guitar - "
+                              "change the sound and hear the take with it. The take itself is silent meanwhile. Lit = on");
+                pb.setTooltip("PRINT: plays the whole track's DI through the current sound once and makes that the take (the old one stays "
+                              "under it: Ctrl+Z / Cmd+Z). STOP cancels");
+            }
+        }
         auto& arm = arms[(size_t) t];
         arm.setEnabled(true); // also while recording: that track alone punches in / out
         if (arm.getToggleState() != player.isArmed(t)) { arm.setToggleState(player.isArmed(t), juce::dontSendNotification); repaint(); }
@@ -2713,13 +2753,20 @@ void Timeline::resized()
     for (int t = 0; t < kTracks; ++t)
     {
         arms[(size_t) t].setBounds(stripCell(1 + t, 5).withSizeKeepingCentre(16, 16));
+        {
+            auto c = stripCell(1 + t, 7);
+            const int h = juce::jmin(18, c.getHeight() / 2);
+            c = c.withSizeKeepingCentre(c.getWidth(), 2 * h);
+            reampButtons[(size_t) t].setBounds(c.removeFromTop(h).reduced(0, 1));
+            printButtons[(size_t) t].setBounds(c.reduced(0, 1));
+        }
         pans[(size_t) t].setBounds(stripCell(1 + t, 2));
         delTracks[(size_t) t].setBounds(stripCell(1 + t, 6).withSizeKeepingCentre(bs, bs));
     }
     if (confirming >= 0)
     {
         const auto lane = confirmLane();
-        auto r = lane.withTrimmedLeft(260).withSizeKeepingCentre(lane.getWidth() - 260, juce::jmin(26, lane.getHeight() - 2));
+        auto r = lane.withTrimmedLeft(kLabelW - 12).withSizeKeepingCentre(lane.getWidth() - (kLabelW - 12), juce::jmin(26, lane.getHeight() - 2));
         confirmYes.setBounds(r.removeFromLeft(80));
         r.removeFromLeft(8);
         confirmNo.setBounds(r.removeFromLeft(80));
@@ -2779,8 +2826,9 @@ juce::Rectangle<int> Timeline::trackLane(int track) const
 juce::Rectangle<int> Timeline::stripCell(int lane, int column) const
 {
     const auto l = laneRect(lane);
-    static constexpr int xs[] = { 4, 94, 124, 156, 164, 218, 0 };
+    static constexpr int xs[] = { 4, 94, 124, 156, 164, 278, 0 };
     static constexpr int ws[] = { 88, 28, 28, 6, 50, 18, 0 };
+    if (column == 7) return { 220, l.getY() + 1, 54, l.getHeight() - 2 }; // REAMP over PRINT
     const int c = juce::jlimit(0, 6, column);
     if (c == 6)
     {
@@ -3249,6 +3297,7 @@ void Timeline::paint(juce::Graphics& g)
         title(1, "VOL");
         title(2, "PAN");
         title(5, "ARM");
+        title(7, "DI");
         for (int lane = 0; lane < 1 + kTracks; ++lane)
         {
             const auto na = stripCell(lane, 0);
@@ -3838,6 +3887,26 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     timeline.onRefilm = [this](double a, double b, bool withSound) { startRefilm(a, b, withSound); };
     timeline.onAddVideo = [this](double a, double b) { addVideo(a, b); };
     timeline.onArm = [this](int t) { armPressed(t); };
+    timeline.onReamp = [this](int t) {
+        const bool on = !player.isReamp(t);
+        player.setReamp(t, on);
+        setStatus(on ? "REAMP on: " + juce::String(t == 0 ? "the guitar's" : "player 2's") + " DI plays through AMPSURD - change the sound while it "
+                       "plays. PRINT makes it the take."
+                     : juce::String("REAMP off: the recorded take plays again."));
+        refresh();
+    };
+    timeline.onPrint = [this](int t) {
+        const auto e = player.print(t);
+        if (e.isNotEmpty()) { setStatus(e); return; }
+        proc.getEventLog().add("Recording", "PRINT: track " + juce::String(t + 1) + " - its DI through the current sound");
+        setStatus("PRINTING: the DI plays through the current sound into a new take - STOP cancels.");
+        refresh();
+    };
+    player.onPrinted = [this](int t) {
+        setStatus("PRINTED: " + juce::String(t == 0 ? "the guitar" : "player 2") + " now has the new sound as its take (Ctrl+Z / Cmd+Z: the old one).");
+        proc.getEventLog().add("Recording", "PRINT finished: track " + juce::String(t + 1));
+        refresh();
+    };
     timeline.onInputSource = [this](int t) { if (t == 1) chooseInput2(false); else chooseGuitarInput(); };
     timeline.inputSourceName = [this](int t) { return t == 1 ? input2Name() : guitarInputName(); };
     timeline.meterLevel = [this](int lane) { return lane == 0 ? backLevel : lane == 1 ? takeLevel : input2Level; };
@@ -3868,6 +3937,10 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     };
     closeButton.onClick = [this] { if (onClose) onClose(); };
     closeButton.getProperties().set("redAlways", true); // owner 2026-11-10: CLOSE is red
+    addAndMakeVisible(dockButton);
+    dockButton.setWantsKeyboardFocus(false);
+    dockButton.onClick = [this] { if (onDockToggle) onDockToggle(); };
+    setDocked(false);
     addChildComponent(projectsButton); // (FILE menu)
     projectsButton.setWantsKeyboardFocus(false);
     projectsButton.setTooltip("PROJECTS: every recording is kept as a project by itself (backing, tracks, video, edits). Open any of them "
@@ -3933,6 +4006,7 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     rateBox.setSelectedItemIndex(0, juce::dontSendNotification);   // 44.1 kHz
     contentBox.addItem("WITH BACKING", 1);
     contentBox.addItem("WITHOUT BACKING", 2); // the recorded tracks (GUITAR + INPUT 2) only
+    contentBox.addItem("DI ONLY (DRY GUITAR)", 3); // the players' DI, for reamping elsewhere / MATCH TONE (owner 2026-12-30)
     contentBox.setSelectedId(1, juce::dontSendNotification);
     for (auto* c : { &formatBox, &rateBox, &contentBox }) addChildComponent(*c); // chosen in SAVE AS (FILE menu)
 
@@ -4158,6 +4232,8 @@ void PlayerPanel::resized()
     auto r = getLocalBounds().reduced(16, 10);
     auto transport = r.removeFromTop(28);
     closeButton.setBounds(transport.removeFromRight(72));
+    transport.removeFromRight(6);
+    dockButton.setBounds(transport.removeFromRight(80)); // DOCK / WINDOW (owner 2026-12-30)
     transport.removeFromRight(14);
     for (auto* b : { &startButton, &playButton, &pauseButton, &stopButton, &recButton })
     {
@@ -4527,6 +4603,7 @@ PlayerPanel::~PlayerPanel()
     if (videoRecording) finishVideoTake();
     if (refilm.active) finishRefilm();
     player.onDiskProblem = nullptr; // (the player lives on in the processor)
+    player.onPrinted = nullptr;
     autosaveProject(); // (the latest state, when AMPSURD closes)
     cameraWindow.reset();
     camera.close();
@@ -5412,10 +5489,11 @@ void PlayerPanel::saveAs()
     o.format = formatBox.getSelectedItemIndex();
     o.rate = (double) rateBox.getSelectedId();
     o.withBacking = contentBox.getSelectedId() == 1;
+    o.diOnly = contentBox.getSelectedId() == 3; // the dry guitar (owner 2026-12-30)
     const bool flac = o.format >= 3;
     auto folder = player.getRecordingsFolder();
     folder.createDirectory();
-    const auto suggested = folder.getNonexistentChildFile(o.withBacking ? "AMPSURD mix" : "AMPSURD guitar", flac ? ".flac" : ".wav");
+    const auto suggested = folder.getNonexistentChildFile(o.diOnly ? "AMPSURD DI" : o.withBacking ? "AMPSURD mix" : "AMPSURD guitar", flac ? ".flac" : ".wav");
     chooser = std::make_unique<juce::FileChooser>("Save the recording", suggested, flac ? "*.flac" : "*.wav");
     chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                          [this, o, flac](const juce::FileChooser& fc) {

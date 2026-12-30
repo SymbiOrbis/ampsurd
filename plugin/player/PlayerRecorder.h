@@ -61,6 +61,7 @@ public:
         bool withBacking = true; // false: guitar only (aligned to the backing's start)
         bool withClick = true;   // the CLICK track when it is switched into saved files (BOUNCE: never - it stays its own track)
         bool withDrums = true;   // the DRUMS track when it is switched into saved files (BOUNCE: never - it stays its own track)
+        bool diOnly = false;     // the DI (dry guitar) of the player tracks instead of the mix (aligned to the backing's start)
     };
     static juce::StringArray formatNames();   // WAV 16-bit (CD) ... FLAC 24-bit
     static juce::Array<double> exportRates(); // 44.1, 48, 96 kHz
@@ -78,8 +79,28 @@ public:
     // TWO PLAYERS (owner 2026-11-12): player2L / R = player 2's sound as AMPSURD made it (their amps + effects).
     // It is then the INPUT 2 track's live source instead of input2: recorded with INPUT 2 PAN, heard always (like
     // the guitar; LISTEN off = not heard), at INPUT 2 VOL while recording, lined up like the guitar.
+    // di1 / di2: the raw guitar of player 1 / 2 as it came in (before INPUT) - recorded with every take as its DI
     void process(double* L, double* R, int n, int ampsurdLatencySamples, bool offline = false, const float* input2 = nullptr,
-                 double* player2L = nullptr, double* player2R = nullptr) noexcept;
+                 double* player2L = nullptr, double* player2R = nullptr, const float* di1 = nullptr, const float* di2 = nullptr) noexcept;
+
+    // --- DI and REAMP (owner 2026-12-30) ---
+    // Every take of the guitar (and of player 2 with TWO PLAYERS) keeps its DI - the dry guitar as it came in - in
+    // the same place on the timeline. REAMP: playback sends a track's DI into AMPSURD instead of the live guitar
+    // (the take itself is silent) - change the sound and hear the take with it. PRINT: the DI played through the
+    // current sound once into a new take of the whole track (the old one stays under it: UNDO).
+    bool hasDi(int track) const { return validTrack(track) && lanes[(size_t) track].diReady.load(); }
+    bool canHaveDi(int track) const { return track == 0 || (track == 1 && twoPlayers.load()); }
+    void setReamp(int track, bool on);
+    bool isReamp(int track) const { return validTrack(track) && lanes[(size_t) track].reamp.load(); }
+    bool isReamping(int track) const { return isReamp(track) && hasDi(track); }
+    // audio thread, before AMPSURD's processing of this block: the DI to play instead of the live input (n samples);
+    // false = the live input (not playing, REAMP off, no DI)
+    bool readReamp(int track, float* dst, int n, bool offline = false) noexcept;
+    juce::String print(int track); // message thread; "" = started (the song plays from just before the track)
+    std::function<void(int track)> onPrinted; // message thread (poll): PRINT finished
+    bool isPrinting() const { return printTrack.load() >= 0; }
+    int getPrintTrack() const { return printTrack.load(); }
+    double getPrintProgress() const;
     void setTwoPlayers(bool on) { twoPlayers.store(on); }
     bool isTwoPlayers() const { return twoPlayers.load(); }
 
@@ -345,7 +366,13 @@ private:
     void closePunches();
     void commitClips(int track, std::vector<Clip> next); // undo point + render
     void scheduleRender();
-    juce::String renderComposite(int track, const std::vector<Clip>& list, juce::File& result, juce::int64& start);
+    juce::String renderComposite(int track, const std::vector<Clip>& list, juce::File& result, juce::int64& start, bool di = false);
+    void adoptDi(int track, const juce::File& f, juce::int64 start);
+    void loadDiForPlayback(int track);
+    void seekDi(int track, juce::int64 pos);
+public:
+    static juce::File diFileFor(const juce::File& pass) { return pass.getSiblingFile(pass.getFileNameWithoutExtension() + " DI.wav"); }
+private:
     void adoptComposite(int track, const juce::File& f, juce::int64 start);
     juce::int64 compensationSamples(int track) const;
     void loadTakeForPlayback(int track);
@@ -381,6 +408,7 @@ private:
     std::atomic<bool> fileSoundOn { false };
     std::atomic<juce::int64> fileSoundPos { 0 }, fileSoundLength { 0 }; // session samples
     juce::AudioBuffer<float> bufC;
+    juce::AudioBuffer<float> bufD; // REAMP: the DI read (audio thread, before AMPSURD's processing)
 
     juce::CriticalSection writerLock; // guards every lane's writer
 
@@ -412,6 +440,17 @@ private:
         std::atomic<float> gainDb { 0.0f }, pan { 0.0f }, peak { 0.0f };
         double g = 1.0;
         std::unique_ptr<juce::AudioThumbnail> takeThumb, passThumb;
+        // DI (owner 2026-12-30): the composite of the clips' DI files (mono, the same timeline as the take)
+        juce::File diFile;
+        std::unique_ptr<Track> diTake;
+        std::atomic<bool> diReady { false }, reamp { false };
+        std::atomic<juce::int64> diStart { 0 };
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> diWriter; // writerLock
+        juce::File diPassFile;
+        bool diBroken = false;                // (audio thread, writerLock) a DI block could not be written: the pass has no DI
+        std::vector<float> diRing;            // the raw input of the last 0.68 s (audio thread): delayed by AMPSURD's latency
+        int diRingPos = 0;
+        juce::int64 diSeekLatency = -1;       // AMPSURD's latency the DI was positioned for (REAMP)
     };
     std::array<Lane, kTracks> lanes;
     std::atomic<bool> input2Available { false };
@@ -420,6 +459,10 @@ private:
     double mon2L = 0.0, mon2R = 0.0;     // smoothed monitor gains of the live INPUT 2
     double pan2LiveL = 1.0, pan2LiveR = 1.0; // TWO PLAYERS: smoothed INPUT 2 PAN on player 2's live sound
     std::atomic<bool> twoPlayers { false };
+    std::atomic<int> printTrack { -1 };            // PRINT running on this track
+    juce::int64 printIn = 0, printOut = 0;
+    std::array<bool, kTracks> printArmed {};
+    std::vector<float> diScratch;                  // (audio thread)
 
     std::atomic<int> state { (int) State::stopped };
     std::atomic<juce::int64> songPos { 0 };
