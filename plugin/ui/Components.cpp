@@ -3436,7 +3436,8 @@ void Timeline::paint(juce::Graphics& g)
         if (b <= a) return;
         const auto area = juce::Rectangle<int>((int) timeToX(a), lane.getY() + 2, std::max(1, (int) (timeToX(b) - timeToX(a))), lane.getHeight() - 4);
         g.setColour(c);
-        th.drawChannel(g, area, a - start, b - start, 0, 1.0f);
+        // both sides on top of each other (owner 2026-12-30: a take panned right looked thin - only the left side was drawn)
+        for (int ch = 0; ch < juce::jmax(1, th.getNumChannels()); ++ch) th.drawChannel(g, area, a - start, b - start, ch, 1.0f);
     };
 
     // backing (starts at 0)
@@ -3461,7 +3462,7 @@ void Timeline::paint(juce::Graphics& g)
                 g.setColour(background);
                 g.fillRect(area);
                 g.setColour(text);
-                th.drawChannel(g, area, a - ps, b - ps, 0, 1.0f);
+                for (int ch = 0; ch < juce::jmax(1, th.getNumChannels()); ++ch) th.drawChannel(g, area, a - ps, b - ps, ch, 1.0f);
             }
         }
 

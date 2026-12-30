@@ -6,6 +6,19 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2026-12-30 — Waveforms of both sides; export loudness checked - Claude (Opus 5.5)
+
+- Owner: PLAYER 2's waveform much slimmer than PLAYER 1's at about the same volume. Cause: Timeline drew only channel
+  0 (AudioThumbnail::drawChannel(..., 0, ...)); takes are recorded with their PAN, so a take panned right looked
+  thin. Now both channels are drawn on top of each other (takes, passes, the backing).
+- Owner: saved recordings quieter than what AMPSURD plays at VOL 0 dB. Checked: the playback (PlayerRecorder::process:
+  backing x VOL x balance + takes x VOL + drums, limiter, clicks after it) and the export / video sound
+  (renderTimeline: the same gains, the same limiter) are the same mix; recorder_test PLAYBACK / LAYERS / the export
+  cases confirm the levels. During playback AMPSURD also plays the live guitar (and PLAYER 2 with LISTEN) on top - not
+  in the file. Asked the owner how the file was compared (another player / Windows volume vs ASIO) and for its peak.
+
+---
+
 ## 2026-12-27 — Next version: faster video saving in long songs, clearer dropout causes - Claude (Opus 5.5)
 
 - Owner's 0.9.49 log (Windows 11, 48 kHz / 512): the 12 min video take saved fine, the clocks differed by -208 ppm
