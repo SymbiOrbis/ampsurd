@@ -845,7 +845,7 @@ public:
     void backgroundTick(); // the player panel is closed: keeps the video take and the camera window up to date
     // a video take is recording, or its video is still being made: the app must not quit yet
     float videoSaveProgress() const { return saveProgress != nullptr && videoSavesRunning > 0 ? saveProgress->load() : -2.0f; }
-    bool videoWorkPending() const { return videoRecording || videoSavePending || videoCorrectionPending || videoMixing || videoSavesRunning > 0; }
+    bool videoWorkPending() const { return videoRecording || demoRecording || videoSavePending || videoCorrectionPending || videoMixing || videoSavesRunning > 0; }
     void endVideoTakeForQuit(); // quitting: a running video take ends (and is saved)
 
 private:
@@ -855,11 +855,13 @@ private:
     void setVideo(bool on);   // VIDEO on: camera window + camera; off: both closed
     void finishVideoTake();   // after a video take stopped: the camera file joins the take
     void startVideoTake();    // camera file + recording from STOP
-    // DEMO VIDEO (owner 2027-01-01): VIDEO on + REAMP playing -> REC films the camera / screen with exactly what
-    // AMPSURD plays (every tone change), the tracks untouched; saved as its own MP4
+    // SESSION RECORDING (owner 2027-01-01): REC SESSION films the screen (and / or the camera) with exactly what
+    // AMPSURD plays - live, REAMP, jumps, tone changes - until STOP SESSION; tracks untouched; its own MP4
     void startDemoVideo();
     void finishDemoVideo();
     bool demoRecording = false;
+    juce::TextButton sessionButton { "REC SESSION" };
+    double sessionStartMs = 0.0;
     void setStatus(const juce::String& s);
     void armPressed(int track);        // the ARM switch of GUITAR / INPUT 2
     void chooseInput2(bool armAfter);  // which interface input INPUT 2 records (a menu)

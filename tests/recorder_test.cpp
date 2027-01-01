@@ -333,7 +333,7 @@ int main()
         check(gone && later && pl->getClips(0).size() == clips0, "REC with REAMP on: REAMP off, the punched part silent, the rest kept (notes at " + w4
                                                                      + "), one undo step (" + juce::String((int) pl->getClips(0).size()) + " clips)");
 
-        // DEMO VIDEO (owner 2027-01-01): REAMP playing, the player's output written as heard; the tracks untouched
+        // SESSION RECORDING (owner 2027-01-01): the player's output written as heard (here while REAMP plays); tracks untouched
         {
             const size_t c0 = pl->getClips(0).size();
             pl->setReamp(0, true);
@@ -358,7 +358,7 @@ int main()
             }
             const double lead = pl->demoAudioLeadSeconds(1000000, 1000000);
             check(de.isEmpty() && d.samples >= 48000 && diff < 1.0e-5 && d.firstSampleWallMs > 0 && pl->getClips(0).size() == c0 && lead >= 0.0 && lead < 0.05,
-                  "DEMO VIDEO: the sound as heard (" + juce::String((int) d.samples) + " samples, largest difference " + juce::String(diff, 7)
+                  "SESSION RECORDING: the sound as heard (" + juce::String((int) d.samples) + " samples, largest difference " + juce::String(diff, 7)
                       + "), tracks unchanged, lead " + juce::String(lead * 1000.0, 1) + " ms " + de);
         }
     }

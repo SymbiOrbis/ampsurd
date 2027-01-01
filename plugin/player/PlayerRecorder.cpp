@@ -307,11 +307,10 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
                              const float* di1, const float* di2) noexcept
 {
     processImpl(L, R, n, ampsurdLatency, offline, in2, p2L, p2R, di1, di2);
-    // DEMO VIDEO: what is heard, while the song plays (the count-in and stopped time are left out)
+    // SESSION RECORDING: everything that is heard, every block (playing, stopped, jumping, REAMP on / off) - the
+    // sound stays in step with the screen / camera picture from the first block to STOP SESSION
     if (demoOn.load(std::memory_order_relaxed) && n <= maxBlock)
     {
-        const auto st = getState();
-        if (st == State::playing || st == State::recording)
         {
             float* a = demoBuf.getWritePointer(0);
             float* b = demoBuf.getWritePointer(1);

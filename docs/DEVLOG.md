@@ -6,22 +6,25 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
-## 2027-01-01 — DEMO VIDEO: filming REAMP with the sound as heard - Claude (Opus 5.5)
+## 2027-01-01 — REC SESSION: a screen / camera recording of a whole session with AMPSURD's sound - Claude (Opus 5.5)
 
-- Owner: since 0.9.51 REC switches REAMP off, so a REAMP showcase could not be recorded; proposal (a DEMO VIDEO
-  mode) approved: "yes please".
+- Owner: since 0.9.51 REC switches REAMP off, so a REAMP showcase could not be recorded; a demo mode was approved
+  ("yes please"), then specified: "record an ongoing screensharing session with sound, during this session switch to
+  reamp, jump back within the recording, show the functionality while the audio and video output would still be
+  recorded until I stop it". So it is not tied to REC / PLAY at all.
 - PlayerRecorder: startDemoSound / stopDemoSound - process() (now a wrapper of processImpl) writes the player's final
-  output (after its limiter and the clicks = what is heard) to "Demo sound <date>.wav" (stereo 32-bit float, threaded
-  writer under writerLock, try-lock on the audio thread) while the song plays; the wall clock of the first sample is
-  kept. demoAudioLeadSeconds = first sample + output latency (half the device latency + limiter) - camera's first
-  picture + SOUND OFFSET (the same reasoning as attachVideo).
-- PlayerPanel: REC with VIDEO on and any track REAMPing (not PRINT) -> startDemoVideo (camera + screen recording,
-  demo sound, PLAY; videoRecording set, so STOP / Space / REC / the camera window / quitting treat it as a video take);
-  finishDemoVideo (also when the player stops by itself): the screen box / camera parts in camera video time, the WAV
-  read and muxVideoToMp4 to "AMPSURD demo video <date>.mp4" in Recordings on a low-priority thread. No take, no clip,
-  no undo step.
-- recorder_test DEMO VIDEO: the demo WAV = the output as heard sample by sample, tracks unchanged, lead sane.
-  Not tested with a real camera / screen (CI builds Windows / macOS; Linux has no video).
+  output (after its limiter and the clicks = what is heard) every block, whatever the transport does, to "Session
+  sound <date>.wav" (stereo 32-bit float, threaded writer under writerLock, try-lock on the audio thread); the wall
+  clock of the first sample is kept. demoAudioLeadSeconds = first sample + output latency (half the device latency +
+  limiter) - the picture's first frame + SOUND OFFSET (the same reasoning as attachVideo).
+- PlayerPanel: REC SESSION / STOP SESSION button (blinks red while recording) after EDIT VIDEO: the camera and / or
+  the chosen SCREEN record (screen only = the screen file is the picture; camera + screen = the box / SWAP as set);
+  the player stays free (PLAY, jumps, REAMP, audio takes with VIDEO off); video takes wait until STOP SESSION.
+  Stopping: the button, closing the camera window, quitting. Saved with muxVideoToMp4 to "AMPSURD session
+  <date>.mp4" in Recordings on a low-priority thread. No take, no clip, no undo step.
+- recorder_test SESSION RECORDING: the WAV = the output as heard sample by sample, tracks unchanged, lead sane.
+  Not tested with a real screen / camera (CI builds Windows / macOS; Linux has no video). Long sessions: the
+  computer / interface clock drift is not corrected (a few ms per 10 minutes).
 
 ---
 

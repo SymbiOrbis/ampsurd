@@ -83,8 +83,9 @@ public:
     void process(double* L, double* R, int n, int ampsurdLatencySamples, bool offline = false, const float* input2 = nullptr,
                  double* player2L = nullptr, double* player2R = nullptr, const float* di1 = nullptr, const float* di2 = nullptr) noexcept;
 
-    // --- DEMO VIDEO (owner 2027-01-01): a video of REAMP with exactly what AMPSURD plays (every tone change heard),
-    // the tracks untouched. The player's output (after its limiter, as heard) is written to a WAV while it plays.
+    // --- SESSION RECORDING (owner 2027-01-01): a screen / camera video of a whole session with exactly what AMPSURD
+    // plays - live playing, REAMP, jumps, tone changes - until it is stopped; the tracks untouched. The player's output
+    // (after its limiter, as heard) is written to a WAV every block.
     juce::String startDemoSound(const juce::File& wav);   // message thread; "" = started
     struct DemoSound { juce::File file; juce::int64 firstSampleWallMs = 0; juce::int64 samples = 0; };
     DemoSound stopDemoSound();                           // message thread; closes the file
