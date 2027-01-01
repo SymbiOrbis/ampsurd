@@ -300,6 +300,7 @@ int main()
 
         // owner 2027-01-01: silence punched in over a part while REAMP was on still had the original part (REC
         // recorded the reamped DI). REC records the live guitar: REAMP goes off, the part is silent.
+        const size_t clips0 = pl->getClips(0).size();
         pl->setReamp(0, true);
         pl->setPositionSeconds(0.3);
         pl->play();
@@ -310,11 +311,13 @@ int main()
         pl->record();
         run(0.2, [](juce::int64) { return 0.0f; });
         pl->stop();
+        for (int k = 0; k < 40 && pl->getClips(0).size() == clips0; ++k) { run(0.05, [](juce::int64) { return 0.0f; }); pl->poll(); }
         pl->renderNow();
+        const bool oneClip = pl->getClips(0).size() == clips0 + 1;
         juce::AudioBuffer<float> silenced;
         int so = 0;
         pl->renderMix(false, silenced, so);
-        bool gone = reampOff && pl->takeReampSwitchedOffByRec();
+        bool gone = reampOff && oneClip && pl->takeReampSwitchedOffByRec();
         juce::String w4;
         bool later = false;
         for (const int pk : peaks(silenced, 0.1f))
@@ -324,9 +327,11 @@ int main()
             if (at > 24000 - 200 && at < 72000 + 200) gone = false;
             if (at == 96000) later = true;
         }
-        check(gone && later, "REC with REAMP on: REAMP off, the punched part silent, the rest kept (notes at " + w4 + ")");
         pl->undo();
         pl->renderNow();
+        pl->setPositionSeconds(0.0); // (STOP went back to 0.3 s; the tests below play from the start)
+        check(gone && later && pl->getClips(0).size() == clips0, "REC with REAMP on: REAMP off, the punched part silent, the rest kept (notes at " + w4
+                                                                     + "), one undo step (" + juce::String((int) pl->getClips(0).size()) + " clips)");
     }
 
     // 4. exports: formats and rates
