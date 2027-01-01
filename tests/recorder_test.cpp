@@ -297,6 +297,36 @@ int main()
                                 + w3 + "), its DI kept " + perr);
         pl->undo(); // (the take as recorded, for the tests below)
         pl->renderNow();
+
+        // owner 2027-01-01: silence punched in over a part while REAMP was on still had the original part (REC
+        // recorded the reamped DI). REC records the live guitar: REAMP goes off, the part is silent.
+        pl->setReamp(0, true);
+        pl->setPositionSeconds(0.3);
+        pl->play();
+        run(0.1, [](juce::int64) { return 0.0f; });
+        pl->record();
+        const bool reampOff = !pl->isReamp(0);
+        run(1.2, [](juce::int64) { return 0.0f; });
+        pl->record();
+        run(0.2, [](juce::int64) { return 0.0f; });
+        pl->stop();
+        pl->renderNow();
+        juce::AudioBuffer<float> silenced;
+        int so = 0;
+        pl->renderMix(false, silenced, so);
+        bool gone = reampOff && pl->takeReampSwitchedOffByRec();
+        juce::String w4;
+        bool later = false;
+        for (const int pk : peaks(silenced, 0.1f))
+        {
+            const int at = pk + so;
+            w4 << at << " ";
+            if (at > 24000 - 200 && at < 72000 + 200) gone = false;
+            if (at == 96000) later = true;
+        }
+        check(gone && later, "REC with REAMP on: REAMP off, the punched part silent, the rest kept (notes at " + w4 + ")");
+        pl->undo();
+        pl->renderNow();
     }
 
     // 4. exports: formats and rates

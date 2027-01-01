@@ -3891,7 +3891,7 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
         const bool on = !player.isReamp(t);
         player.setReamp(t, on);
         setStatus(on ? "REAMP on: " + juce::String(t == 0 ? "the guitar's" : "player 2's") + " DI plays through AMPSURD - change the sound while it "
-                       "plays. PRINT makes it the take."
+                       "plays. PRINT makes it the take (REC records your live playing and switches REAMP off)."
                      : juce::String("REAMP off: the recorded take plays again."));
         refresh();
     };
@@ -4425,6 +4425,8 @@ void PlayerPanel::refresh()
 {
     using S = PlayerRecorder::State;
     player.poll();
+    if (player.takeReampSwitchedOffByRec())
+        setStatus("REAMP off: REC records what you play now (to record the reamped sound, use PRINT).");
     {
         // the metronome's settings at a glance on the button that opens them
         const auto t = juce::String(bpmSlider.getValue(), 0) + " BPM   " + meterBox.getText() + "   " + soundBox.getText() + "   "

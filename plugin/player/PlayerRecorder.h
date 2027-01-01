@@ -93,6 +93,8 @@ public:
     void setReamp(int track, bool on);
     bool isReamp(int track) const { return validTrack(track) && lanes[(size_t) track].reamp.load(); }
     bool isReamping(int track) const { return isReamp(track) && hasDi(track); }
+    /** true once after REC switched a track's REAMP off (REC records the live guitar); the UI says so. */
+    bool takeReampSwitchedOffByRec() { return reampChangedByRec.exchange(false); }
     // audio thread, before AMPSURD's processing of this block: the DI to play instead of the live input (n samples);
     // false = the live input (not playing, REAMP off, no DI)
     bool readReamp(int track, float* dst, int n, bool offline = false) noexcept;
@@ -460,6 +462,8 @@ private:
     double pan2LiveL = 1.0, pan2LiveR = 1.0; // TWO PLAYERS: smoothed INPUT 2 PAN on player 2's live sound
     std::atomic<bool> twoPlayers { false };
     std::atomic<int> printTrack { -1 };            // PRINT running on this track
+    std::atomic<bool> reampChangedByRec { false };
+    void liveForRecording(int track);              // REC on a REAMPing track: REAMP off, live guitar recorded
     juce::int64 printIn = 0, printOut = 0;
     std::array<bool, kTracks> printArmed {};
     std::vector<float> diScratch;                  // (audio thread)

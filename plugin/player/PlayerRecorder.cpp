@@ -1000,6 +1000,7 @@ bool PlayerRecorder::setArmed(int t, bool on)
             return true;
         }
         ln.armed.store(true);
+        liveForRecording(t);
         const bool fresh = !ln.passActive.load();
         startPass(t);
         if (!ln.passActive.load()) return false; // no file could be written
@@ -1135,7 +1136,9 @@ void PlayerRecorder::record()
     for (int t = 0; t < kTracks; ++t)
     {
         auto& ln = lanes[(size_t) t];
-        if (!ln.armed.load() || !ln.passActive.load()) continue;
+        if (!ln.armed.load()) continue;
+        liveForRecording(t);
+        if (!ln.passActive.load()) continue;
         const bool firstTake = ln.clips.empty() && !ln.takeReady.load();
         ln.punchIn = firstTake ? -1 : std::max<juce::int64>(0, songPos.load() - compensationSamples(t));
         ln.muteTakeFrom.store(songPos.load());
@@ -1566,8 +1569,23 @@ void PlayerRecorder::setReamp(int t, bool on)
 {
     if (!validTrack(t)) return;
     auto& l = lanes[(size_t) t];
-    l.reamp.store(on); // (REC meanwhile records the reamped sound - a PRINT by hand, lined up the same way)
+    l.reamp.store(on);
     seekDi(t, songPos.load());
+}
+
+void PlayerRecorder::liveForRecording(int t)
+{
+    // owner 2027-01-01: REC over a part (e.g. silence over noise) with REAMP on recorded the reamped DI - the
+    // original part again. REC records what is played now: REAMP goes off for this track (PRINT is the way to
+    // record the reamped sound). A pass started while reamping had no latency compensation: a new one starts.
+    auto& l = lanes[(size_t) t];
+    if (printTrack.load() == t || !l.reamp.exchange(false)) return;
+    if (l.passActive.load() && l.passPunches.empty() && l.pendingCompensation.load() != (int) compensationSamples(t))
+    {
+        endPasses(t);
+        startPass(t);
+    }
+    reampChangedByRec.store(true);
 }
 
 bool PlayerRecorder::readReamp(int t, float* dst, int n, bool offline) noexcept

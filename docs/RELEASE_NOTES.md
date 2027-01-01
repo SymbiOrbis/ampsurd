@@ -21,6 +21,10 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Player: REC over a part while REAMP is on records what you play now (e.g. silence over a noisy part) - REAMP
+  goes off for that track. Before, REC recorded the reamped DI, so the old part came back. PRINT still records
+  the reamped sound.
+
 ## AMPSURD 0.9.50 (beta)
 
 - Every take keeps its DI: the dry guitar as it came in is recorded with it, in exactly the same place (mono, full
@@ -29,7 +33,7 @@ VIDEO in the player).
 - REAMP (on each player track): playback sends the track's DI into AMPSURD instead of your live guitar - change
   amps, EQ, IRs and effects and hear the take with the new sound right away. The take itself is silent meanwhile.
 - PRINT: plays the whole track's DI through the current sound once and makes that the take; the old take stays under
-  it (Ctrl+Z / Cmd+Z). STOP cancels. REC while REAMP is on records the reamped sound too (a print of a part).
+  it (Ctrl+Z / Cmd+Z). STOP cancels. REC records your live playing (REAMP goes off for that track).
 - Takes recorded before 0.9.50 have no DI: REAMP and PRINT work for new takes.
 - The recorder opens in its own window (RECORDER): bigger, and the main window keeps the amps and GLOBAL in view.
   DOCK puts it back into the centre (remembered).

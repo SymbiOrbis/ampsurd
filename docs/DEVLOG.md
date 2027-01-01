@@ -6,6 +6,19 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2027-01-01 — REC with REAMP on records the live guitar - Claude (Opus 5.5)
+
+- Owner (0.9.50, screenshot: correction 2 over 1:47-1:54): "I have recorded a silent part over a part with noise to
+  eliminate it. I can still hear the original recording". Cause: since 0.9.50 REC on a track with REAMP on recorded
+  the reamped DI ("a PRINT by hand") - the DI of the old take, so the noise was recorded again.
+- PlayerRecorder::liveForRecording(t) (record() and ARM while recording): REAMP off for that track, and a pass started
+  while reamping (no latency compensation) is ended and started again, so the punch lines up like any correction.
+  The player says "REAMP off: REC records what you play now". PRINT unchanged.
+- recorder_test: REC WITH REAMP ON (punched silence over 3 notes with REAMP on: silent, later note kept). Run by CI
+  (no local GUI build in this container).
+
+---
+
 ## 2026-12-30 — 0.9.50: DI with every take, REAMP, PRINT, the RECORDER window - Claude (Opus 5.5)
 
 - Owner: always record the DI, play it back through AMPSURD while tweaking; the recorder in its own window ("agree
