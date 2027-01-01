@@ -73,6 +73,8 @@ https://github.com/SymbiOrbis/ampsurd/releases/tag/v0.9.0
 
 **Public beta v0.9.50 released 2026-12-30:** every take keeps its DI (SAVE AS -> DI ONLY); REAMP and PRINT per player track; the recorder in its own RECORDER window (DOCK puts it back); waveforms of both sides; faster video saving in long songs; the log names "the computer paused AMPSURD". Not tried by a person yet. Windows files to be signed by the owner.
 
+**Public beta v0.9.51 released 2027-01-01:** REC over a part while REAMP is on records the live playing (REAMP goes off for that track; before, the reamped DI - the old part - was recorded again). Windows files to be signed by the owner.
+
 **Public beta v0.9.49 released 2026-12-25:** MATCH TONE (closest capture + INPUT + AMPSURD IR + IR EQ to a recorded guitar sound, from the captures on this computer; A / B listening, APPLY, SAVE AS TONE) and MY GUITARS (guitar profiles); player with one row under the tracks (metronome + OFFSET in a sheet, FILE menu, ? hint); SAVE TONE disk icon on slots; from the HiMMP study: TIGHT LOW, LOW MONO (GLOBAL -> LOW END), MONO check, reverb LOW CUT (default decay 1.5 s), Global EQ preset "Metal Mix (low cut 70 Hz)". Not tried by a person yet. Windows files to be signed by the owner.
 
 **Public beta v0.9.48 released 2026-12-24:** video robustness from the review: player jumps go straight to the picture; camera / screen vs sound clock drift measured and corrected; free-space check before VIDEO; messages when the camera / screen picture cannot be written or the disk is too slow (sound gaps filled with silence); Mac saving stops with a message on a full disk; area-weighted screen scaling. Not tried in a real long take yet. Windows files to be signed by the owner.

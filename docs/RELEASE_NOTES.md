@@ -21,6 +21,8 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.51 (beta)
+
 - Player: REC over a part while REAMP is on records what you play now (e.g. silence over a noisy part) - REAMP
   goes off for that track. Before, REC recorded the reamped DI, so the old part came back. PRINT still records
   the reamped sound.

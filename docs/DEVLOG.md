@@ -6,6 +6,13 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2027-01-01 — Release 0.9.51 - Claude (Opus 5.5)
+
+- Owner: "once reamp was off, it behaved as expected. please publish corrected version now". 0.9.51 = 0.9.50 + REC with
+  REAMP on records the live guitar. Windows files to be signed by the owner.
+
+---
+
 ## 2027-01-01 — REC with REAMP on records the live guitar - Claude (Opus 5.5)
 
 - Owner (0.9.50, screenshot: correction 2 over 1:47-1:54): "I have recorded a silent part over a part with noise to
