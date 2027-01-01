@@ -24,7 +24,8 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
   <date>.mp4" in Recordings on a low-priority thread. No take, no clip, no undo step.
 - recorder_test SESSION RECORDING: the WAV = the output as heard sample by sample, tracks unchanged, lead sane.
   Not tested with a real screen / camera (CI builds Windows / macOS; Linux has no video). Long sessions: the
-  computer / interface clock drift is not corrected (a few ms per 10 minutes).
+  interface vs computer clock is measured over the session (audio samples / wall time) and corrected like a take
+  (Overlay::clockRate, from 60 s, within 500 ppm).
 
 ---
 

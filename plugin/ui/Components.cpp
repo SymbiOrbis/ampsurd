@@ -5142,6 +5142,7 @@ void PlayerPanel::finishDemoVideo()
     const bool hadCamera = camera.isRecording();
     auto firstFrame = hadCamera ? camera.stopRecording(f) : (juce::int64) 0;
     const auto screenFirst = screenCap.isRecording() ? screenCap.stopRecording(sf) : (juce::int64) 0;
+    const auto stopMs = juce::Time::currentTimeMillis();
     const auto sound = player.stopDemoSound();
     auto* log = &proc.getEventLog();
     refresh();
@@ -5172,6 +5173,21 @@ void PlayerPanel::finishDemoVideo()
         }
     }
     const double sr = player.getSampleRate();
+    // the interface's clock against the computer's (the pictures' times): measured over the session like a take
+    // (owner 2026-12-24: -208 ppm = 125 ms in 10 minutes), used from 60 s on within 500 ppm
+    {
+        const double wallS = (double) (stopMs - sound.firstSampleWallMs) / 1000.0, audioS = (double) sound.samples / sr;
+        const double rate = wallS > 0.0 ? audioS / wallS : 1.0;
+        if (wallS >= 60.0 && std::abs(rate - 1.0) < 0.0005)
+        {
+            ov.clockRate = rate; // the pictures' own times (computer clock) in camera video time, as finishVideoTake does
+            ov.offsetSeconds *= rate;
+            for (auto& k : ov.keys) k.t *= rate;
+            for (auto& p : ov.cameraParts) p.start *= rate;
+        }
+        log->add("Video", "Session clocks (audio interface vs computer): " + juce::String((rate - 1.0) * 1.0e6, 0) + " ppm over " + juce::String(wallS, 0)
+                              + " s" + (juce::exactlyEqual(ov.clockRate, 1.0) ? juce::String(" (not used)") : juce::String(" (corrected)")));
+    }
     const double lead = player.demoAudioLeadSeconds(sound.firstSampleWallMs, firstFrame);
     const double seconds = (double) sound.samples / sr + std::max(0.0, lead);
     auto folder = player.getRecordingsFolder();
@@ -5201,7 +5217,7 @@ void PlayerPanel::finishDemoVideo()
         }
         juce::MessageManager::callAsync([sp] { if (sp != nullptr) sp->videoMixing = false; });
         if (e.isEmpty())
-            e = muxVideoToMp4(video, mix, sr, lead, out, [prog](float p) { prog->store(p); }, ov.file.existsAsFile() || !ov.cameraParts.empty() ? &ov : nullptr,
+            e = muxVideoToMp4(video, mix, sr, lead, out, [prog](float p) { prog->store(p); }, &ov,
                               nullptr, seconds);
         const bool ok = e.isEmpty() && out.existsAsFile();
         log->add("Video", ok ? "Saved the session recording " + out.getFileName() + " (" + juce::String(out.getSize() / (1024 * 1024)) + " MB)"
