@@ -99,7 +99,7 @@ Possible later: file IRs and pedals in the search, a whole-mix reference (guitar
 embedding for searching without rendering, the match over a whole song section by section.
 
 ## 3k22. DI with every take, REAMP, PRINT, RECORDER window (owner 2026-12-30) — IMPLEMENTED 2026-12-30, released in 0.9.50
-Possible later: REAMP / PRINT for a selected part only (now the whole track; REC with REAMP on does a part by hand),
+Possible later: REAMP / PRINT for a selected part only (now the whole track; since 0.9.51 REC always records the live guitar),
 MATCH TONE using a take's own DI directly, DI for INPUT 2 when it is a guitar (now only TWO PLAYERS).
 
 ## 3k21. HiMMP study: low end (owner 2026-12-25) — IMPLEMENTED 2026-12-25, released in 0.9.49
