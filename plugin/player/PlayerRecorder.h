@@ -83,6 +83,16 @@ public:
     void process(double* L, double* R, int n, int ampsurdLatencySamples, bool offline = false, const float* input2 = nullptr,
                  double* player2L = nullptr, double* player2R = nullptr, const float* di1 = nullptr, const float* di2 = nullptr) noexcept;
 
+    // --- DEMO VIDEO (owner 2027-01-01): a video of REAMP with exactly what AMPSURD plays (every tone change heard),
+    // the tracks untouched. The player's output (after its limiter, as heard) is written to a WAV while it plays.
+    juce::String startDemoSound(const juce::File& wav);   // message thread; "" = started
+    struct DemoSound { juce::File file; juce::int64 firstSampleWallMs = 0; juce::int64 samples = 0; };
+    DemoSound stopDemoSound();                           // message thread; closes the file
+    bool isDemoSoundRecording() const { return demoOn.load(); }
+    // + = the sound starts after the camera's first picture (seconds), for muxVideoToMp4
+    double demoAudioLeadSeconds(juce::int64 firstSampleWallMs, juce::int64 cameraFirstFrameMs) const;
+    bool anyReamping() const { for (int t = 0; t < kTracks; ++t) if (isReamping(t)) return true; return false; }
+
     // --- DI and REAMP (owner 2026-12-30) ---
     // Every take of the guitar (and of player 2 with TWO PLAYERS) keeps its DI - the dry guitar as it came in - in
     // the same place on the timeline. REAMP: playback sends a track's DI into AMPSURD instead of the live guitar
@@ -463,6 +473,13 @@ private:
     std::atomic<bool> twoPlayers { false };
     std::atomic<int> printTrack { -1 };            // PRINT running on this track
     std::atomic<bool> reampChangedByRec { false };
+    void processImpl(double* L, double* R, int n, int ampsurdLatency, bool offline, const float* in2, double* p2L, double* p2R,
+                     const float* di1, const float* di2) noexcept;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> demoWriter; // writerLock
+    juce::File demoFile;
+    std::atomic<bool> demoOn { false };
+    std::atomic<juce::int64> demoWallMs { 0 }, demoSamples { 0 };
+    juce::AudioBuffer<float> demoBuf;
     void liveForRecording(int track);              // REC on a REAMPing track: REAMP off, live guitar recorded
     juce::int64 printIn = 0, printOut = 0;
     std::array<bool, kTracks> printArmed {};

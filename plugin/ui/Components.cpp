@@ -4776,6 +4776,15 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
         setStatus("Still saving / bouncing (" + juce::String(juce::roundToInt(player.getProgress() * 100.0f)) + " %) - REC works again when it is done.");
         return;
     }
+    // DEMO VIDEO: VIDEO on and a track plays its DI through AMPSURD (REAMP) - REC films what AMPSURD plays
+    if (videoButton.getToggleState() && player.anyReamping() && !player.isPrinting())
+    {
+        const auto s0 = player.getState();
+        if (s0 == S::recording || s0 == S::pausedRec) { player.stop(); return; }
+        if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
+        startDemoVideo();
+        return;
+    }
     const auto st = player.getState();
     if (!player.anyArmed() && st != S::recording && st != S::pausedRec)
     {
@@ -5021,6 +5030,15 @@ void PlayerPanel::checkVideoTake()
             saveVideo();
         }
     }
+    if (demoRecording)
+    {
+        if (st != S::playing && st != S::recording)
+        {
+            proc.getEventLog().add("Video", "The player stopped - the demo video is finished and saved");
+            finishDemoVideo();
+        }
+        return;
+    }
     if (videoRecording && st != S::recording && st != S::pausedRec)
     {
         proc.getEventLog().add("Video", "The player stopped recording - the video take is finished and saved");
@@ -5058,8 +5076,135 @@ void PlayerPanel::endVideoTakeForQuit()
     finishVideoTake();
 }
 
+void PlayerPanel::startDemoVideo()
+{
+    using S = PlayerRecorder::State;
+    if (!camera.isOpen()) { setStatus("VIDEO: no camera is open - see the camera window."); return; }
+    if (videoMixing) { setStatus("Preparing the sound of the last video - REC works again in a few seconds."); return; }
+    const auto takes = player.getRecordingsFolder().getChildFile("Takes");
+    takes.createDirectory();
+    if (const auto freeB = takes.getBytesFreeOnVolume(); freeB > 0 && freeB < (juce::int64) 300 * 1048576)
+    {
+        setStatus("Not enough free disk space for a demo video. Free some space and press REC again.");
+        return;
+    }
+    if (player.getState() != S::stopped) player.stop();
+    const auto stamp = juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S");
+    const auto err = camera.startRecording(takes);
+    if (err.isNotEmpty()) { setStatus(err); return; }
+    juce::String screenErr;
+    if (screenCap.isOpen()) screenErr = screenCap.startRecording(takes);
+    const auto se = player.startDemoSound(takes.getNonexistentChildFile("Demo sound " + stamp, ".wav"));
+    if (se.isNotEmpty())
+    {
+        juce::File f, sf;
+        camera.stopRecording(f);
+        screenCap.stopRecording(sf);
+        f.deleteFile();
+        sf.deleteFile();
+        setStatus(se);
+        return;
+    }
+    demoRecording = true;
+    videoRecording = true; // the camera window, the REC button, STOP / Space and quitting treat it as a video take
+    if (videoActivity < 0) videoActivity = proc.getEventLog().beginActivity("a demo video (REAMP with the camera" + juce::String(screenCap.isOpen() ? " + screen" : "") + ")");
+    if (cameraWindow != nullptr) cameraWindow->view().beginTakeKeys();
+    player.play();
+    if (player.getState() != S::playing) { finishDemoVideo(); setStatus("The demo could not start."); return; }
+    proc.getEventLog().add("Video", "Demo video started (REAMP) at " + juce::String(player.getPositionSeconds(), 1) + " s");
+    setStatus((screenErr.isNotEmpty() ? "Screen: " + screenErr + " - " : juce::String())
+              + "Recording a DEMO VIDEO: exactly what AMPSURD plays, every tone change included - your tracks stay as they are. STOP (or REC) ends it.");
+}
+
+void PlayerPanel::finishDemoVideo()
+{
+    demoRecording = false;
+    videoRecording = false;
+    if (videoActivity >= 0) { proc.getEventLog().endActivity(videoActivity); videoActivity = -1; }
+    if (player.getState() != PlayerRecorder::State::stopped) player.stop();
+    juce::File f, sf;
+    const auto firstFrame = camera.stopRecording(f);
+    const auto screenFirst = screenCap.isRecording() ? screenCap.stopRecording(sf) : (juce::int64) 0;
+    const auto sound = player.stopDemoSound();
+    auto* log = &proc.getEventLog();
+    if (f == juce::File() || firstFrame <= 0 || sound.samples <= 0 || sound.firstSampleWallMs <= 0)
+    {
+        setStatus("The demo video could not be saved: " + juce::String(f == juce::File() ? "the camera was not recording." : "nothing was played."));
+        log->add("Video", "Demo video not saved (camera file: " + f.getFileName() + ", sound samples: " + juce::String(sound.samples) + ")");
+        return;
+    }
+    // the screen box, in camera video time (the same as for a take)
+    ampsurd::screen::Overlay ov;
+    for (const auto& p : camera.getRecordedParts())
+        if (p.file != f && p.firstFrameMs > firstFrame) ov.cameraParts.push_back({ p.file, (double) (p.firstFrameMs - firstFrame) / 1000.0 });
+    if (sf.existsAsFile() && screenFirst > 0 && cameraWindow != nullptr)
+    {
+        ov.file = sf;
+        ov.offsetSeconds = (double) (screenFirst - firstFrame) / 1000.0;
+        ov.previewAspect = cameraWindow->view().previewAspect();
+        for (const auto& k : cameraWindow->view().takeKeys())
+        {
+            auto key = k.key;
+            key.t = (double) (k.epochMs - firstFrame) / 1000.0;
+            ov.keys.push_back(key);
+        }
+    }
+    const double sr = player.getSampleRate();
+    const double lead = player.demoAudioLeadSeconds(sound.firstSampleWallMs, firstFrame);
+    const double seconds = (double) sound.samples / sr + std::max(0.0, lead);
+    auto folder = player.getRecordingsFolder();
+    const auto out = folder.getNonexistentChildFile("AMPSURD demo video " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S"), ".mp4");
+    log->add("Video", "Saving the demo video " + out.getFileName() + " (" + juce::String(seconds, 1) + " s, sound " + sound.file.getFileName()
+                          + ", lead " + juce::String(lead, 3) + " s" + (ov.file.existsAsFile() ? ", with the screen recording" : "") + ")");
+    videoMixing = true;
+    ++videoSavesRunning;
+    auto prog = std::make_shared<std::atomic<float>>(0.0f);
+    saveProgress = prog;
+    shownSaveProgress = -2;
+    if (cameraWindow != nullptr) cameraWindow->view().showNotice("SAVING THE DEMO VIDEO...", 600.0);
+    setStatus("Saving the demo video " + out.getFileName() + "...");
+    juce::Thread::launch(juce::Thread::Priority::low, [sp = juce::Component::SafePointer<PlayerPanel>(this), video = f, wav = sound.file, ov, sr, lead, out, prog, log, seconds] {
+        juce::String e;
+        juce::AudioBuffer<float> mix;
+        {
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(wav));
+            if (r == nullptr || r->lengthInSamples <= 0) e = "the demo sound could not be read";
+            else
+            {
+                mix.setSize(2, (int) r->lengthInSamples);
+                r->read(&mix, 0, (int) r->lengthInSamples, 0, true, true);
+            }
+        }
+        juce::MessageManager::callAsync([sp] { if (sp != nullptr) sp->videoMixing = false; });
+        if (e.isEmpty())
+            e = muxVideoToMp4(video, mix, sr, lead, out, [prog](float p) { prog->store(p); }, ov.file.existsAsFile() || !ov.cameraParts.empty() ? &ov : nullptr,
+                              nullptr, seconds);
+        const bool ok = e.isEmpty() && out.existsAsFile();
+        log->add("Video", ok ? "Saved the demo video " + out.getFileName() + " (" + juce::String(out.getSize() / (1024 * 1024)) + " MB)"
+                             : "Saving the demo video FAILED: " + (e.isNotEmpty() ? e : juce::String("no file was written")));
+        juce::MessageManager::callAsync([sp, ok, e, out] {
+            if (sp == nullptr) return;
+            sp->videoSavesRunning = std::max(0, sp->videoSavesRunning - 1);
+            sp->shownSaveProgress = -2;
+            if (ok) sp->lastSavedVideo = out;
+            if (sp->cameraWindow != nullptr)
+            {
+                sp->cameraWindow->view().refreshVideoList();
+                sp->cameraWindow->view().showNotice(ok ? juce::String::charToString((juce::juce_wchar) 0x2713) + "  DEMO VIDEO SAVED: " + out.getFileNameWithoutExtension()
+                                                       : juce::String("THE DEMO VIDEO COULD NOT BE SAVED - the status line says why"), ok ? 6.0 : 20.0, ok);
+            }
+            if (!sp->videoRecording)
+                sp->setStatus(ok ? "Demo video saved: " + out.getFileName() + " (in Recordings; your tracks are unchanged)."
+                                 : "The demo video could not be saved: " + (e.isNotEmpty() ? e : juce::String("no file was written")));
+        });
+    });
+}
+
 void PlayerPanel::finishVideoTake()
 {
+    if (demoRecording) { finishDemoVideo(); return; }
     videoRecording = false;
     if (videoActivity >= 0) { proc.getEventLog().endActivity(videoActivity); videoActivity = -1; }
     juce::File f, sf, f2;

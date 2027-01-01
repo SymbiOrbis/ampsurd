@@ -6,6 +6,25 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2027-01-01 — DEMO VIDEO: filming REAMP with the sound as heard - Claude (Opus 5.5)
+
+- Owner: since 0.9.51 REC switches REAMP off, so a REAMP showcase could not be recorded; proposal (a DEMO VIDEO
+  mode) approved: "yes please".
+- PlayerRecorder: startDemoSound / stopDemoSound - process() (now a wrapper of processImpl) writes the player's final
+  output (after its limiter and the clicks = what is heard) to "Demo sound <date>.wav" (stereo 32-bit float, threaded
+  writer under writerLock, try-lock on the audio thread) while the song plays; the wall clock of the first sample is
+  kept. demoAudioLeadSeconds = first sample + output latency (half the device latency + limiter) - camera's first
+  picture + SOUND OFFSET (the same reasoning as attachVideo).
+- PlayerPanel: REC with VIDEO on and any track REAMPing (not PRINT) -> startDemoVideo (camera + screen recording,
+  demo sound, PLAY; videoRecording set, so STOP / Space / REC / the camera window / quitting treat it as a video take);
+  finishDemoVideo (also when the player stops by itself): the screen box / camera parts in camera video time, the WAV
+  read and muxVideoToMp4 to "AMPSURD demo video <date>.mp4" in Recordings on a low-priority thread. No take, no clip,
+  no undo step.
+- recorder_test DEMO VIDEO: the demo WAV = the output as heard sample by sample, tracks unchanged, lead sane.
+  Not tested with a real camera / screen (CI builds Windows / macOS; Linux has no video).
+
+---
+
 ## 2027-01-01 — Release 0.9.51 - Claude (Opus 5.5)
 
 - Owner: "once reamp was off, it behaved as expected. please publish corrected version now". 0.9.51 = 0.9.50 + REC with

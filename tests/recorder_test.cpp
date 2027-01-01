@@ -332,6 +332,35 @@ int main()
         pl->setPositionSeconds(0.0); // (STOP went back to 0.3 s; the tests below play from the start)
         check(gone && later && pl->getClips(0).size() == clips0, "REC with REAMP on: REAMP off, the punched part silent, the rest kept (notes at " + w4
                                                                      + "), one undo step (" + juce::String((int) pl->getClips(0).size()) + " clips)");
+
+        // DEMO VIDEO (owner 2027-01-01): REAMP playing, the player's output written as heard; the tracks untouched
+        {
+            const size_t c0 = pl->getClips(0).size();
+            pl->setReamp(0, true);
+            const auto demoWav = tmp.getChildFile("demo_sound.wav");
+            const auto de = pl->startDemoSound(demoWav);
+            pl->play();
+            const auto heard = run(1.2, [](juce::int64) { return 0.0f; });
+            pl->stop();
+            const auto d = pl->stopDemoSound();
+            pl->setReamp(0, false);
+            pl->setPositionSeconds(0.0);
+            juce::AudioFormatManager fm2;
+            fm2.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> dr(fm2.createReaderFor(demoWav));
+            double diff = 1.0;
+            if (dr != nullptr && dr->lengthInSamples >= 48000)
+            {
+                juce::AudioBuffer<float> b(2, (int) dr->lengthInSamples);
+                dr->read(&b, 0, (int) dr->lengthInSamples, 0, true, true);
+                diff = 0.0;
+                for (int i = 0; i < 48000; ++i) diff = std::max(diff, (double) std::abs(b.getSample(0, i) - heard.getSample(0, i)));
+            }
+            const double lead = pl->demoAudioLeadSeconds(1000000, 1000000);
+            check(de.isEmpty() && d.samples >= 48000 && diff < 1.0e-5 && d.firstSampleWallMs > 0 && pl->getClips(0).size() == c0 && lead >= 0.0 && lead < 0.05,
+                  "DEMO VIDEO: the sound as heard (" + juce::String((int) d.samples) + " samples, largest difference " + juce::String(diff, 7)
+                      + "), tracks unchanged, lead " + juce::String(lead * 1000.0, 1) + " ms " + de);
+        }
     }
 
     // 4. exports: formats and rates

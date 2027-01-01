@@ -111,6 +111,7 @@ PlayerRecorder::PlayerRecorder()
 PlayerRecorder::~PlayerRecorder()
 {
     alive->store(false);
+    stopDemoSound();
     jobs.removeAllJobs(true, 30000);
     renderJobs.removeAllJobs(true, 30000);
     for (auto& l : lanes)
@@ -304,6 +305,80 @@ void PlayerRecorder::stopFileSound()
 // ---------------------------------------------------------------------------------------------
 void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bool offline, const float* in2, double* p2L, double* p2R,
                              const float* di1, const float* di2) noexcept
+{
+    processImpl(L, R, n, ampsurdLatency, offline, in2, p2L, p2R, di1, di2);
+    // DEMO VIDEO: what is heard, while the song plays (the count-in and stopped time are left out)
+    if (demoOn.load(std::memory_order_relaxed) && n <= maxBlock)
+    {
+        const auto st = getState();
+        if (st == State::playing || st == State::recording)
+        {
+            float* a = demoBuf.getWritePointer(0);
+            float* b = demoBuf.getWritePointer(1);
+            for (int i = 0; i < n; ++i) { a[i] = (float) L[i]; b[i] = (float) R[i]; }
+            const float* ptrs[2] = { a, b };
+            const juce::ScopedTryLock tl(writerLock);
+            if (tl.isLocked() && demoWriter)
+            {
+                if (demoSamples.load(std::memory_order_relaxed) == 0)
+                    demoWallMs.store(juce::Time::currentTimeMillis(), std::memory_order_relaxed);
+                if (demoWriter->write(ptrs, n) || offline)
+                    demoSamples.fetch_add(n, std::memory_order_relaxed);
+            }
+        }
+    }
+}
+
+juce::String PlayerRecorder::startDemoSound(const juce::File& f)
+{
+    stopDemoSound();
+    f.getParentDirectory().createDirectory();
+    std::unique_ptr<juce::OutputStream> os = f.createOutputStream();
+    if (!os) return "The demo sound could not be written: " + f.getFullPathName();
+    juce::WavAudioFormat wav;
+    auto w = wav.createWriterFor(os, juce::AudioFormatWriterOptions {}.withSampleRate(sampleRate).withNumChannels(2).withBitsPerSample(32)
+                                         .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    if (!w) return "The demo sound could not be written: " + f.getFullPathName();
+    auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter>(w.release(), writeThread, 1 << 20);
+    demoBuf.setSize(2, maxBlock);
+    demoSamples.store(0);
+    demoWallMs.store(0);
+    {
+        const juce::ScopedLock sl(writerLock);
+        demoWriter = std::move(tw);
+    }
+    demoFile = f;
+    demoOn.store(true);
+    return {};
+}
+
+PlayerRecorder::DemoSound PlayerRecorder::stopDemoSound()
+{
+    DemoSound d;
+    if (!demoOn.exchange(false)) return d;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> old;
+    {
+        const juce::ScopedLock sl(writerLock);
+        old = std::move(demoWriter);
+    }
+    old.reset(); // flushes and closes the file
+    d.file = demoFile;
+    d.firstSampleWallMs = demoWallMs.load();
+    d.samples = demoSamples.load();
+    return d;
+}
+
+double PlayerRecorder::demoAudioLeadSeconds(juce::int64 firstSampleWallMs, juce::int64 cameraFirstFrameMs) const
+{
+    // the first sample was made at firstSampleWallMs and heard the output latency later; the camera sees the player
+    // at its own clock - the same reasoning as attachVideo, plus SOUND OFFSET
+    const int dev = deviceLatency ? deviceLatency() : 0;
+    const double outMs = (0.5 * dev + limiter.getLatencySamples()) * 1000.0 / sampleRate;
+    return ((double) (firstSampleWallMs - cameraFirstFrameMs) + outMs + (double) videoOffsetMs.load()) / 1000.0;
+}
+
+void PlayerRecorder::processImpl(double* L, double* R, int n, int ampsurdLatency, bool offline, const float* in2, double* p2L, double* p2R,
+                                 const float* di1, const float* di2) noexcept
 {
     // the DI of the last 0.68 s, so that it can be written AMPSURD's latency later - then it lines up with the
     // sound recorded from AMPSURD's output exactly

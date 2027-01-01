@@ -21,6 +21,10 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Player: DEMO VIDEO. With VIDEO on and REAMP playing, REC films the camera (and the screen box) with exactly what
+  AMPSURD plays - every tone change you make is heard in the video. Your tracks stay as they are. Saved as
+  "AMPSURD demo video <date>.mp4" in Recordings. STOP (or REC) ends it.
+
 ## AMPSURD 0.9.51 (beta)
 
 - Player: REC over a part while REAMP is on records what you play now (e.g. silence over a noisy part) - REAMP

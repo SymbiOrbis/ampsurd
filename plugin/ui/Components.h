@@ -855,6 +855,11 @@ private:
     void setVideo(bool on);   // VIDEO on: camera window + camera; off: both closed
     void finishVideoTake();   // after a video take stopped: the camera file joins the take
     void startVideoTake();    // camera file + recording from STOP
+    // DEMO VIDEO (owner 2027-01-01): VIDEO on + REAMP playing -> REC films the camera / screen with exactly what
+    // AMPSURD plays (every tone change), the tracks untouched; saved as its own MP4
+    void startDemoVideo();
+    void finishDemoVideo();
+    bool demoRecording = false;
     void setStatus(const juce::String& s);
     void armPressed(int track);        // the ARM switch of GUITAR / INPUT 2
     void chooseInput2(bool armAfter);  // which interface input INPUT 2 records (a menu)
