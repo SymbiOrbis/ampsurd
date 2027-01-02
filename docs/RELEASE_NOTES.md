@@ -21,6 +21,12 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+- Player: REPEAT (like REAPER's toggle repeat). Drag on the time ruler above the tracks over a part: it plays over
+  and over while PLAY runs (the REPEAT button switches it off / on, a right-click on the ruler clears it). A plain
+  click on the ruler still moves the playhead. Recording is never repeated.
+- REC SESSION: REC now records and overdubs audio as usual while a session runs (takes, punch-ins, silence over a
+  part) - the session films all of it. Video takes still wait until STOP SESSION.
+
 ## AMPSURD 0.9.52 (beta)
 
 - Player: REC SESSION (next to EDIT VIDEO). Records the chosen SCREEN (and / or the camera, with the screen box /

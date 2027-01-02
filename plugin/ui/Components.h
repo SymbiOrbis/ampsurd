@@ -811,6 +811,12 @@ private:
     double cutDragTime = 0.0;          // video time of the dragged edge
     bool selecting = false;
     double selFrom = 0.0, selTo = 0.0; // the part being chosen (song seconds)
+    // REPEAT (owner 2027-01-02): drag on the ruler = the part that repeats; a click there = go there as before
+    bool loopDragging = false;
+    double loopDragFrom = 0.0, loopDragTo = 0.0;
+public:
+    std::function<void()> onLoopChanged; // the panel: REPEAT's text / status
+private:
     void videoRangeMenu(double fromSong, double toSong);
     void cutMenu(int index);
     void applyCuts(std::vector<ampsurd::video::Cut> cuts, const juce::String& what);
@@ -861,6 +867,7 @@ private:
     void finishDemoVideo();
     bool demoRecording = false;
     juce::TextButton sessionButton { "REC SESSION" };
+    juce::TextButton repeatButton { "REPEAT" }; // owner 2027-01-02: REAPER's toggle repeat
     double sessionStartMs = 0.0;
     void setStatus(const juce::String& s);
     void armPressed(int track);        // the ARM switch of GUITAR / INPUT 2

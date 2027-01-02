@@ -2970,6 +2970,30 @@ void Timeline::mouseDown(const juce::MouseEvent& e)
         repaint();
         return;
     }
+    // the ruler: drag = the part REPEAT plays; right-click = its menu; a plain click still goes there (mouseUp)
+    if (rulerArea().contains(e.getPosition()))
+    {
+        if (e.mods.isPopupMenu())
+        {
+            juce::PopupMenu m;
+            m.addItem(1, "REPEAT the chosen part", player.hasLoop(), player.isRepeat());
+            m.addItem(2, "Clear the chosen part", player.hasLoop());
+            if (player.hasLoop())
+                m.addItem(3, "Start at the part (" + juce::String(player.getLoopFromSeconds(), 2) + " s)", !recording);
+            m.showMenuAsync(juce::PopupMenu::Options(), [sp = juce::Component::SafePointer<Timeline>(this)](int r) {
+                if (sp == nullptr) return;
+                if (r == 1) sp->player.setRepeat(!sp->player.isRepeat());
+                if (r == 2) { sp->player.clearLoop(); sp->player.setRepeat(false); }
+                if (r == 3) sp->player.setPositionSeconds(sp->player.getLoopFromSeconds());
+                if (sp->onLoopChanged) sp->onLoopChanged();
+                sp->repaint();
+            });
+            return;
+        }
+        loopDragging = true;
+        loopDragFrom = loopDragTo = std::max(0.0, xToTime((float) e.x));
+        return;
+    }
     if (!e.mods.isPopupMenu() && !recording)
         for (int tr = 0; tr < kTracks; ++tr)
         {
@@ -3032,6 +3056,12 @@ void Timeline::mouseDrag(const juce::MouseEvent& e)
         repaint();
         return;
     }
+    if (loopDragging)
+    {
+        loopDragTo = std::max(0.0, xToTime((float) e.x));
+        repaint();
+        return;
+    }
     if (drag.clip < 0) return;
     const auto& clips = player.getClips(drag.track);
     if (drag.clip >= (int) clips.size()) { drag = {}; return; }
@@ -3046,6 +3076,24 @@ void Timeline::mouseDrag(const juce::MouseEvent& e)
 
 void Timeline::mouseUp(const juce::MouseEvent& e)
 {
+    if (loopDragging)
+    {
+        loopDragging = false;
+        using S = PlayerRecorder::State;
+        const bool recording = player.getState() == S::recording || player.getState() == S::pausedRec;
+        if (std::abs(timeToX(loopDragTo) - timeToX(loopDragFrom)) < 4.0f)
+        {
+            if (!recording) player.setPositionSeconds(loopDragFrom); // a click: go there, as before
+        }
+        else
+        {
+            player.setLoop(loopDragFrom, loopDragTo);
+            player.setRepeat(true); // choosing a part = REPEAT on (the button switches it off)
+        }
+        if (onLoopChanged) onLoopChanged();
+        repaint();
+        return;
+    }
     if (cutDrag.index >= 0)
     {
         auto cuts = player.getVideoCuts();
@@ -3353,6 +3401,26 @@ void Timeline::paint(juce::Graphics& g)
             const juce::String label = juce::String(m) + ":" + (step < 1.0 ? juce::String(sec, step < 0.1 ? 2 : 1).paddedLeft('0', step < 0.1 ? 5 : 4)
                                                                             : juce::String((int) std::lround(sec)).paddedLeft('0', 2));
             g.drawText(label, juce::Rectangle<float>(x + 3.0f, (float) ruler.getY(), 60.0f, (float) ruler.getHeight()), juce::Justification::centredLeft, false);
+        }
+        // the REPEAT part: a band on the ruler, faint over the lanes (bright while REPEAT is on)
+        const bool dragging = loopDragging && std::abs(timeToX(loopDragTo) - timeToX(loopDragFrom)) >= 4.0f;
+        if (dragging || player.hasLoop())
+        {
+            const double a = dragging ? std::min(loopDragFrom, loopDragTo) : player.getLoopFromSeconds();
+            const double b = dragging ? std::max(loopDragFrom, loopDragTo) : player.getLoopToSeconds();
+            const float x0 = std::max(timeToX(a), (float) lanes.getX()), x1 = std::min(timeToX(b), (float) lanes.getRight());
+            if (x1 > x0)
+            {
+                const bool on = dragging || player.isRepeat();
+                const auto accent = juce::Colour(0xffd23c42);
+                g.setColour(on ? accent.withAlpha(0.55f) : juce::Colours::white.withAlpha(0.18f));
+                g.fillRect(juce::Rectangle<float>(x0, (float) ruler.getY(), x1 - x0, (float) ruler.getHeight()));
+                g.setColour(on ? accent.withAlpha(0.07f) : juce::Colours::white.withAlpha(0.03f));
+                g.fillRect(juce::Rectangle<float>(x0, (float) ruler.getBottom(), x1 - x0, (float) (lanes.getBottom() - ruler.getBottom())));
+                g.setColour(on ? accent : juce::Colours::white.withAlpha(0.4f));
+                g.drawVerticalLine((int) x0, (float) ruler.getY(), (float) lanes.getBottom());
+                g.drawVerticalLine((int) x1, (float) ruler.getY(), (float) lanes.getBottom());
+            }
         }
     }
 
@@ -3813,6 +3881,28 @@ PlayerPanel::PlayerPanel(AmpsurdProcessor& p, PlayerRecorder& pl) : proc(p), pla
     pauseButton.onClick = [this] { player.pause(); };
     stopButton.onClick = [this] { if (videoRecording) recordPressed(); else player.stop(); }; // a video take: stopped and saved at once
     recButton.onClick = [this] { recordPressed(); };
+    addAndMakeVisible(repeatButton);
+    repeatButton.setWantsKeyboardFocus(false);
+    repeatButton.setClickingTogglesState(false);
+    repeatButton.setTooltip("REPEAT: while PLAY runs, the chosen part plays over and over (drag on the time ruler above the tracks to "
+                            "choose it; a right-click on the ruler clears it). Recording is never repeated. REC SESSION records it all.");
+    repeatButton.onClick = [this] {
+        if (!player.hasLoop())
+        {
+            setStatus("REPEAT: first drag on the time ruler (above the tracks) over the part that should repeat.");
+            return;
+        }
+        player.setRepeat(!player.isRepeat());
+        setStatus(player.isRepeat() ? "REPEAT on: " + juce::String(player.getLoopFromSeconds(), 2) + " - " + juce::String(player.getLoopToSeconds(), 2)
+                                          + " s plays over and over while PLAY runs."
+                                    : juce::String("REPEAT off."));
+        timeline.repaint();
+    };
+    timeline.onLoopChanged = [this] {
+        if (player.hasLoop())
+            setStatus("REPEAT " + juce::String(player.isRepeat() ? "on" : "off") + ": " + juce::String(player.getLoopFromSeconds(), 2) + " - "
+                      + juce::String(player.getLoopToSeconds(), 2) + " s (the REPEAT button switches it; right-click the ruler to clear it).");
+    };
     addAndMakeVisible(sessionButton);
     sessionButton.setWantsKeyboardFocus(false);
     sessionButton.setClickingTogglesState(false);
@@ -4242,9 +4332,9 @@ void PlayerPanel::resized()
     transport.removeFromRight(6);
     dockButton.setBounds(transport.removeFromRight(80)); // DOCK / WINDOW (owner 2026-12-30)
     transport.removeFromRight(14);
-    for (auto* b : { &startButton, &playButton, &pauseButton, &stopButton, &recButton })
+    for (auto* b : { &startButton, &playButton, &pauseButton, &stopButton, &repeatButton, &recButton })
     {
-        b->setBounds(transport.removeFromLeft(b == &startButton ? 44 : 84));
+        b->setBounds(transport.removeFromLeft(b == &startButton ? 44 : 76));
         transport.removeFromLeft(6);
     }
     videoButton.setBounds(transport.removeFromLeft(64));
@@ -4477,6 +4567,8 @@ void PlayerPanel::refresh()
         sessionButton.getProperties().set("redAlways", blinkOn);
         sessionButton.setEnabled(VideoCapture::isSupported() && !videoRecording && !refilm.active);
         sessionButton.repaint();
+        const bool rep = player.isRepeat() && player.hasLoop();
+        if (repeatButton.getToggleState() != rep) { repeatButton.setToggleState(rep, juce::dontSendNotification); timeline.repaint(); }
     }
     const bool busy = player.isBusy();
     for (auto* b : { &saveButton, &bounceButton })
@@ -4794,12 +4886,9 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
         setStatus("Still saving / bouncing (" + juce::String(juce::roundToInt(player.getProgress() * 100.0f)) + " %) - REC works again when it is done.");
         return;
     }
-    // SESSION RECORDING holds the camera / screen: video takes wait, audio takes (VIDEO off) work as usual
-    if (demoRecording && videoButton.getToggleState())
-    {
-        setStatus("A session recording is running: switch VIDEO off to record audio takes, or STOP SESSION first.");
-        return;
-    }
+    // SESSION RECORDING holds the camera / screen (owner 2027-01-02): REC records and overdubs audio as usual while it
+    // runs (takes, punch-ins, silence over a part) - the session films it all; no video take meanwhile
+    const bool videoTakes = videoButton.getToggleState() && !demoRecording;
     const auto st = player.getState();
     if (!player.anyArmed() && st != S::recording && st != S::pausedRec)
     {
@@ -4819,8 +4908,8 @@ void PlayerPanel::recordPressed(bool fromCameraWindow)
     auto clearArmed = [&] { player.clearTake(armedCount > 1 ? -1 : lastArmed); };
     // a correction on a video take (owner 2026-12-02): playing it (or VIDEO off), REC punches in like on an audio take -
     // the picture stays as it was, only the sound changes; the video is saved again once the player stops
-    const bool correctingVideo = player.takeHasVideo() && !videoRecording && (st != S::stopped || !videoButton.getToggleState());
-    if (videoButton.getToggleState() && !correctingVideo)
+    const bool correctingVideo = player.takeHasVideo() && !videoRecording && (st != S::stopped || !videoTakes);
+    if (videoTakes && !correctingVideo)
     {
         if (cameraWindow != nullptr) cameraWindow->view().stopPlayback();
         if (st == S::recording || st == S::pausedRec) { player.stop(); return; } // (an audio pass while VIDEO is on)

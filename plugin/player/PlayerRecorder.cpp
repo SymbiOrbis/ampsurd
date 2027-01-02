@@ -111,6 +111,7 @@ PlayerRecorder::PlayerRecorder()
 PlayerRecorder::~PlayerRecorder()
 {
     alive->store(false);
+    loopJumper.cancelPendingUpdate();
     stopDemoSound();
     jobs.removeAllJobs(true, 30000);
     renderJobs.removeAllJobs(true, 30000);
@@ -307,6 +308,19 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
                              const float* di1, const float* di2) noexcept
 {
     processImpl(L, R, n, ampsurdLatency, offline, in2, p2L, p2R, di1, di2);
+    // REPEAT: past the part's end nothing of the song is heard until the jump back (a few ms)
+    if (repeatOn.load(std::memory_order_relaxed) && getState() == State::playing)
+    {
+        const auto to = loopTo.load(std::memory_order_relaxed), from = loopFrom.load(std::memory_order_relaxed);
+        const auto pos = songPos.load(std::memory_order_relaxed);
+        // only when the song crosses the part's end (PLAY started after it plays on, as in REAPER)
+        if (to > from && (loopJumpPending.load(std::memory_order_relaxed) || (pos >= to && pos - n < to)))
+        {
+            const int over = loopJumpPending.load(std::memory_order_relaxed) ? n : (int) std::min<juce::int64>(n, pos - to);
+            for (int i = n - over; i < n; ++i) { L[i] = 0.0; R[i] = 0.0; }
+            if (!loopJumpPending.exchange(true)) loopJumper.triggerAsyncUpdate();
+        }
+    }
     // SESSION RECORDING: everything that is heard, every block (playing, stopped, jumping, REAMP on / off) - the
     // sound stays in step with the screen / camera picture from the first block to STOP SESSION
     if (demoOn.load(std::memory_order_relaxed) && n <= maxBlock)
@@ -326,6 +340,27 @@ void PlayerRecorder::process(double* L, double* R, int n, int ampsurdLatency, bo
             }
         }
     }
+}
+
+void PlayerRecorder::setLoop(double fromSeconds, double toSeconds)
+{
+    const auto a = std::max<juce::int64>(0, (juce::int64) std::llround(std::min(fromSeconds, toSeconds) * sampleRate));
+    const auto b = std::max<juce::int64>(0, (juce::int64) std::llround(std::max(fromSeconds, toSeconds) * sampleRate));
+    loopTo.store(0);
+    loopFrom.store(a);
+    loopTo.store(b - a >= (juce::int64) (0.05 * sampleRate) ? b : 0);
+}
+
+void PlayerRecorder::setRepeat(bool on)
+{
+    if (!loopJumper.fn)
+        loopJumper.fn = [this] {
+            // message thread: the jump back, as a click on the timeline does (passes end and start again)
+            if (repeatOn.load() && hasLoop() && getState() == State::playing) setPositionSeconds(getLoopFromSeconds());
+            loopJumpPending.store(false);
+        };
+    repeatOn.store(on);
+    if (!on) loopJumpPending.store(false);
 }
 
 juce::String PlayerRecorder::startDemoSound(const juce::File& f)
@@ -1831,6 +1866,7 @@ void PlayerRecorder::loadTakeForPlayback(int t)
 
 void PlayerRecorder::poll()
 {
+    if (loopJumpPending.load()) loopJumper.handleUpdateNowIfNeeded(); // REPEAT's jump, if the message loop is slow
     // PRINT: the whole track went through the current sound - it becomes the take (one undo step)
     if (const int pt = printTrack.load(); pt >= 0 && getState() == State::playing && songPos.load() >= printOut + (juce::int64) (0.05 * sampleRate))
     {

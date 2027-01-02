@@ -333,6 +333,33 @@ int main()
         check(gone && later && pl->getClips(0).size() == clips0, "REC with REAMP on: REAMP off, the punched part silent, the rest kept (notes at " + w4
                                                                      + "), one undo step (" + juce::String((int) pl->getClips(0).size()) + " clips)");
 
+        // REPEAT (owner 2027-01-02): the part 0.5 - 1.0 s plays over and over while PLAY runs, no take is changed
+        {
+            const size_t c0 = pl->getClips(0).size();
+            pl->setLoop(0.5, 1.0);
+            pl->setRepeat(true);
+            pl->setPositionSeconds(0.3);
+            pl->play();
+            double maxPos = 0.0;
+            int jumps = 0;
+            double last = 0.3;
+            for (int k = 0; k < 40; ++k)
+            {
+                run(0.05, [](juce::int64) { return 0.0f; });
+                pl->poll();
+                const double p = pl->getPositionSeconds();
+                maxPos = std::max(maxPos, p);
+                if (p < last - 0.2) ++jumps;
+                last = p;
+            }
+            pl->stop();
+            pl->setRepeat(false);
+            pl->clearLoop();
+            pl->setPositionSeconds(0.0);
+            check(jumps >= 3 && maxPos < 1.15 && pl->getClips(0).size() == c0 && !pl->hasLoop(),
+                  "REPEAT: 0.5 - 1.0 s repeated " + juce::String(jumps) + " times in 2 s, furthest " + juce::String(maxPos, 3) + " s, takes unchanged");
+        }
+
         // SESSION RECORDING (owner 2027-01-01): the player's output written as heard (here while REAMP plays); tracks untouched
         {
             const size_t c0 = pl->getClips(0).size();

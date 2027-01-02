@@ -92,6 +92,16 @@ public:
     bool isDemoSoundRecording() const { return demoOn.load(); }
     // + = the sound starts after the camera's first picture (seconds), for muxVideoToMp4
     double demoAudioLeadSeconds(juce::int64 firstSampleWallMs, juce::int64 cameraFirstFrameMs) const;
+    // --- REPEAT (owner 2027-01-02, REAPER's "toggle repeat"): while PLAY runs, the chosen part plays over and over.
+    // The audio thread notices the end (the rest of that block is silent) and the jump back happens at once on the
+    // message thread, like a click on the timeline. Recording is never looped.
+    void setLoop(double fromSeconds, double toSeconds);   // to <= from = no part
+    void clearLoop() { setLoop(0.0, 0.0); }
+    bool hasLoop() const { return loopTo.load() > loopFrom.load(); }
+    double getLoopFromSeconds() const { return (double) loopFrom.load() / sampleRate; }
+    double getLoopToSeconds() const { return (double) loopTo.load() / sampleRate; }
+    void setRepeat(bool on);
+    bool isRepeat() const { return repeatOn.load(); }
     bool anyReamping() const { for (int t = 0; t < kTracks; ++t) if (isReamping(t)) return true; return false; }
 
     // --- DI and REAMP (owner 2026-12-30) ---
@@ -474,6 +484,13 @@ private:
     std::atomic<bool> twoPlayers { false };
     std::atomic<int> printTrack { -1 };            // PRINT running on this track
     std::atomic<bool> reampChangedByRec { false };
+    std::atomic<juce::int64> loopFrom { 0 }, loopTo { 0 };
+    std::atomic<bool> repeatOn { false }, loopJumpPending { false };
+    struct LoopJumper final : juce::AsyncUpdater
+    {
+        std::function<void()> fn;
+        void handleAsyncUpdate() override { if (fn) fn(); }
+    } loopJumper;
     void processImpl(double* L, double* R, int n, int ampsurdLatency, bool offline, const float* in2, double* p2L, double* p2R,
                      const float* di1, const float* di2) noexcept;
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> demoWriter; // writerLock

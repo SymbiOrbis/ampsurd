@@ -6,6 +6,25 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2027-01-02 — REPEAT; audio REC during REC SESSION - Claude (Opus 5.5)
+
+- Owner: "the option to use the original recorder for sound regardless of whether a rec session is running" (to
+  show overdubbing / a silent correction) and "select a certain part of the audio recording and have it playing in a
+  loop (in reaper button is called toggle repeat)".
+- PlayerPanel::recordPressed: while a session runs, VIDEO no longer makes REC a video take (videoTakes = VIDEO on and
+  no session) - REC records / punches in the armed tracks as with VIDEO off; the session films it.
+- PlayerRecorder REPEAT: setLoop / clearLoop / setRepeat; the process() wrapper notices the song crossing the part's
+  end while PLAY runs (not when PLAY starts after it), silences the rest of the block (and the following blocks until
+  the jump) and triggers an AsyncUpdater; the jump = setPositionSeconds(from) on the message thread (passes end and
+  start again, like a click); poll() does a late jump itself. Never while recording. The gap at the jump = the rest of
+  one block + the read-ahead refill (a few ms) - not sample-seamless like REAPER.
+- UI: REPEAT button after STOP (lit while on; transport buttons 76 px); Timeline: drag on the ruler = the part (REPEAT
+  switches on), a click = go there as before, right-click = REPEAT / clear / start at the part; the part drawn red on
+  the ruler and faint over the lanes (grey while REPEAT is off).
+- recorder_test REPEAT (0.5 - 1.0 s repeated, never past it, takes unchanged). Run by CI.
+
+---
+
 ## 2027-01-02 — Release 0.9.52 - Claude (Opus 5.5)
 
 - Owner: "yes" (publish REC SESSION as 0.9.52). 0.9.52 = 0.9.51 + REC SESSION. Windows files to be signed by the owner.
