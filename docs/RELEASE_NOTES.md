@@ -21,6 +21,8 @@ VIDEO in the player).
 
 ## Next version (not released yet)
 
+## AMPSURD 0.9.52 (beta)
+
 - Player: REC SESSION (next to EDIT VIDEO). Records the chosen SCREEN (and / or the camera, with the screen box /
   SWAP as set) with everything AMPSURD plays - live playing, PLAY, jumps, REAMP on / off, every tone change - until
   you press STOP SESSION. Your tracks stay as they are. Saved as "AMPSURD session <date>.mp4" in Recordings.

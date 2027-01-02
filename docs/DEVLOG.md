@@ -6,6 +6,12 @@ Newest entry first. Each entry: implemented / files / tested / known issues / bu
 
 ---
 
+## 2027-01-02 — Release 0.9.52 - Claude (Opus 5.5)
+
+- Owner: "yes" (publish REC SESSION as 0.9.52). 0.9.52 = 0.9.51 + REC SESSION. Windows files to be signed by the owner.
+
+---
+
 ## 2027-01-01 — REC SESSION: a screen / camera recording of a whole session with AMPSURD's sound - Claude (Opus 5.5)
 
 - Owner: since 0.9.51 REC switches REAMP off, so a REAMP showcase could not be recorded; a demo mode was approved

@@ -102,6 +102,11 @@ embedding for searching without rendering, the match over a whole song section b
 Possible later: REAMP / PRINT for a selected part only (now the whole track; since 0.9.51 REC always records the live guitar),
 MATCH TONE using a take's own DI directly, DI for INPUT 2 when it is a guitar (now only TWO PLAYERS).
 
+## 3k23. REC SESSION (owner 2027-01-01) — IMPLEMENTED 2027-01-01, released in 0.9.52
+A screen / camera recording of a whole session with everything AMPSURD plays (live, PLAY, jumps, REAMP, tone changes)
+until STOP SESSION; tracks untouched. Possible later: the session also as a project clip (CLIPS), a microphone for a
+spoken explanation mixed in, pause / resume.
+
 ## 3k21. HiMMP study: low end (owner 2026-12-25) — IMPLEMENTED 2026-12-25, released in 0.9.49
 TIGHT LOW (dynamic low band for palm mutes), LOW MONO (output lows in mono), MONO check, reverb LOW CUT + 1.5 s
 default decay, Global EQ preset "Metal Mix (low cut 70 Hz)". Later (owner, not now):
